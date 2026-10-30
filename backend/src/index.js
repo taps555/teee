@@ -79,14 +79,22 @@ app.use("/api", (req, res, next) => {
   return verifyToken(req, res, () => attachProjectScope(req, res, () => moduleAccessGuard()(req, res, next)));
 });
 
-// Static serve untuk frontend build
-// Gunakan path relatif dari __dirname (berada di backend/src)
-const FRONTEND_DIST = path.join(__dirname, "../../frontend/dist");
-app.use(express.static(FRONTEND_DIST));
-
 app.use(express.static("public"));
 
-app.get("/health", (req, res) => res.json({ ok: true }));
+// Root endpoint: status kesehatan API
+app.get("/", (req, res) => {
+  res.json({
+    status: "healthy",
+    message: "Divescorp Backend API is running"
+  });
+});
+
+app.get("/health", (req, res) => {
+  res.json({
+    status: "healthy",
+    message: "Divescorp Backend API is running"
+  });
+});
 app.use("/api", uploadRoutes);
 app.use("/api", jobsRoutes);
 app.use("/api/clients", clientsRouter);
@@ -149,12 +157,9 @@ app.use("/api", require("./routes/crudGrub/purchasing.routes"));
 app.use("/api", require("./routes/crudGrub/invoicePenjualanOperasional.routes"));
 app.use("/api/gl-bank", require("./routes/crudGrub/glBank.routes"));
 
-// SPA fallback: kirim index.html untuk route non-API
-app.get('*', (req, res, next) => {
-  if (req.path.startsWith('/api')) return next();
-  res.sendFile(path.join(FRONTEND_DIST, 'index.html'), (err) => {
-    if (err) next(err);
-  });
+// 404 Handler untuk route yang tidak ditemukan
+app.use((req, res) => {
+  res.status(404).json({ error: "Route not found" });
 });
 
 app.use((err, req, res, next) => {
