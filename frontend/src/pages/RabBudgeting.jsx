@@ -32,7 +32,7 @@ import {
 } from "../utils/workSubCategorySelection";
 import { countGroupItemsBySubCategory, filterGroupTreeBySubCategory } from "../utils/workSubCategoryFilter";
 
-const rawApi = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
+const rawApi = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/api\/?$/, '').replace(/\/$/, '');
 const API_BASE = rawApi ? `${rawApi}/api` : '/api';
 
 const fmtRp = (n) =>

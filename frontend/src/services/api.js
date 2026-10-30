@@ -1,9 +1,9 @@
 // src/services/api.js
-const rawApi = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
+const rawApi = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/api\/?$/, '').replace(/\/$/, '');
 export const API_BASE_URL = rawApi ? `${rawApi}/api` : '/api';
 
 // Origin server backend (tanpa /api) — dipakai buat buka file upload
-export const FILE_BASE_URL = rawApi || '';
+export const FILE_BASE_URL = rawApi || 'http://localhost:3000';
 
 // Foto Surat Jalan disimpan sebagai path relatif ("/uploads/surat-jalan/xxx.jpg")
 export const fileUrl = (path) => {
