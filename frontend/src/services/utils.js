@@ -34,7 +34,7 @@ export function formatDate(value) {
 // ==========================================
 
 export function buildApiUrl(apiBaseUrl, path, params = {}) {
-  const envApi = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/api\/?$/, '').replace(/\/$/, '');
+  const envApi = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/api\/?$/, '').replace(/\/$/, '');
   const base = (apiBaseUrl || (envApi ? `${envApi}/api` : '/api')).replace(/\/$/, "");
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
   const origin = typeof window !== 'undefined' && window.location ? window.location.origin : 'http://localhost';

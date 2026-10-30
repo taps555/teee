@@ -1,7 +1,7 @@
 import { fetchAPI } from './api';
 
 // Fallback untuk open new tab (karena fetchAPI dipakai untuk async/await fetch)
-const rawApi = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/api\/?$/, '').replace(/\/$/, '');
+const rawApi = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/api\/?$/, '').replace(/\/$/, '');
 const API_URL = rawApi ? `${rawApi}/api` : '/api';
 
 export const complaintService = {

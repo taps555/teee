@@ -1,6 +1,6 @@
 import { buildApiUrl, parseJsonSafe } from "./utils";
 
-const rawApi = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/api\/?$/, '').replace(/\/$/, '');
+const rawApi = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/api\/?$/, '').replace(/\/$/, '');
 const API_BASE_URL = rawApi ? `${rawApi}/api` : '/api';
 
 async function handleResponse(response) {
