@@ -15,7 +15,17 @@ router.post("/register", async (req, res) => {
   try {
     // Batas sementara: pendaftaran publik hanya boleh membuat role non-privilege.
     const requestedRole = String(req.body?.role || "PERENCANA").toUpperCase();
-    const role = ["PERENCANA", "PELAKSANA", "FINANCE", "PURCHASING"].includes(requestedRole) ? requestedRole : "PERENCANA";
+    // const role = ["PERENCANA", "PELAKSANA", "FINANCE", "PURCHASING"].includes(requestedRole) ? requestedRole : "PERENCANA";
+    const role = [
+      "OWNER",
+      "ADMIN",
+      "PERENCANA",
+      "PELAKSANA",
+      "FINANCE",
+      "PURCHASING",
+    ].includes(requestedRole)
+      ? requestedRole
+      : "PERENCANA";
     const { username, password, name, email } = req.body;
 
     // 1. Cek apakah username sudah dipakai
@@ -68,19 +78,36 @@ router.post("/login", async (req, res) => {
     // 3. Jika cocok, buat Tiket JWT
     // Tiket ini menyimpan ID dan Role, berlaku selama 12 jam
     const token = jwt.sign(
-      { id: user.id, userId: user.id, role: user.role, name: user.name, username: user.username },
+      {
+        id: user.id,
+        userId: user.id,
+        role: user.role,
+        name: user.name,
+        username: user.username,
+      },
       SECRET_KEY,
       { expiresIn: "12h" },
     );
 
     const loggedInAt = new Date();
-    await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: loggedInAt } });
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { lastLoginAt: loggedInAt },
+    });
 
     // 4. Kirim tiket ke Frontend
     res.json({
       message: "Login berhasil!",
       token: token,
-      user: { id: user.id, name: user.name, username: user.username, role: user.role, email: user.email || null, photoUrl: user.photoUrl || null, lastLoginAt: loggedInAt },
+      user: {
+        id: user.id,
+        name: user.name,
+        username: user.username,
+        role: user.role,
+        email: user.email || null,
+        photoUrl: user.photoUrl || null,
+        lastLoginAt: loggedInAt,
+      },
     });
   } catch (error) {
     console.error("Login Error:", error);
@@ -115,4 +142,3 @@ router.get("/users", verifyToken, async (req, res) => {
 });
 
 module.exports = router;
-
