@@ -1,0 +1,11 @@
+node_modules
+.git
+.next
+.env
+.env.*
+dist
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+

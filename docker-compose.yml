@@ -1,0 +1,58 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: divescorp_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - ./postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - divescorp_net
+
+  backend:
+    build: ./backend
+    container_name: divescorp_backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+    expose:
+      - "3000"
+    networks:
+      - divescorp_net
+
+  frontend:
+    build: ./frontend
+    container_name: divescorp_frontend
+    restart: unless-stopped
+    expose:
+      - "80"
+    networks:
+      - divescorp_net
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: divescorp_cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    networks:
+      - divescorp_net
+
+networks:
+  divescorp_net:
+    driver: bridge
+

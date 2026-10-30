@@ -1,0 +1,57 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Dependencies
+node_modules
+
+# Logs
+*.log
+logs/
+backend_foreground.log
+backend_out.log
+backend_run.log
+
+# Script test/temporer
+tmp_*.js
+test*.js
+check*.js
+inspect_*.js
+inspect_*.py
+
+# Database backup & dumps
+backupo/
+*.sql
+!prisma/migrations/
+!prisma/migrations/**/*.sql
+*.dump
+
+# Tool cache / analisis sementara
+graphify-out/
+inspect_*.js
+inspect_*.py
+
+# Uploads & file runtime user
+/public/uploads
+/public/complaints
+/public/progress
+/public/surveys
+/public/surat-jalan
+/public/samoah
+
+# Frontend build (dilayani terpisah)
+frontend/
+dist/
+
+# Windows artefak
+nul
+Thumbs.db
+desktop.ini
+
+# Editor
+.vscode/
+.idea/
+*.suo
+*.sw?
+.DS_Store

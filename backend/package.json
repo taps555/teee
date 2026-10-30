@@ -1,0 +1,36 @@
+{
+  "name": "hspk-ahsp-importer",
+  "version": "1.0.0",
+  "description": "Import HSPK (Harga Satuan Pokok Kegiatan) & AHSP (Analisa Harga Satuan Pekerjaan) dari file PDF/Excel ke PostgreSQL via Prisma. Dibuat supaya saat harga satuan berubah tiap tahun, tinggal upload file baru tanpa ubah kode.",
+  "main": "src/index.js",
+  "type": "commonjs",
+  "scripts": {
+    "dev": "nodemon src/index.js",
+    "start": "node src/index.js",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:studio": "prisma studio",
+    "generate-docs": "node swagger.js"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.22.0",
+    "bcrypt": "^6.0.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "exceljs": "^4.4.0",
+    "express": "^4.19.2",
+    "googleapis": "^178.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "multer": "^1.4.5-lts.1",
+    "pdf-parse": "^1.1.1",
+    "pdfkit": "^0.19.1",
+    "puppeteer": "^25.8.0",
+    "swagger-autogen": "^2.23.7",
+    "swagger-ui-express": "^5.0.1",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.4",
+    "prisma": "^5.20.0"
+  }
+}
