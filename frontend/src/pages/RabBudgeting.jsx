@@ -735,7 +735,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const handleSaveEdit = async () => {
     if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
     if (!editModal) return;
-    const { item, pricingMode, isByOwner, isStip, rapUnitPrice, sourceJobId } = editModal;
+    const { item, pricingMode, isByOwner, isStip, rapUnitPrice, sourceJobId, grade } = editModal;
+    const gradeToSave = grade || item.grade || project?.grade || null;
     const breakdownPayload = {
       ohComponents: editModal.ohComponents,
       operationalPercent: editModal.ohComponents.filter((c) => c.kind === "OPERATIONAL").reduce((s, c) => s + Number(c.percent || 0), 0),
@@ -749,6 +750,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           ...breakdownPayload,
           isByOwner,
           isStip,
+          grade: gradeToSave,
       }).then(() => refreshGroups());
       
       toast.promise(updatePromise, {
@@ -804,6 +806,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         ...breakdownPayload,
         isByOwner,
         isStip,
+        grade: gradeToSave,
       }).then(() => refreshGroups());
 
       toast.promise(compPromise, {
@@ -1600,6 +1603,17 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           <div className={styles["rab-modal"]}>
             <h3>Ubah Baris Pekerjaan</h3>
             <p className={styles["rab-edit-meta"]}>{editModal.item.name} · {editModal.item.paymentUnit} · Vol: {Number(editModal.item.volume).toFixed(2)}</p>
+
+            <label className={styles["rab-form-label"]}>
+              Grade baris (A = sesuai master, B/C/D = harga disesuaikan manual)
+              <select
+                className={styles["rab-form-input"]}
+                value={editModal.grade || editModal.item.grade || project?.grade || "A"}
+                onChange={(e) => setEditModal({ ...editModal, grade: e.target.value })}
+              >
+                {["A", "B", "C", "D"].map((g) => <option key={g} value={g}>{g}</option>)}
+              </select>
+            </label>
 
             <div className={styles["rab-toggle-row"]}>
               <button type="button" className={[styles["rab-btn"], styles["rab-btn-small"], editModal.isByOwner ? styles["rab-btn-active"] : ""].join(" ")} onClick={toggleByOwner}>

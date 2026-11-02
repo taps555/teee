@@ -124,6 +124,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
       groupId,
       isByOwner,
       isStip,
+      grade,
     } = req.body;
 
     const existing = await prisma.rabItem.findUnique({
@@ -295,6 +296,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
           ohComponents: oh.ohComponents,
           rabUnitPrice: rabSatuan,
           rabTotalPrice: rabTotal,
+          ...(grade !== undefined ? { grade: grade || null } : {}),
           ...(componentUpdate ? { components: componentUpdate } : {}),
           ...(groupId !== undefined ? { groupId: groupId || null } : {}),
           ...(isByOwner !== undefined ? { isByOwner } : {}),
