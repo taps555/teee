@@ -1,6 +1,12 @@
 const rawApi = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
 const API_BASE_URL = rawApi ? `${rawApi}/api` : '/api';
 
+const authHeaders = () => {
+  const token = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : null;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
+
 async function handleResponse(res) {
   const json = await res.json().catch(() => null);
   if (!res.ok) throw new Error(json?.error || json?.message || `Error status ${res.status}`);
@@ -9,12 +15,12 @@ async function handleResponse(res) {
 
 export const timeScheduleService = {
   getProjects: async () => {
-    const res = await fetch(`${API_BASE_URL}/projects`);
+    const res = await fetch(`${API_BASE_URL}/projects`, { headers: authHeaders() });
     return handleResponse(res);
   },
 
   getGlobalSchedule: async () => {
-    const res = await fetch(`${API_BASE_URL}/global-schedule`);
+    const res = await fetch(`${API_BASE_URL}/global-schedule`, { headers: authHeaders() });
     return handleResponse(res);
   },
 
@@ -31,14 +37,14 @@ export const timeScheduleService = {
     if (workSubCategoryId) {
       url.searchParams.append('workSubCategoryId', workSubCategoryId);
     }
-    const res = await fetch(url.toString());
+    const res = await fetch(url.toString(), { headers: authHeaders() });
     return handleResponse(res);
   },
 
   updateStartDate: async (projectId, startDate) => {
     const res = await fetch(`${API_BASE_URL}/projects/${projectId}/start-date`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ startDate }),
     });
     return handleResponse(res);
@@ -47,7 +53,7 @@ export const timeScheduleService = {
   updateItemSchedule: async (rabItemId, startDate, endDate) => {
     const res = await fetch(`${API_BASE_URL}/rap-items/${rabItemId}/schedule`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ startDate, endDate }),
     });
     return handleResponse(res);
@@ -56,7 +62,7 @@ export const timeScheduleService = {
   updateBatchSchedule: async (projectId, schedules) => {
     const res = await fetch(`${API_BASE_URL}/projects/${projectId}/rap-time-schedule/batch`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ schedules }),
     });
     return handleResponse(res);
@@ -65,6 +71,7 @@ export const timeScheduleService = {
   deleteItemSchedule: async (rabItemId) => {
     const res = await fetch(`${API_BASE_URL}/rap-items/${rabItemId}/schedule`, {
       method: "DELETE",
+      headers: authHeaders(),
     });
     return handleResponse(res);
   },
