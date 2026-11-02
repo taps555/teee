@@ -219,15 +219,25 @@ function UploadHspk() {
         {/* MODE UPLOAD: 1 FILE SEMUA vs PER KATEGORI (LAMA) */}
         <div className={styles.hspkField}>
           <label className={styles.hspkLabel}>MODE UPLOAD</label>
-          <div className={styles.formRowGrid}>
-            <label>
-              <input type="radio" name="uploadMode" checked={mode === 'all'} onChange={() => setMode('all')} />
-              {' '}1 file semua kategori (kategori dari nama sheet, grade A)
-            </label>
-            <label>
-              <input type="radio" name="uploadMode" checked={mode === 'single'} onChange={() => setMode('single')} />
-              {' '}Per kategori (lama)
-            </label>
+          <div className={styles.modeCards}>
+            <button
+              type="button"
+              className={`${styles.modeCard} ${mode === 'all' ? styles.modeCardActive : ''}`}
+              onClick={() => setMode('all')}
+            >
+              <span className={styles.modeCardIcon}>📦</span>
+              <span className={styles.modeCardTitle}>1 File Semua Kategori</span>
+              <span className={styles.modeCardDesc}>Kategori otomatis dari nama sheet · grade A</span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.modeCard} ${mode === 'single' ? styles.modeCardActive : ''}`}
+              onClick={() => setMode('single')}
+            >
+              <span className={styles.modeCardIcon}>📁</span>
+              <span className={styles.modeCardTitle}>Per Kategori</span>
+              <span className={styles.modeCardDesc}>Mode lama · pilih kategori + grade manual</span>
+            </button>
           </div>
         </div>
 
