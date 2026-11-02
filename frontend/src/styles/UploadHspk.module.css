@@ -228,7 +228,18 @@
   padding: 14px 16px;
   color: #cfc8b8;
   cursor: pointer;
+  position: relative;
   transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+.modeCheck {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  font-size: 1.1rem;
+  color: #5a5344;
+}
+.modeCardActive .modeCheck {
+  color: var(--gold);
 }
 .modeCard:hover {
   border-color: var(--gold-dim);

@@ -225,18 +225,20 @@ function UploadHspk() {
               className={`${styles.modeCard} ${mode === 'all' ? styles.modeCardActive : ''}`}
               onClick={() => setMode('all')}
             >
+              <span className={styles.modeCheck}>{mode === 'all' ? '☑' : '☐'}</span>
               <span className={styles.modeCardIcon}>📦</span>
-              <span className={styles.modeCardTitle}>1 File Semua Kategori</span>
-              <span className={styles.modeCardDesc}>Kategori otomatis dari nama sheet · grade A</span>
+              <span className={styles.modeCardTitle}>Upload Sekaligus</span>
+              <span className={styles.modeCardDesc}>Satu file untuk semua kategori & grade otomatis A</span>
             </button>
             <button
               type="button"
               className={`${styles.modeCard} ${mode === 'single' ? styles.modeCardActive : ''}`}
               onClick={() => setMode('single')}
             >
+              <span className={styles.modeCheck}>{mode === 'single' ? '☑' : '☐'}</span>
               <span className={styles.modeCardIcon}>📁</span>
-              <span className={styles.modeCardTitle}>Per Kategori</span>
-              <span className={styles.modeCardDesc}>Mode lama · pilih kategori + grade manual</span>
+              <span className={styles.modeCardTitle}>Upload Manual</span>
+              <span className={styles.modeCardDesc}>Pilih kategori & grade sendiri per file</span>
             </button>
           </div>
         </div>
