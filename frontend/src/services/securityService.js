@@ -37,6 +37,9 @@ export const securityService = {
   updatePermissionTemplate: (role, permissions) => fetchAPI(`/security/permissions/templates/${role}`, { method: 'PUT', body: JSON.stringify({ permissions }) }),
   getProjectMemberships: () => fetchAPI('/security/project-memberships'),
   updateProjectMembership: (projectId, userIds) => fetchAPI(`/security/project-memberships/${projectId}`, { method: 'PUT', body: JSON.stringify({ userIds }) }),
+  getPermissionOverrides: () => fetchAPI('/security/permissions/overrides'),
+  updatePermissionOverride: (userId, permissions) => fetchAPI(`/security/permissions/overrides/${userId}`, { method: 'PUT', body: JSON.stringify({ permissions }) }),
+  resetPermissionOverride: (userId) => fetchAPI(`/security/permissions/overrides/${userId}`, { method: 'DELETE' }),
   getLogs: (params = {}) => {
     const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== '' && value != null));
     return fetchAPI(`/security/activity-logs?${query}`);

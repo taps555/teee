@@ -132,6 +132,48 @@ async function seedPermissions(prisma) {
   })));
 }
 
+/**
+ * Akses efektif user: template role + override per user.
+ * Urutan: override per user menang atas template role.
+ * OWNER selalu full MANAGE (tidak bisa di-override).
+ */
+async function getUserAccess(prisma, user) {
+  if (!user) return null;
+  if (user.role === 'OWNER') {
+    return Object.fromEntries(MODULES.map((module) => [module.key, 'MANAGE']));
+  }
+  const overrideRows = await prisma.userPermissionOverride.findMany({
+    where: { userId: user.id },
+    include: { permission: true },
+  });
+  const overridden = new Set(overrideRows.map((row) => row.permission.key));
+
+  const roleRows = await prisma.rolePermission.findMany({
+    where: { role: user.role, allowed: true },
+    include: { permission: true },
+  });
+  const roleKeys = new Set(roleRows.map((row) => row.permission.key));
+  if (roleKeys.size === 0) {
+    const defaults = DEFAULT_TEMPLATE[user.role] || {};
+    for (const [moduleKey, level] of Object.entries(defaults)) {
+      if (level !== 'NONE') roleKeys.add(permissionKey(moduleKey, level));
+    }
+  }
+
+  const access = {};
+  for (const module of MODULES) {
+    let level = 'NONE';
+    if (roleKeys.has(permissionKey(module.key, 'MANAGE'))) level = 'MANAGE';
+    else if (roleKeys.has(permissionKey(module.key, 'READ'))) level = 'READ';
+    // Override per user menimpa hasil template role.
+    if (overridden.has(permissionKey(module.key, 'MANAGE'))) level = 'MANAGE';
+    else if (overridden.has(permissionKey(module.key, 'READ'))) level = 'READ';
+    else if (overridden.has(permissionKey(module.key, 'NONE'))) level = 'NONE';
+    access[module.key] = level;
+  }
+  return access;
+}
+
 function canManageRole(actorRole, targetRole) {
   if (actorRole === 'OWNER') return true;
   if (actorRole !== 'ADMIN') return false;
@@ -151,4 +193,5 @@ module.exports = {
   seedPermissions,
   canManageRole,
   assertRole,
+  getUserAccess,
 };

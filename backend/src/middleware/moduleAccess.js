@@ -1,9 +1,58 @@
 'use strict';
 
 const prisma = require('../lib/prisma');
-const { DEFAULT_TEMPLATE } = require('../services/permissionService');
+const { getUserAccess } = require('../services/permissionService');
 
 const ACCESS_RANK = { NONE: 0, READ: 1, MANAGE: 2 };
+
+// Izin khusus: boleh melihat harga jual (RAB Selling).
+// OWNER selalu boleh. Non-OWNER boleh jika ada override/level
+// rab.MANAGE atau ada baris Selling khusus (rab.SELLING).
+async function canSeeSellingPrice(user) {
+  if (!user) return false;
+  if (user.role === 'OWNER') return true;
+  const permissions = await prisma.permission.findMany({
+    where: { module: 'rab' },
+    select: { id: true, key: true },
+  });
+  const byKey = new Map(permissions.map((permission) => [permission.key, permission.id]));
+  const [roleRows, overrideRows] = await Promise.all([
+    prisma.rolePermission.findMany({
+      where: { role: user.role, permissionId: { in: [...byKey.values()] }, allowed: true },
+      select: { permission: { select: { key: true } } },
+    }),
+    prisma.userPermissionOverride.findMany({
+      where: { userId: user.id, permissionId: { in: [...byKey.values()] } },
+      select: { permission: { select: { key: true } } },
+    }),
+  ]);
+  const keys = new Set([
+    ...roleRows.map((row) => row.permission.key),
+    ...overrideRows.map((row) => row.permission.key),
+  ]);
+  if (keys.size === 0) {
+    const { DEFAULT_TEMPLATE, permissionKey } = require('../services/permissionService');
+    const level = DEFAULT_TEMPLATE[user.role]?.rab || 'NONE';
+    if (level !== 'NONE') keys.add(permissionKey('rab', level));
+  }
+  return keys.has('rab.MANAGE') || keys.has('rab.SELLING');
+}
+
+/**
+ * Tempelkan flag req.user.canSeeSelling sebelum guard selling RAB.
+ */
+async function attachSellingAccess(req, res, next) {
+  try {
+    if (!req.user) return next();
+    req.user.canSeeSelling = await canSeeSellingPrice({ id: req.user.id, role: req.user.role });
+    return next();
+  } catch (error) {
+    console.error('attachSellingAccess error:', error.message);
+    // Fail-closed: tanpa kepastian izin, anggap tidak boleh lihat selling.
+    req.user.canSeeSelling = req.user.role === 'OWNER';
+    return next();
+  }
+}
 
 function resolveModule(pathname) {
   const path = String(pathname || '').toLowerCase();
@@ -48,30 +97,19 @@ function moduleAccessGuard() {
       const module = resolveModule(req.originalUrl || req.url || '');
       if (!module) return next();
 
-      const rows = await prisma.rolePermission.findMany({
-        where: { role: req.user.role, allowed: true },
-        select: { permission: { select: { key: true } } },
-      });
-      const grantedKeys = new Set(rows.map((row) => row.permission.key));
-      if (grantedKeys.size === 0) {
-        // Template belum di-seed untuk role ini -> pakai default, jangan fail-open diam-diam.
-        const defaults = DEFAULT_TEMPLATE[req.user.role] || {};
-        for (const [moduleKey, level] of Object.entries(defaults)) {
-          if (level !== 'NONE') grantedKeys.add(`${moduleKey}.${level}`);
-        }
-        if (grantedKeys.size === 0) return next();
-      }
+      // Akses efektif: template role + override per user (override menang).
+      const access = await getUserAccess(prisma, { id: req.user.id, role: req.user.role });
+      const level = access?.[module] || 'NONE';
 
       const projectId = req.params?.projectId || req.query?.projectId || req.body?.projectId;
       if (req.projectScope && projectId && !req.projectScope.includes(String(projectId))) {
         return res.status(403).json({ error: 'Anda bukan anggota project ini.' });
       }
 
-      const access = accessFromKeys(module, grantedKeys);
-      if (access === 'NONE') {
+      if (level === 'NONE') {
         return res.status(403).json({ error: `Akses halaman ${module} ditolak untuk role ${req.user.role}.` });
       }
-      if (isWrite(req) && access !== 'MANAGE') {
+      if (isWrite(req) && level !== 'MANAGE') {
         return res.status(403).json({ error: `Perubahan data ${module} butuh akses Kelola. Role ${req.user.role} hanya Lihat.` });
       }
       return next();
@@ -130,4 +168,6 @@ module.exports = {
   accessFromKeys,
   canAccessProject,
   attachProjectScope,
+  canSeeSellingPrice,
+  attachSellingAccess,
 };

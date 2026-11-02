@@ -12,7 +12,7 @@ const prisma = require('../../lib/prisma');
 const { verifyToken } = require('../../middleware/auth');
 const { normalizeProfileUpdate, validatePasswordChange, publicUser, groupUsersByRole } = require('../../services/securityService');
 const { sanitizeActivityData } = require('../../services/activityLogService');
-const { loadTemplate, saveTemplate, seedPermissions, MODULES, ROLE_ORDER, canManageRole, assertRole } = require('../../services/permissionService');
+const { loadTemplate, saveTemplate, seedPermissions, MODULES, ROLE_ORDER, canManageRole, assertRole, getUserAccess } = require('../../services/permissionService');
 
 const router = express.Router();
 const SETTINGS_OPEN_ACCESS = process.env.SETTINGS_OPEN_ACCESS !== 'false';
@@ -261,30 +261,94 @@ router.get('/permissions/modules', async (req, res) => {
 });
 
 // Akses milik user login sendiri: dipakai guard frontend (sidebar menu & halaman).
+// Hasil = template role + override per user (override menang, OWNER selalu full).
 router.get('/permissions/my-access', async (req, res) => {
   try {
     if (!req.user) return res.status(401).json({ error: 'Belum login.' });
     const role = req.user.role;
     if (role === 'OWNER') {
       const allManage = Object.fromEntries(MODULES.map((module) => [module.key, 'MANAGE']));
-      return res.json({ data: { role, template: allManage, projectScope: null } });
+      return res.json({ data: { role, template: allManage, projectScope: null, overrides: {} } });
     }
-    const rows = await prisma.rolePermission.findMany({
-      where: { role, allowed: true },
-      select: { permission: { select: { key: true } } },
+    const template = await getUserAccess(prisma, { id: req.user.id, role });
+    const overrideRows = await prisma.userPermissionOverride.findMany({
+      where: { userId: req.user.id },
+      include: { permission: true },
     });
-    const granted = new Set(rows.map((row) => row.permission.key));
-    const grid = {};
-    for (const module of MODULES) {
-      if (granted.has(`${module.key}.MANAGE`)) grid[module.key] = 'MANAGE';
-      else if (granted.has(`${module.key}.READ`)) grid[module.key] = 'READ';
-      else grid[module.key] = 'NONE';
-    }
+    const overrides = Object.fromEntries(overrideRows.map((row) => [row.permission.key, row.allowed]));
     const memberships = await prisma.projectMember.findMany({ where: { userId: req.user.id }, select: { projectId: true } });
-    res.json({ data: { role, template: grid, projectScope: memberships.length ? memberships.map((m) => m.projectId) : null } });
+    res.json({ data: { role, template, projectScope: memberships.length ? memberships.map((m) => m.projectId) : null, overrides } });
   } catch (error) {
     res.status(500).json({ error: error.message || 'Gagal memuat akses.' });
   }
+});
+
+// Override akses per user (hanya OWNER). Menimpa template role user tersebut.
+router.get('/permissions/overrides', async (req, res) => {
+  try {
+    if (req.user?.role !== 'OWNER') return res.status(403).json({ error: 'Hanya OWNER yang dapat melihat override akses.' });
+    const rows = await prisma.userPermissionOverride.findMany({
+      include: { permission: true, user: { select: { id: true, name: true, username: true, role: true } } },
+      orderBy: { createdAt: 'desc' },
+    });
+    res.json({ data: rows.map((row) => ({ id: row.id, userId: row.userId, user: row.user, module: row.permission.module, level: row.permission.action, allowed: row.allowed })) });
+  } catch (error) { res.status(500).json({ error: error.message || 'Gagal memuat override akses.' }); }
+});
+
+router.put('/permissions/overrides/:userId', async (req, res) => {
+  try {
+    if (req.user?.role !== 'OWNER') return res.status(403).json({ error: 'Hanya OWNER yang dapat mengatur override akses.' });
+    const userId = String(req.params.userId);
+    const permissions = req.body?.permissions || {};
+    const target = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true, name: true } });
+    if (!target) return res.status(404).json({ error: 'User tidak ditemukan.' });
+    if (target.role === 'OWNER') return res.status(400).json({ error: 'OWNER tidak bisa di-override (selalu full akses).' });
+    const validLevels = ['NONE', 'READ', 'MANAGE'];
+    const wanted = {};
+    for (const module of MODULES) {
+      if (permissions[module.key] === undefined) continue;
+      const level = String(permissions[module.key]).toUpperCase();
+      if (!validLevels.includes(level)) return res.status(400).json({ error: `Level tidak valid untuk ${module.label}.` });
+      wanted[module.key] = level;
+    }
+    const allPermissions = await prisma.permission.findMany();
+    await prisma.$transaction(async (tx) => {
+      for (const [moduleKey, level] of Object.entries(wanted)) {
+        if (level === 'NONE') {
+          const nonePermission = allPermissions.find((permission) => permission.key === `${moduleKey}.NONE`);
+          if (!nonePermission) continue;
+          await tx.userPermissionOverride.upsert({
+            where: { userId_permissionId: { userId, permissionId: nonePermission.id } },
+            create: { userId, permissionId: nonePermission.id, allowed: true },
+            update: { allowed: true },
+          });
+        } else {
+          const match = allPermissions.find((permission) => permission.key === `${moduleKey}.${level}`);
+          if (!match) continue;
+          // Hapus semua level lain modul ini, lalu simpan level terpilih.
+          const moduleIds = allPermissions.filter((permission) => permission.module === moduleKey).map((permission) => permission.id);
+          await tx.userPermissionOverride.deleteMany({ where: { userId, permissionId: { in: moduleIds.filter((id) => id !== match.id) } } });
+          await tx.userPermissionOverride.upsert({
+            where: { userId_permissionId: { userId, permissionId: match.id } },
+            create: { userId, permissionId: match.id, allowed: true },
+            update: { allowed: true },
+          });
+        }
+      }
+    });
+    await logSecurity(req, { module: 'SETTING', action: 'PERMISSION_OVERRIDE_UPDATE', entityType: 'USER', entityId: userId, entityName: target.name, summary: `Override akses ${target.name} diperbarui.`, changes: wanted });
+    res.json({ message: `Override akses ${target.name} disimpan.`, data: wanted });
+  } catch (error) { res.status(error.statusCode || 400).json({ error: error.message || 'Gagal menyimpan override akses.' }); }
+});
+
+router.delete('/permissions/overrides/:userId', async (req, res) => {
+  try {
+    if (req.user?.role !== 'OWNER') return res.status(403).json({ error: 'Hanya OWNER yang dapat menghapus override akses.' });
+    const userId = String(req.params.userId);
+    await prisma.userPermissionOverride.deleteMany({ where: { userId } });
+    await logSecurity(req, { module: 'SETTING', action: 'PERMISSION_OVERRIDE_RESET', entityType: 'USER', entityId: userId, entityName: userId, summary: 'Override akses user dihapus (kembali ke template role).', changes: {} });
+    res.json({ message: 'Override akses dihapus. User kembali memakai template role.' });
+  } catch (error) { res.status(500).json({ error: error.message || 'Gagal menghapus override akses.' }); }
 });
 
 // Project membership: pembatas data setelah permission halaman lolos.

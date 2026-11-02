@@ -48,6 +48,7 @@ export const AccessProvider = ({ children }) => {
 
   const value = useMemo(() => {
     const template = access?.template || null;
+    const overrides = access?.overrides || {};
     const level = (module) => {
       if (!template) return 'MANAGE'; // belum termuat / OWNER / fallback
       return template[module] || 'NONE';
@@ -55,6 +56,9 @@ export const AccessProvider = ({ children }) => {
     return {
       ready,
       template,
+      overrides,
+      // True jika user ini punya pengecualian khusus di modul tsb.
+      hasOverride: (module) => Object.keys(overrides).some((key) => key.startsWith(`${module}.`) && overrides[key]),
       projectScope: access?.projectScope ?? null,
       role: access?.role ?? null,
       level,
