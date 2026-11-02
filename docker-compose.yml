@@ -30,6 +30,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
     expose:
       - "3000"
+    ports:
+      - "3000:3000"
     networks:
       - divescorp_net
 
@@ -39,13 +41,17 @@ services:
     restart: unless-stopped
     expose:
       - "80"
+    ports:
+      - "80:80"
     networks:
       - divescorp_net
 
   cloudflared:
     image: cloudflare/cloudflared:latest
     container_name: divescorp_cloudflared
-    restart: unless-stopped
+    restart: "no"
+    profiles:
+      - tunnel
     command: tunnel --no-autoupdate run
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN}
