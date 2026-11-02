@@ -59,6 +59,11 @@ function resolveModule(pathname) {
   // Exempt: keamanan & auth punya guard sendiri.
   if (path.startsWith('/api/security') || path.startsWith('/api/auth')) return null;
   if (path.startsWith('/api/hspk') || path.startsWith('/api/work-categories') || path.startsWith('/api/upload') || path.startsWith('/api/jobs')) return null;
+  if (path.includes('/time-schedule') || path.includes('/rap-time-schedule') || path.startsWith('/api/global-schedule')) return 'project';
+  if (path.includes('/join-opname')) return 'bv';
+  if (path.includes('/complaint') || path.includes('/bast')) return 'project';
+  if (path.startsWith('/api/tasks')) return 'project';
+  if (path.includes('lapangan')) return 'purchasing';
   if (path.includes('/rab-items') || path.startsWith('/api/rab')) return 'rab';
   if (path.includes('/bv-items') || path.startsWith('/api/bv')) return 'bv';
   if (path.includes('/survey') || path.startsWith('/api/surveys')) return 'survey';
