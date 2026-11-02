@@ -637,7 +637,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       if (grade) params.set("grade", grade);
       if (project?.hspkPeriod) params.set("period", project.hspkPeriod);
 
-      const response = await fetch(`${API_BASE}/jobs?${params.toString()}`);
+      const response = await fetch(`${API_BASE}/jobs?${params.toString()}`, {
+        headers: { Authorization: *** ${localStorage.getItem("token")}` },
+      });
       if (response.ok) {
         const results = await response.json();
         setEditModal((prev) => ({
@@ -672,9 +674,15 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       if (period) scope.set("period", period);
       const queryString = scope.toString();
       const [rb, ra, ru] = await Promise.all([
-        fetch(`${API_BASE}/price-items?type=BAHAN&${queryString}`),
-        fetch(`${API_BASE}/price-items?type=ALAT&${queryString}`),
-        fetch(`${API_BASE}/price-items?type=UPAH&${queryString}`),
+        fetch(`${API_BASE}/price-items?type=BAHAN&${queryString}`, {
+          headers: { Authorization: *** ${localStorage.getItem("token")}` },
+        }),
+        fetch(`${API_BASE}/price-items?type=ALAT&${queryString}`, {
+          headers: { Authorization: *** ${localStorage.getItem("token")}` },
+        }),
+        fetch(`${API_BASE}/price-items?type=UPAH&${queryString}`, {
+          headers: { Authorization: *** ${localStorage.getItem("token")}` },
+        }),
       ]);
       const [db, da, du] = await Promise.all([
         rb.ok ? rb.json() : [],
@@ -865,7 +873,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       if (grade) params.set("grade", grade);
       if (project?.hspkPeriod) params.set("period", project.hspkPeriod);
 
-      const res = await fetch(`${API_BASE}/jobs?${params.toString()}`);
+      const res = await fetch(`${API_BASE}/jobs?${params.toString()}`, {
+        headers: { Authorization: *** ${localStorage.getItem("token")}` },
+      });
       if (res.ok) {
         const data = await res.json();
         setBulkSwitchModal((prev) => ({ ...prev, switchResults: Array.isArray(data) ? data : [] }));
