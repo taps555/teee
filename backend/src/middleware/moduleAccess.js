@@ -97,6 +97,10 @@ function moduleAccessGuard() {
   return async (req, res, next) => {
     try {
       if (!req.user) return next();
+    if (!prisma.projectMember) {
+      req.projectScope = null;
+      return next();
+    }
       if (req.user.role === 'OWNER') return next();
 
       const module = resolveModule(req.originalUrl || req.url || '');
@@ -133,6 +137,7 @@ function moduleAccessGuard() {
 async function canAccessProject(user, projectId) {
   if (!user) return false;
   if (user.role === 'OWNER' || user.role === 'ADMIN') return true;
+  if (!prisma.projectMember) return true;
   const membershipCount = await prisma.projectMember.count({ where: { userId: user.id } });
   if (membershipCount === 0) return true;
   if (!projectId) return true;
@@ -148,6 +153,10 @@ async function canAccessProject(user, projectId) {
 async function attachProjectScope(req, res, next) {
   try {
     if (!req.user) return next();
+    if (!prisma.projectMember) {
+      req.projectScope = null;
+      return next();
+    }
     if (req.user.role === 'OWNER' || req.user.role === 'ADMIN') {
       req.projectScope = null;
       return next();
@@ -176,3 +185,4 @@ module.exports = {
   canSeeSellingPrice,
   attachSellingAccess,
 };
+
