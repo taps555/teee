@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import styles from '../styles/UploadHspk.module.css';
-import { UploadCloud, FileText, AlertCircle, RotateCcw, Trash2, Loader2, History } from 'lucide-react';
+import { UploadCloud, FileText, AlertCircle, RotateCcw, Trash2, Loader2, History, Package, FolderOpen, CheckSquare, Square } from 'lucide-react';
 import Header from '../components/Header';
 import { hspkService } from '../services/hspkService';
 import toast from 'react-hot-toast';
@@ -225,18 +225,18 @@ function UploadHspk() {
               className={`${styles.modeCard} ${mode === 'all' ? styles.modeCardActive : ''}`}
               onClick={() => setMode('all')}
             >
-              <span className={styles.modeCheck}>{mode === 'all' ? '☑' : '☐'}</span>
-              <span className={styles.modeCardIcon}>📦</span>
+              <span className={styles.modeCheck}>{mode === 'all' ? <CheckSquare size={18} /> : <Square size={18} />}</span>
+              <span className={styles.modeCardIcon}><Package size={26} /></span>
               <span className={styles.modeCardTitle}>Upload Sekaligus</span>
-              <span className={styles.modeCardDesc}>Satu file untuk semua kategori & grade otomatis A</span>
+              <span className={styles.modeCardDesc}>Satu file untuk semua kategori dan grade otomatis A</span>
             </button>
             <button
               type="button"
               className={`${styles.modeCard} ${mode === 'single' ? styles.modeCardActive : ''}`}
               onClick={() => setMode('single')}
             >
-              <span className={styles.modeCheck}>{mode === 'single' ? '☑' : '☐'}</span>
-              <span className={styles.modeCardIcon}>📁</span>
+              <span className={styles.modeCheck}>{mode === 'single' ? <CheckSquare size={18} /> : <Square size={18} />}</span>
+              <span className={styles.modeCardIcon}><FolderOpen size={26} /></span>
               <span className={styles.modeCardTitle}>Upload Manual</span>
               <span className={styles.modeCardDesc}>Pilih kategori & grade sendiri per file</span>
             </button>
