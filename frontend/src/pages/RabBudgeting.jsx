@@ -638,7 +638,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       if (project?.hspkPeriod) params.set("period", project.hspkPeriod);
 
       const response = await fetch(`${API_BASE}/jobs?${params.toString()}`, {
-        headers: { Authorization: *** ${localStorage.getItem("token")}` },
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
       });
       if (response.ok) {
         const results = await response.json();
@@ -675,13 +675,13 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       const queryString = scope.toString();
       const [rb, ra, ru] = await Promise.all([
         fetch(`${API_BASE}/price-items?type=BAHAN&${queryString}`, {
-          headers: { Authorization: *** ${localStorage.getItem("token")}` },
+          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
         }),
         fetch(`${API_BASE}/price-items?type=ALAT&${queryString}`, {
-          headers: { Authorization: *** ${localStorage.getItem("token")}` },
+          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
         }),
         fetch(`${API_BASE}/price-items?type=UPAH&${queryString}`, {
-          headers: { Authorization: *** ${localStorage.getItem("token")}` },
+          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
         }),
       ]);
       const [db, da, du] = await Promise.all([
@@ -874,7 +874,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       if (project?.hspkPeriod) params.set("period", project.hspkPeriod);
 
       const res = await fetch(`${API_BASE}/jobs?${params.toString()}`, {
-        headers: { Authorization: *** ${localStorage.getItem("token")}` },
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
       });
       if (res.ok) {
         const data = await res.json();

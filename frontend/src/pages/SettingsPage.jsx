@@ -243,7 +243,7 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
                   ))}
                 </div>
               </div>
-            ) : (
+            ) : accessTab === 'members' ? (
               <div className="setting-access-panel">
                 <aside className="setting-access-side">
                   <span className="setting-access-label">Project</span>
@@ -334,7 +334,7 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
                   </div>
                 </div>
               </div>
-            )}
+            ) : null}
 
             <div className="setting-save">
               <span>{accessTab === 'pages' ? 'Owner selalu memiliki akses penuh.' : accessTab === 'overrides' ? 'Kosong = ikut template role. Reset menghapus semua khusus user ini.' : 'Owner dan Admin selalu melihat semua project.'}</span>
