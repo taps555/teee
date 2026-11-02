@@ -67,24 +67,31 @@ async function upsertPriceItem(
   { type, name, unit, price, period, discipline, grade, workCategoryId, filename, batchId },
 ) {
   const effectiveDiscipline = workCategoryId ? null : discipline;
-  const key = priceItemKey(type, name, unit) + `|${effectiveDiscipline}|${grade}|${workCategoryId || ""}`;
+  const key = priceItemKey(type, name, unit) + `|G|${grade}|${workCategoryId || ""}`;
   if (cache.has(key)) return cache.get(key);
 
-  const where = workCategoryId
-    ? { uniq_price_item_work_category: { type, name, unit, period, workCategoryId, grade } }
-    : { uniq_price_item: { type, name, unit, period, discipline, grade } };
-  const categoryData = workCategoryId
-    ? { discipline: null, workCategory: { connect: { id: workCategoryId } } }
-    : {};
+  // Global (tanpa kategori): DB tidak izinkan null di unique work_category.
+  // Solusi: simpan global sebagai workCategoryId = GLOBAL_CAT (dibuat sekali).
+  let globalCatId = null;
+  if (!workCategoryId) {
+    let g = await prisma.workCategory.findUnique({ where: { code: 'GLOBAL' } });
+    if (!g) {
+      g = await prisma.workCategory.create({
+        data: { code: 'GLOBAL', name: 'GLOBAL (tanpa kategori)', isActive: false, sortOrder: 99 },
+      });
+    }
+    globalCatId = g.id;
+  }
+  const catId = workCategoryId || globalCatId;
+  const where = { uniq_price_item_work_category: { type, name, unit, period, workCategoryId: catId, grade } };
+  const categoryData = { discipline: null, workCategory: { connect: { id: catId } } };
   const rec = await prisma.priceItem.upsert({
     where,
     update: {
       price,
       source: filename,
       batch: { connect: { id: batchId } },
-      ...(workCategoryId
-        ? { discipline: null, workCategory: { connect: { id: workCategoryId } } }
-        : {}),
+      ...categoryData,
     },
     create: {
       type,
@@ -92,7 +99,7 @@ async function upsertPriceItem(
       unit,
       price,
       period,
-      discipline: effectiveDiscipline,
+      discipline: null,
       grade,
       ...categoryData,
       source: filename,
@@ -104,11 +111,68 @@ async function upsertPriceItem(
 }
 
 /**
+ * Mapping nama sheet Excel -> kode kategori master (WorkCategory.code).
+ * Sheet rekap ("Daftar Harga...", "Upah Bahan...") -> null = harga global tanpa kategori.
+ */
+const SHEET_CATEGORY_MAP = [
+  [/daftar harga satuan pekerjaan/i, null],
+  [/upah[\s-]*bahan/i, null],
+  [/persiapan/i, 'STRUKTUR'],
+  [/galian/i, 'STRUKTUR'],
+  [/timbunan|urugan|pemadatan/i, 'STRUKTUR'],
+  [/angkut material/i, 'STRUKTUR'],
+  [/geotekstil|geomembran/i, 'STRUKTUR'],
+  [/pembongkaran/i, 'STRUKTUR'],
+  [/rangka atap/i, 'STRUKTUR'],
+  [/^beton$/i, 'STRUKTUR'],
+  [/pondasi/i, 'STRUKTUR'],
+  [/baja/i, 'STRUKTUR'],
+  [/beton pracetak/i, 'STRUKTUR'],
+  [/beton prategang/i, 'STRUKTUR'],
+  [/struktur kayu/i, 'STRUKTUR'],
+  [/dinding penahan/i, 'STRUKTUR'],
+  [/risha/i, 'STRUKTUR'],
+  [/jalan.*pemukiman/i, 'STRUKTUR'],
+  [/penutup atap/i, 'ARSITEKTUR'],
+  [/plafon/i, 'ARSITEKTUR'],
+  [/pasangan dinding/i, 'ARSITEKTUR'],
+  [/plesteran|acian/i, 'ARSITEKTUR'],
+  [/pengecatan|pelituran|cat/i, 'ARSITEKTUR'],
+  [/penutup lantai/i, 'ARSITEKTUR'],
+  [/pintu.*jendela/i, 'ARSITEKTUR'],
+  [/\bkaca\b/i, 'ARSITEKTUR'],
+  [/besi.*aluminium/i, 'ARSITEKTUR'],
+  [/\bkayu\b/i, 'ARSITEKTUR'],
+  [/ornamen/i, 'INTERIOR'],
+  [/signage/i, 'INTERIOR'],
+  [/sanitair/i, 'INTERIOR'],
+  [/lansekap|landskap/i, 'INTERIOR'],
+  [/jaringan listrik/i, 'MEP'],
+  [/perpipaan.*proteksi|proteksi.*kebakar/i, 'MEP'],
+  [/sistem air minum/i, 'MEP'],
+  [/sistem air limbah/i, 'MEP'],
+  [/bak kontrol/i, 'MEP'],
+  [/perpipaan dalam gedung/i, 'MEP'],
+  [/sistem air hujan/i, 'MEP'],
+  [/sambungan rumah/i, 'MEP'],
+  [/drainase/i, 'MEP'],
+  [/jaringan pipa luar/i, 'MEP'],
+];
+
+function sheetToCategoryCode(sheetName) {
+  for (const [re, code] of SHEET_CATEGORY_MAP) {
+    if (re.test(sheetName || '')) return code;
+  }
+  return undefined; // tidak dikenal
+}
+
+/**
  * @param {object} params
  * @param {{materials:Array, jobs:Array, issues:Array}} params.parsed hasil dari parser
  * @param {number} params.period tahun berlaku HSPK, mis. 2026
  * @param {string} params.filename nama file asal (untuk audit)
  * @param {'PDF'|'XLSX'|'CSV'} params.fileKind
+ * @param {boolean} params.parseAll true = mode 1-file-semua (kategori dari nama sheet)
  */
 async function importParsedData({
   parsed,
@@ -116,6 +180,7 @@ async function importParsedData({
   discipline,
   grade,
   workCategoryId,
+  parseAll,
   filename,
   fileKind,
 }) {
@@ -132,21 +197,47 @@ async function importParsedData({
   });
 
   const effectiveDiscipline = workCategoryId ? null : discipline;
+  const effectiveGrade = parseAll ? (grade || 'A') : grade;
   const priceItemCache = new Map();
+
+  // Mode ALL: petakan kode kategori -> id sekali di awal.
+  let categoryIdByCode = {};
+  if (parseAll) {
+    const cats = await prisma.workCategory.findMany({ where: { isActive: true } });
+    for (const c of cats) categoryIdByCode[c.code] = c.id;
+  }
+  const resolveCategoryId = (sheetName) => {
+    if (!parseAll) return workCategoryId;
+    const code = sheetToCategoryCode(sheetName);
+    if (code === null) return null; // sheet rekap -> harga global
+    if (code === undefined) return null; // tidak dikenal -> global + catat issue
+    return categoryIdByCode[code] || null;
+  };
 
   try {
     for (const m of parsed.materials) {
       if (m.price == null) continue;
       const type = classifyResourceType(m.name, m.unit);
+      // Mode ALL: materials dari sheet harga (Upah Bahan / rekap) = GLOBAL.
+      let mCatId = parseAll ? resolveCategoryId(m.sheetName) : workCategoryId;
+      if (parseAll && !mCatId) {
+        let g = await prisma.workCategory.findUnique({ where: { code: 'GLOBAL' } });
+        if (!g) {
+          g = await prisma.workCategory.create({
+            data: { code: 'GLOBAL', name: 'GLOBAL (tanpa kategori)', isActive: false, sortOrder: 99 },
+          });
+        }
+        mCatId = g.id;
+      }
       await upsertPriceItem(priceItemCache, {
         type,
         name: m.name,
         unit: m.unit,
         price: m.price,
         period,
-        discipline: effectiveDiscipline,
-        grade,
-        workCategoryId,
+        discipline: parseAll ? null : effectiveDiscipline,
+        grade: effectiveGrade,
+        workCategoryId: mCatId,
         filename,
         batchId: batch.id,
       });
@@ -157,15 +248,25 @@ async function importParsedData({
         const type = SECTION_TYPE[sectionKey];
         for (const item of job[sectionKey]) {
           if (item.price == null) continue;
+          let compCatId = parseAll ? resolveCategoryId(job.category) : workCategoryId;
+          if (parseAll && !compCatId) {
+            let g2 = await prisma.workCategory.findUnique({ where: { code: 'GLOBAL' } });
+            if (!g2) {
+              g2 = await prisma.workCategory.create({
+                data: { code: 'GLOBAL', name: 'GLOBAL (tanpa kategori)', isActive: false, sortOrder: 99 },
+              });
+            }
+            compCatId = g2.id;
+          }
           await upsertPriceItem(priceItemCache, {
             type,
             name: item.name,
             unit: item.unit,
             price: item.price,
             period,
-            discipline: effectiveDiscipline,
-            grade,
-            workCategoryId,
+            discipline: parseAll ? null : effectiveDiscipline,
+            grade: effectiveGrade,
+            workCategoryId: compCatId,
             filename,
             batchId: batch.id,
           });
@@ -181,26 +282,32 @@ async function importParsedData({
         job.equipment.length > 0;
       if (!hasComponents) continue;
 
+      // Mode ALL: kategori per job dari nama sheet (job.category = sheetName).
+      const jobCatId = parseAll ? resolveCategoryId(job.category) : workCategoryId;
+      const jobGrade = effectiveGrade;
+      const jobDisc = parseAll ? null : effectiveDiscipline;
+
+      // jobCatId null (sheet tak dikenal) -> pakai GLOBAL_CAT sama seperti price.
+      let jtCatId = jobCatId;
+      if (!jtCatId) {
+        let g = await prisma.workCategory.findUnique({ where: { code: 'GLOBAL' } });
+        if (!g) {
+          g = await prisma.workCategory.create({
+            data: { code: 'GLOBAL', name: 'GLOBAL (tanpa kategori)', isActive: false, sortOrder: 99 },
+          });
+        }
+        jtCatId = g.id;
+      }
       const jt = await prisma.jobType.upsert({
-        where: workCategoryId
-          ? {
-              uniq_job_type_work_category: {
-                name: job.name,
-                paymentUnit: job.paymentUnit,
-                period,
-                workCategoryId,
-                grade,
-              },
-            }
-          : {
-              uniq_job_type: {
-                name: job.name,
-                paymentUnit: job.paymentUnit,
-                period,
-                discipline: effectiveDiscipline,
-                grade,
-              },
-            },
+        where: {
+          uniq_job_type_work_category: {
+            name: job.name,
+            paymentUnit: job.paymentUnit,
+            period,
+            workCategoryId: jtCatId,
+            grade: jobGrade,
+          },
+        },
         update: {
           category: job.category || undefined,
           reference: job.reference || undefined,
@@ -208,9 +315,8 @@ async function importParsedData({
           batch: { connect: { id: batch.id } },
           needsReview: !!job.needsReview,
           overhead: job.overhead,
-          ...(workCategoryId
-            ? { discipline: null, workCategory: { connect: { id: workCategoryId } } }
-            : {}),
+          discipline: null,
+          workCategory: { connect: { id: jtCatId } },
         },
         create: {
           name: job.name,
@@ -218,11 +324,9 @@ async function importParsedData({
           category: job.category,
           reference: job.reference,
           period,
-          discipline: effectiveDiscipline,
-          grade,
-          ...(workCategoryId
-            ? { workCategory: { connect: { id: workCategoryId } } }
-            : {}),
+          discipline: null,
+          grade: jobGrade,
+          workCategory: { connect: { id: jtCatId } },
           source: filename,
           batch: { connect: { id: batch.id } },
           needsReview: !!job.needsReview,
@@ -237,9 +341,10 @@ async function importParsedData({
         const type = SECTION_TYPE[sectionKey];
         for (const item of job[sectionKey]) {
           if (item.price == null || item.coefficient == null) continue;
+          const jtCompCatId = jtCatId;
           const priceItemId = priceItemCache.get(
             priceItemKey(type, item.name, item.unit) +
-              `|${effectiveDiscipline}|${grade}|${workCategoryId || ""}`,
+              `|G|${jobGrade}|${jtCompCatId || ""}`,
           );
           if (!priceItemId) continue;
           componentRows.push({

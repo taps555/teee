@@ -34,8 +34,12 @@ router.post('/upload', upload.single('file'), async (req, res) => {
       return res.status(400).json({ error: 'Field "period" (tahun HSPK) wajib diisi, contoh: 2026.' });
     }
 
-    const { discipline, grade, workCategoryId } = req.body;
+    const { discipline, grade, workCategoryId, mode } = req.body;
+    const uploadAll = mode === 'all';
 
+    // Jalur ALL (1 file semua kategori): cuma butuh period + file.
+    // Kategori diambil dari nama sheet, grade default A.
+    if (!uploadAll) {
     // Jalur dinamis: kategori master dipilih, discipline boleh kosong.
     if (workCategoryId) {
       const category = await prisma.workCategory.findUnique({
@@ -53,6 +57,7 @@ router.post('/upload', upload.single('file'), async (req, res) => {
 
     if (!grade) {
       return res.status(400).json({ error: 'Field "grade" wajib diisi, contoh: A, B, atau C.' });
+    }
     }
 
     const fileKind = detectFileKind(req.file.originalname, req.file.mimetype);
@@ -73,12 +78,15 @@ router.post('/upload', upload.single('file'), async (req, res) => {
     }
 
     const effectiveDiscipline = workCategoryId ? null : discipline;
+    const gradeForBatch = grade || (mode === 'all' ? 'A' : grade);
+    const parseAll = mode === 'all';
     const result = await importParsedData({
       parsed,
       period,
       discipline: effectiveDiscipline,
-      grade,
+      grade: gradeForBatch,
       workCategoryId,
+      parseAll,
       filename: req.file.originalname,
       fileKind,
     });

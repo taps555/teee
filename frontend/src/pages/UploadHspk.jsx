@@ -8,6 +8,7 @@ import toast from 'react-hot-toast';
 function UploadHspk() {
   const [file, setFile] = useState(null);
   const [period, setPeriod] = useState('');
+  const [mode, setMode] = useState('all');
   const [workCategoryId, setWorkCategoryId] = useState('');
   const [grade, setGrade] = useState('');
   const [result, setResult] = useState(null);
@@ -108,13 +109,18 @@ function UploadHspk() {
     const form = new FormData();
     form.append('file', file);
     form.append('period', period);
-    if (workCategoryId) {
-      form.append('workCategoryId', workCategoryId);
-    } else if (selectedCategory) {
-      // Legacy: kirim discipline dari kode kategori terpilih
-      form.append('discipline', selectedCategory.code);
+    if (mode === 'all') {
+      // Jalur 1 file semua kategori: kategori dari nama sheet, grade default A.
+      form.append('mode', 'all');
+    } else {
+      if (workCategoryId) {
+        form.append('workCategoryId', workCategoryId);
+      } else if (selectedCategory) {
+        // Legacy: kirim discipline dari kode kategori terpilih
+        form.append('discipline', selectedCategory.code);
+      }
+      form.append('grade', grade);
     }
-    form.append('grade', grade);
 
     toast.promise(hspkService.upload(form), {
       loading: 'Mengunggah HSPK...',
@@ -210,7 +216,23 @@ function UploadHspk() {
           />
         </div>
 
-        {/* KATEGORI PEKERJAAN & GRADE (BARIS 2 KOLOM) */}
+        {/* MODE UPLOAD: 1 FILE SEMUA vs PER KATEGORI (LAMA) */}
+        <div className={styles.hspkField}>
+          <label className={styles.hspkLabel}>MODE UPLOAD</label>
+          <div className={styles.formRowGrid}>
+            <label>
+              <input type="radio" name="uploadMode" checked={mode === 'all'} onChange={() => setMode('all')} />
+              {' '}1 file semua kategori (kategori dari nama sheet, grade A)
+            </label>
+            <label>
+              <input type="radio" name="uploadMode" checked={mode === 'single'} onChange={() => setMode('single')} />
+              {' '}Per kategori (lama)
+            </label>
+          </div>
+        </div>
+
+        {/* KATEGORI PEKERJAAN & GRADE (BARIS 2 KOLOM) — hanya mode per kategori */}
+        {mode === 'single' && (
         <div className={styles.formRowGrid}>
           <div className={styles.hspkField}>
             <label className={styles.hspkLabel}>KATEGORI PEKERJAAN</label>
@@ -240,6 +262,7 @@ function UploadHspk() {
             </select>
           </div>
         </div>
+        )}
 
         {/* MODE EDIT BANNER */}
         {editingBatch && (
