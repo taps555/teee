@@ -213,6 +213,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
           coefficient: c.coefficient,
           unitPrice: c.unitPrice,
           lineTotal,
+          grade: ["A", "B", "C", "D"].includes(c.grade) ? c.grade : "A",
         };
       });
 

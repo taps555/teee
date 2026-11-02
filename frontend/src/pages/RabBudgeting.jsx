@@ -64,6 +64,7 @@ const blankComponent = () => ({
   section: "BAHAN",
   coefficient: "1",
   unitPrice: "",
+  grade: "A",
 });
 
 // Subtotal satu baris komponen = koefisien x harga satuan
@@ -445,6 +446,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           section: c.section,
           coefficient: String(c.coefficient),
           unitPrice: String(c.unitPrice),
+          grade: c.grade || "A",
         }))
       : [blankComponent()];
     const initialComponents = itemOhComponents(item);
@@ -711,6 +713,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         unit: priceItem.unit || rows[idx].unit,
         section: priceItem.type === "ALAT" ? "ALAT" : priceItem.type === "UPAH" ? "UPAH" : "BAHAN",
         unitPrice: String(Math.round(Number(priceItem.price) || 0)),
+        grade: rows[idx].grade || priceItem.grade || "A",
       };
       return { ...prev, components: rows, bahanResults: [], bahanQuery: "" };
     });
@@ -795,6 +798,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           section: ["BAHAN", "UPAH", "ALAT"].includes(c.section) ? c.section : "BAHAN",
           coefficient: Number(c.coefficient),
           unitPrice: Number(String(c.unitPrice).replace(/[^0-9]/g, "")) || 0,
+          grade: ["A", "B", "C", "D"].includes(c.grade) ? c.grade : "A",
         }));
 
       if (rows.length === 0) {
@@ -1719,8 +1723,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                       <th style={{ width: '9%' }}>Satuan</th>
                       <th style={{ width: '9%' }}>Jenis</th>
                       <th style={{ width: '11%' }}>Koef./Qty</th>
-                      <th style={{ width: '17%' }}>Harga Satuan</th>
-                      <th style={{ width: '14%' }}>Subtotal</th>
+                      <th style={{ width: '8%' }}>Grade</th>
+                      <th style={{ width: '15%' }}>Harga Satuan</th>
+                      <th style={{ width: '12%' }}>Subtotal</th>
                       <th style={{ width: '6%' }}></th>
                     </tr>
                   </thead>
@@ -1767,6 +1772,19 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                             value={c.coefficient}
                             onChange={(e) => setComponentField(idx, "coefficient", e.target.value)}
                           />
+                        </td>
+                        <td>
+                          <select
+                            className={styles["rab-form-input"]}
+                            style={{ marginTop: 0 }}
+                            value={c.grade || "A"}
+                            onChange={(e) => setComponentField(idx, "grade", e.target.value)}
+                          >
+                            <option value="A">A</option>
+                            <option value="B">B</option>
+                            <option value="C">C</option>
+                            <option value="D">D</option>
+                          </select>
                         </td>
                         <td>
                           <input

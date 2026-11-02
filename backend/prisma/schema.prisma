@@ -551,6 +551,7 @@ model RabItemComponent {
   coefficient Decimal      @db.Decimal(14, 6)
   unitPrice   Decimal      @db.Decimal(18, 4)
   lineTotal   Decimal      @db.Decimal(18, 4)
+  grade       String       @default("A")
 }
 
 model RabGroup {
