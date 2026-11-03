@@ -35,6 +35,10 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
   const [memberProjectQuery, setMemberProjectQuery] = useState('');
   const [memberUserQuery, setMemberUserQuery] = useState('');
   const [accessTab, setAccessTab] = useState('pages');
+  const [overrideUserId, setOverrideUserId] = useState('');
+  const [overrideDraft, setOverrideDraft] = useState({});
+  const [overrideCount, setOverrideCount] = useState(new Map());
+  const [overrideUserQuery, setOverrideUserQuery] = useState('');
   const [archives, setArchives] = useState([]);
   const [integration, setIntegration] = useState(null);
   const [filters, setFilters] = useState({ module: 'APPROVAL', role: '', userId: '', status: '', from: '', to: '', limit: 50 });
@@ -49,7 +53,43 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
     setForm({ name: response.data.name || '', username: response.data.username || '', email: response.data.email || '', currentPassword: '' });
   };
   const loadUsers = async () => { const response = await securityService.getUsers(); setUsers(response.data || []); };
+  const isOwner = profile.role === 'OWNER' || currentUser?.role === 'OWNER';
+  const handleDeleteUser = async (entry) => {
+    if (!isOwner) return toast.error('Hanya Owner yang boleh menghapus user.');
+    if (entry.role === 'OWNER') return toast.error('Akun Owner tidak bisa dihapus.');
+    if (!window.confirm(`Hapus user "${entry.name} (${entry.username})"? Tindakan ini tidak bisa dibatalkan.`)) return;
+    try {
+      const res = await securityService.deleteUser(entry.id);
+      toast.success(res?.message || 'User dihapus.');
+      await loadUsers();
+    } catch (error) { toast.error(error.message); }
+  };
   const loadPermissions = async () => { if (profile.role !== 'OWNER' && currentUser?.role !== 'OWNER') return; const response = await securityService.getPermissionTemplates(); setPermissionData(response.data); setPermissionDraft(response.data?.template?.ADMIN || {}); };
+  const loadOverrides = async () => {
+    if (profile.role !== 'OWNER' && currentUser?.role !== 'OWNER') return;
+    const response = await securityService.getPermissionOverrides();
+    const grouped = new Map();
+    for (const entry of response.data || []) {
+      const list = grouped.get(entry.userId) || {};
+      list[entry.module] = entry.level;
+      grouped.set(entry.userId, list);
+    }
+    setOverrideCount(new Map([...grouped].map(([id, levels]) => [id, Object.keys(levels).length])));
+    const first = overrideUserId || [...grouped.keys()][0] || '';
+    setOverrideUserId(first);
+    setOverrideDraft(first ? { ...(grouped.get(first) || {}) } : {});
+  };
+  const selectOverrideUser = (userId) => {
+    setOverrideUserId(userId);
+    setOverrideDraft({});
+    securityService.getPermissionOverrides().then((response) => {
+      const levels = {};
+      for (const entry of response.data || []) {
+        if (entry.userId === userId) levels[entry.module] = entry.level;
+      }
+      setOverrideDraft(levels);
+    }).catch((error) => toast.error(error.message));
+  };
   const loadMemberships = async () => {
     if (profile.role !== 'OWNER' && currentUser?.role !== 'OWNER') return;
     const [projectsResponse, membershipResponse] = await Promise.all([projectService.getAll(), securityService.getProjectMemberships()]);
@@ -91,7 +131,7 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
   }, []);
 
   useEffect(() => {
-    if (active === 'permissions' && (profile.role === 'OWNER' || currentUser?.role === 'OWNER')) { loadPermissions().catch((error) => toast.error(error.message)); loadMemberships().catch((error) => toast.error(error.message)); }
+    if (active === 'permissions' && (profile.role === 'OWNER' || currentUser?.role === 'OWNER')) { loadPermissions().catch((error) => toast.error(error.message)); loadMemberships().catch((error) => toast.error(error.message)); loadOverrides().catch((error) => toast.error(error.message)); }
     if (active !== 'logs') return;
     loadLogs().catch((error) => toast.error(error.message));
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -167,7 +207,7 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
     ),
     users: (
       <section className="setting-card"><div className="setting-section-title"><div><span>DIREKTORI READ-ONLY</span><h2>Pengguna berdasarkan Peran</h2><p>Pengguna tidak bisa mengubah akun orang lain.</p></div><strong>{users.length} user</strong></div>
-        <div className="setting-role-list">{roleOrder.filter((role) => groupedUsers[role]?.length).map((role) => <div className="setting-role" key={role}><div className="setting-role-head"><strong>{role}</strong><span>{groupedUsers[role].length} user</span></div><div className="setting-table-wrap"><table><thead><tr><th>Pengguna</th><th>Nama Pengguna</th><th>Email</th><th>Terakhir Login</th><th>Status</th></tr></thead><tbody>{groupedUsers[role].map((entry) => <tr key={entry.id}><td><div className="setting-user-cell">{entry.photoUrl ? <img src={securityService.photoUrl(entry.photoUrl)} alt="" /> : <i>{initials(entry.name)}</i>}<strong>{entry.name}</strong></div></td><td>{entry.username}</td><td>{entry.email || '-'}</td><td>{dateText(entry.lastLoginAt)}</td><td><span className="setting-status success">Aktif</span></td></tr>)}</tbody></table></div></div>)}</div>
+        <div className="setting-role-list">{roleOrder.filter((role) => groupedUsers[role]?.length).map((role) => <div className="setting-role" key={role}><div className="setting-role-head"><strong>{role}</strong><span>{groupedUsers[role].length} user</span></div><div className="setting-table-wrap"><table><thead><tr><th>Pengguna</th><th>Nama Pengguna</th><th>Email</th><th>Terakhir Login</th><th>Status</th>{isOwner && <th>Aksi</th>}</tr></thead><tbody>{groupedUsers[role].map((entry) => <tr key={entry.id}><td><div className="setting-user-cell">{entry.photoUrl ? <img src={securityService.photoUrl(entry.photoUrl)} alt="" /> : <i>{initials(entry.name)}</i>}<strong>{entry.name}</strong></div></td><td>{entry.username}</td><td>{entry.email || '-'}</td><td>{dateText(entry.lastLoginAt)}</td><td><span className="setting-status success">Aktif</span></td>{isOwner && <td>{entry.role === 'OWNER' ? <span>-</span> : <button type="button" className="setting-btn danger" onClick={() => handleDeleteUser(entry)}><Trash2 size={14} /> Hapus</button>}</td>}</tr>)}</tbody></table></div></div>)}</div>
       </section>
     ),
     permissions: (
@@ -178,6 +218,7 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
             <div className="setting-subnav">
               <button type="button" className={accessTab === 'pages' ? 'active' : ''} onClick={() => setAccessTab('pages')}>Akses Halaman</button>
               <button type="button" className={accessTab === 'members' ? 'active' : ''} onClick={() => setAccessTab('members')}>Anggota Project</button>
+              <button type="button" className={accessTab === 'overrides' ? 'active' : ''} onClick={() => setAccessTab('overrides')}>Pengecualian User</button>
             </div>
 
             {accessTab === 'pages' ? (
@@ -213,7 +254,7 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
                   ))}
                 </div>
               </div>
-            ) : (
+            ) : accessTab === 'members' ? (
               <div className="setting-access-panel">
                 <aside className="setting-access-side">
                   <span className="setting-access-label">Project</span>
@@ -261,12 +302,72 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
                   </div>
                 </div>
               </div>
-            )}
+            ) : accessTab === 'overrides' ? (
+              <div className="setting-access-panel">
+                <aside className="setting-access-side">
+                  <span className="setting-access-label">User (bukan Owner)</span>
+                  <input className="setting-access-search" placeholder="Cari user..." value={overrideUserQuery} onChange={(event) => setOverrideUserQuery(event.target.value)} />
+                  <div className="setting-access-scroll">
+                    {users.filter((entry) => entry.role !== 'OWNER' && `${entry.name} ${entry.username} ${entry.role}`.toLowerCase().includes(overrideUserQuery.toLowerCase())).map((entry) => (
+                      <button key={entry.id} type="button" className={`setting-access-item ${overrideUserId === entry.id ? 'active' : ''}`} onClick={() => selectOverrideUser(entry.id)}>
+                        <strong>{entry.name}</strong>
+                        <small>{entry.role}{(overrideCount.get(entry.id) || 0) > 0 ? ` · ${overrideCount.get(entry.id)} khusus` : ''}</small>
+                      </button>
+                    ))}
+                    {!users.length && <div className="setting-access-empty">Belum ada user.</div>}
+                  </div>
+                </aside>
+                <div className="setting-access-body">
+                  <div className="setting-access-toolbar">
+                    <div><strong>{users.find((entry) => entry.id === overrideUserId)?.name || 'Pilih user'}</strong><small>Hanya halaman yang diisi yang menimpa template role</small></div>
+                  </div>
+                  <div className="setting-access-head"><span>Halaman</span><span>Akses khusus</span></div>
+                  <div className="setting-access-scroll">
+                    {(permissionData?.modules || []).map((module) => (
+                      <div className="setting-access-row" key={module.key}>
+                        <div className="setting-access-meta"><strong>{module.label}</strong><small>{module.hint}</small></div>
+                        <select
+                          value={overrideDraft[module.key] || ''}
+                          onChange={(event) => {
+                            const next = { ...overrideDraft };
+                            if (event.target.value === '') delete next[module.key];
+                            else next[module.key] = event.target.value;
+                            setOverrideDraft(next);
+                          }}
+                        >
+                          <option value="">Ikut template role</option>
+                          <option value="NONE">Tidak ada</option>
+                          <option value="READ">Lihat</option>
+                          <option value="MANAGE">Kelola</option>
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : null}
 
             <div className="setting-save">
-              <span>{accessTab === 'pages' ? 'Owner selalu memiliki akses penuh.' : 'Owner dan Admin selalu melihat semua project.'}</span>
+              <span>{accessTab === 'pages' ? 'Owner selalu memiliki akses penuh.' : accessTab === 'overrides' ? 'Kosong = ikut template role. Reset menghapus semua khusus user ini.' : 'Owner dan Admin selalu melihat semua project.'}</span>
               {accessTab === 'pages' ? (
                 <button className="setting-btn primary" disabled={permissionRole === 'OWNER'} onClick={async () => { try { await securityService.updatePermissionTemplate(permissionRole, permissionDraft); toast.success('Template permission disimpan.'); await loadPermissions(); } catch (error) { toast.error(error.message); } }}><Save size={15} /> Simpan Akses</button>
+              ) : accessTab === 'overrides' ? (
+                <div className="setting-inline">
+                  <button className="setting-btn" disabled={!overrideUserId} onClick={async () => {
+                    try {
+                      await securityService.resetPermissionOverride(overrideUserId);
+                      toast.success('Pengecualian dihapus. User kembali memakai template role.');
+                      await loadOverrides();
+                    } catch (error) { toast.error(error.message); }
+                  }}>Reset ke template</button>
+                  <button className="setting-btn primary" disabled={!overrideUserId} onClick={async () => {
+                    try {
+                      await securityService.updatePermissionOverride(overrideUserId, overrideDraft);
+                      toast.success('Pengecualian user disimpan.');
+                      await loadOverrides();
+                    } catch (error) { toast.error(error.message); }
+                  }}><Save size={15} /> Simpan Khusus</button>
+                </div>
               ) : (
                 <button className="setting-btn primary" disabled={!memberProjectId} onClick={async () => {
                   try {

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import styles from '../styles/UploadHspk.module.css';
-import { UploadCloud, FileText, AlertCircle, RotateCcw, Trash2, Loader2, History } from 'lucide-react';
+import { UploadCloud, FileText, AlertCircle, RotateCcw, Trash2, Loader2, History, Package, FolderOpen, CheckSquare, Square } from 'lucide-react';
 import Header from '../components/Header';
 import { hspkService } from '../services/hspkService';
 import toast from 'react-hot-toast';
@@ -8,6 +8,7 @@ import toast from 'react-hot-toast';
 function UploadHspk() {
   const [file, setFile] = useState(null);
   const [period, setPeriod] = useState('');
+  const [mode, setMode] = useState('all');
   const [workCategoryId, setWorkCategoryId] = useState('');
   const [grade, setGrade] = useState('');
   const [result, setResult] = useState(null);
@@ -24,7 +25,7 @@ function UploadHspk() {
 
   // Ambil kategori master dari API
   useEffect(() => {
-    fetch(`${(import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/api\/?$/, '').replace(/\/$/, '')}/api/work-categories`, {
+    fetch(`${(import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '')}/api/work-categories`, {
       headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
     })
       .then(res => res.ok ? res.json() : [])
@@ -108,13 +109,18 @@ function UploadHspk() {
     const form = new FormData();
     form.append('file', file);
     form.append('period', period);
-    if (workCategoryId) {
-      form.append('workCategoryId', workCategoryId);
-    } else if (selectedCategory) {
-      // Legacy: kirim discipline dari kode kategori terpilih
-      form.append('discipline', selectedCategory.code);
+    if (mode === 'all') {
+      // Jalur 1 file semua kategori: kategori dari nama sheet, grade default A.
+      form.append('mode', 'all');
+    } else {
+      if (workCategoryId) {
+        form.append('workCategoryId', workCategoryId);
+      } else if (selectedCategory) {
+        // Legacy: kirim discipline dari kode kategori terpilih
+        form.append('discipline', selectedCategory.code);
+      }
+      form.append('grade', grade);
     }
-    form.append('grade', grade);
 
     toast.promise(hspkService.upload(form), {
       loading: 'Mengunggah HSPK...',
@@ -210,7 +216,35 @@ function UploadHspk() {
           />
         </div>
 
-        {/* KATEGORI PEKERJAAN & GRADE (BARIS 2 KOLOM) */}
+        {/* MODE UPLOAD: 1 FILE SEMUA vs PER KATEGORI (LAMA) */}
+        <div className={styles.hspkField}>
+          <label className={styles.hspkLabel}>MODE UPLOAD</label>
+          <div className={styles.modeCards}>
+            <button
+              type="button"
+              className={`${styles.modeCard} ${mode === 'all' ? styles.modeCardActive : ''}`}
+              onClick={() => setMode('all')}
+            >
+              <span className={styles.modeCheck}>{mode === 'all' ? <CheckSquare size={18} /> : <Square size={18} />}</span>
+              <span className={styles.modeCardIcon}><Package size={26} /></span>
+              <span className={styles.modeCardTitle}>Upload Sekaligus</span>
+              <span className={styles.modeCardDesc}>Satu file untuk semua kategori dan grade otomatis A</span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.modeCard} ${mode === 'single' ? styles.modeCardActive : ''}`}
+              onClick={() => setMode('single')}
+            >
+              <span className={styles.modeCheck}>{mode === 'single' ? <CheckSquare size={18} /> : <Square size={18} />}</span>
+              <span className={styles.modeCardIcon}><FolderOpen size={26} /></span>
+              <span className={styles.modeCardTitle}>Upload Manual</span>
+              <span className={styles.modeCardDesc}>Pilih kategori & grade sendiri per file</span>
+            </button>
+          </div>
+        </div>
+
+        {/* KATEGORI PEKERJAAN & GRADE (BARIS 2 KOLOM) — hanya mode per kategori */}
+        {mode === 'single' && (
         <div className={styles.formRowGrid}>
           <div className={styles.hspkField}>
             <label className={styles.hspkLabel}>KATEGORI PEKERJAAN</label>
@@ -240,6 +274,7 @@ function UploadHspk() {
             </select>
           </div>
         </div>
+        )}
 
         {/* MODE EDIT BANNER */}
         {editingBatch && (

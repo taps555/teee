@@ -1,6 +1,6 @@
 import { fetchAPI } from './api';
 
-const rawApi = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/api\/?$/, '').replace(/\/$/, '');
+const rawApi = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
 const API_BASE_URL = rawApi ? `${rawApi}/api` : '/api';
 
 // Helper to get auth headers (assuming token might be required)

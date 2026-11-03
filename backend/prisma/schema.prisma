@@ -128,6 +128,7 @@ model User {
   createdTasks                   TaskItem[]               @relation("TaskCreator")
   assignedTasks                  TaskItem[]               @relation("TaskAssignee")
   projectMemberships             ProjectMember[]
+  permissionOverrides            UserPermissionOverride[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -339,6 +340,7 @@ model Permission {
   module          String
   action          String
   rolePermissions RolePermission[]
+  userOverrides   UserPermissionOverride[]
 
   @@index([module])
 }
@@ -365,6 +367,21 @@ model ProjectMember {
   createdAt DateTime @default(now())
 
   @@unique([projectId, userId])
+  @@index([userId])
+}
+
+// Pengecualian akses per user: menimpa template role (kecuali OWNER).
+model UserPermissionOverride {
+  id           String     @id @default(cuid())
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permissionId String
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  allowed      Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([userId, permissionId])
   @@index([userId])
 }
 
@@ -534,6 +551,7 @@ model RabItemComponent {
   coefficient Decimal      @db.Decimal(14, 6)
   unitPrice   Decimal      @db.Decimal(18, 4)
   lineTotal   Decimal      @db.Decimal(18, 4)
+  grade       String       @default("A")
 }
 
 model RabGroup {

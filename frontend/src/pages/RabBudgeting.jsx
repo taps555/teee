@@ -32,7 +32,7 @@ import {
 } from "../utils/workSubCategorySelection";
 import { countGroupItemsBySubCategory, filterGroupTreeBySubCategory } from "../utils/workSubCategoryFilter";
 
-const rawApi = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/api\/?$/, '').replace(/\/$/, '');
+const rawApi = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
 const API_BASE = rawApi ? `${rawApi}/api` : '/api';
 
 const fmtRp = (n) =>
@@ -64,6 +64,7 @@ const blankComponent = () => ({
   section: "BAHAN",
   coefficient: "1",
   unitPrice: "",
+  grade: "A",
 });
 
 // Subtotal satu baris komponen = koefisien x harga satuan
@@ -445,6 +446,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           section: c.section,
           coefficient: String(c.coefficient),
           unitPrice: String(c.unitPrice),
+          grade: c.grade || "A",
         }))
       : [blankComponent()];
     const initialComponents = itemOhComponents(item);
@@ -637,7 +639,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       if (grade) params.set("grade", grade);
       if (project?.hspkPeriod) params.set("period", project.hspkPeriod);
 
-      const response = await fetch(`${API_BASE}/jobs?${params.toString()}`);
+      const response = await fetch(`${API_BASE}/jobs?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+      });
       if (response.ok) {
         const results = await response.json();
         setEditModal((prev) => ({
@@ -672,9 +676,15 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       if (period) scope.set("period", period);
       const queryString = scope.toString();
       const [rb, ra, ru] = await Promise.all([
-        fetch(`${API_BASE}/price-items?type=BAHAN&${queryString}`),
-        fetch(`${API_BASE}/price-items?type=ALAT&${queryString}`),
-        fetch(`${API_BASE}/price-items?type=UPAH&${queryString}`),
+        fetch(`${API_BASE}/price-items?type=BAHAN&${queryString}`, {
+          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+        }),
+        fetch(`${API_BASE}/price-items?type=ALAT&${queryString}`, {
+          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+        }),
+        fetch(`${API_BASE}/price-items?type=UPAH&${queryString}`, {
+          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+        }),
       ]);
       const [db, da, du] = await Promise.all([
         rb.ok ? rb.json() : [],
@@ -703,6 +713,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         unit: priceItem.unit || rows[idx].unit,
         section: priceItem.type === "ALAT" ? "ALAT" : priceItem.type === "UPAH" ? "UPAH" : "BAHAN",
         unitPrice: String(Math.round(Number(priceItem.price) || 0)),
+        grade: rows[idx].grade || priceItem.grade || "A",
       };
       return { ...prev, components: rows, bahanResults: [], bahanQuery: "" };
     });
@@ -727,7 +738,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const handleSaveEdit = async () => {
     if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
     if (!editModal) return;
-    const { item, pricingMode, isByOwner, isStip, rapUnitPrice, sourceJobId } = editModal;
+    const { item, pricingMode, isByOwner, isStip, rapUnitPrice, sourceJobId, grade } = editModal;
+    const gradeToSave = grade || item.grade || project?.grade || null;
     const breakdownPayload = {
       ohComponents: editModal.ohComponents,
       operationalPercent: editModal.ohComponents.filter((c) => c.kind === "OPERATIONAL").reduce((s, c) => s + Number(c.percent || 0), 0),
@@ -741,6 +753,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           ...breakdownPayload,
           isByOwner,
           isStip,
+          grade: gradeToSave,
       }).then(() => refreshGroups());
       
       toast.promise(updatePromise, {
@@ -785,6 +798,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           section: ["BAHAN", "UPAH", "ALAT"].includes(c.section) ? c.section : "BAHAN",
           coefficient: Number(c.coefficient),
           unitPrice: Number(String(c.unitPrice).replace(/[^0-9]/g, "")) || 0,
+          grade: ["A", "B", "C", "D"].includes(c.grade) ? c.grade : "A",
         }));
 
       if (rows.length === 0) {
@@ -796,6 +810,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         ...breakdownPayload,
         isByOwner,
         isStip,
+        grade: gradeToSave,
       }).then(() => refreshGroups());
 
       toast.promise(compPromise, {
@@ -865,7 +880,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       if (grade) params.set("grade", grade);
       if (project?.hspkPeriod) params.set("period", project.hspkPeriod);
 
-      const res = await fetch(`${API_BASE}/jobs?${params.toString()}`);
+      const res = await fetch(`${API_BASE}/jobs?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+      });
       if (res.ok) {
         const data = await res.json();
         setBulkSwitchModal((prev) => ({ ...prev, switchResults: Array.isArray(data) ? data : [] }));
@@ -1591,6 +1608,17 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
             <h3>Ubah Baris Pekerjaan</h3>
             <p className={styles["rab-edit-meta"]}>{editModal.item.name} · {editModal.item.paymentUnit} · Vol: {Number(editModal.item.volume).toFixed(2)}</p>
 
+            <label className={styles["rab-form-label"]}>
+              Grade baris (A = sesuai master, B/C/D = harga disesuaikan manual)
+              <select
+                className={styles["rab-form-input"]}
+                value={editModal.grade || editModal.item.grade || project?.grade || "A"}
+                onChange={(e) => setEditModal({ ...editModal, grade: e.target.value })}
+              >
+                {["A", "B", "C", "D"].map((g) => <option key={g} value={g}>{g}</option>)}
+              </select>
+            </label>
+
             <div className={styles["rab-toggle-row"]}>
               <button type="button" className={[styles["rab-btn"], styles["rab-btn-small"], editModal.isByOwner ? styles["rab-btn-active"] : ""].join(" ")} onClick={toggleByOwner}>
                 {editModal.isByOwner ? "✓ By Owner" : "Set By Owner"}
@@ -1695,8 +1723,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                       <th style={{ width: '9%' }}>Satuan</th>
                       <th style={{ width: '9%' }}>Jenis</th>
                       <th style={{ width: '11%' }}>Koef./Qty</th>
-                      <th style={{ width: '17%' }}>Harga Satuan</th>
-                      <th style={{ width: '14%' }}>Subtotal</th>
+                      <th style={{ width: '8%' }}>Grade</th>
+                      <th style={{ width: '15%' }}>Harga Satuan</th>
+                      <th style={{ width: '12%' }}>Subtotal</th>
                       <th style={{ width: '6%' }}></th>
                     </tr>
                   </thead>
@@ -1743,6 +1772,19 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                             value={c.coefficient}
                             onChange={(e) => setComponentField(idx, "coefficient", e.target.value)}
                           />
+                        </td>
+                        <td>
+                          <select
+                            className={styles["rab-form-input"]}
+                            style={{ marginTop: 0 }}
+                            value={c.grade || "A"}
+                            onChange={(e) => setComponentField(idx, "grade", e.target.value)}
+                          >
+                            <option value="A">A</option>
+                            <option value="B">B</option>
+                            <option value="C">C</option>
+                            <option value="D">D</option>
+                          </select>
                         </td>
                         <td>
                           <input

@@ -1,6 +1,6 @@
 import { fetchAPI, FILE_BASE_URL } from './api';
 
-const API_ORIGIN = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/api\/?$/, '').replace(/\/$/, '');
+const API_ORIGIN = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
 const authHeaders = () => {
   const token = localStorage.getItem('token');
   return token ? { Authorization: `Bearer ${token}` } : {};
@@ -33,10 +33,14 @@ export const securityService = {
   },
   deletePhoto: () => fetchAPI('/security/me/photo', { method: 'DELETE' }),
   getUsers: () => fetchAPI('/security/users'),
+  deleteUser: (id) => fetchAPI(`/security/users/${id}`, { method: 'DELETE' }),
   getPermissionTemplates: () => fetchAPI('/security/permissions/templates'),
   updatePermissionTemplate: (role, permissions) => fetchAPI(`/security/permissions/templates/${role}`, { method: 'PUT', body: JSON.stringify({ permissions }) }),
   getProjectMemberships: () => fetchAPI('/security/project-memberships'),
   updateProjectMembership: (projectId, userIds) => fetchAPI(`/security/project-memberships/${projectId}`, { method: 'PUT', body: JSON.stringify({ userIds }) }),
+  getPermissionOverrides: () => fetchAPI('/security/permissions/overrides'),
+  updatePermissionOverride: (userId, permissions) => fetchAPI(`/security/permissions/overrides/${userId}`, { method: 'PUT', body: JSON.stringify({ permissions }) }),
+  resetPermissionOverride: (userId) => fetchAPI(`/security/permissions/overrides/${userId}`, { method: 'DELETE' }),
   getLogs: (params = {}) => {
     const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== '' && value != null));
     return fetchAPI(`/security/activity-logs?${query}`);

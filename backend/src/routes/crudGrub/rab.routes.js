@@ -5,6 +5,7 @@ const express = require("express");
 const prisma = require("../../lib/prisma");
 const { calculateJobPrice } = require("../../services/calculateService");
 const { verifyToken, authorizeRoles } = require("../../middleware/auth");
+const { attachSellingAccess } = require("../../middleware/moduleAccess");
 const { redactSellingFields, validateJobTypeForProject, buildWorkCategoryItemWhere, resolveRabSwitchJobClassification } = require("../../services/bvCalculationService");
 const { normalizeAhspOverhead } = require("../../services/ahspPricingService");
 const { recordChange } = require("../../services/bvRabAuditService");
@@ -13,12 +14,14 @@ const { resolveOhBreakdown, calculateRabOh, normalizeOhDefinitions, alignOhCompo
 
 const redactSellingResponse = (req, res, next) => {
   if (req.user?.role === "OWNER") return next();
+  if (req.user?.canSeeSelling) return next();
   const originalJson = res.json.bind(res);
   res.json = (body) => originalJson(redactSellingFields(body));
   next();
 };
 const protectSelling = (req, res, next) => {
   if (req.user?.role === "OWNER") return next();
+  if (req.user?.canSeeSelling) return next();
   const isSellingWrite = ["rabUnitPrice", "rabTotalPrice"].some((key) =>
     Object.prototype.hasOwnProperty.call(req.body || {}, key),
   );
@@ -59,6 +62,7 @@ async function assertRabItemsEditable(items, requestedIds) {
 router.use(
   ["/projects/:projectId/rab-items", "/rab-items"],
   verifyToken,
+  attachSellingAccess,
   protectSelling,
   (req, res, next) => {
     if (req.path.includes("/progress")) return next();
@@ -120,6 +124,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
       groupId,
       isByOwner,
       isStip,
+      grade,
     } = req.body;
 
     const existing = await prisma.rabItem.findUnique({
@@ -208,6 +213,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
           coefficient: c.coefficient,
           unitPrice: c.unitPrice,
           lineTotal,
+          grade: ["A", "B", "C", "D"].includes(c.grade) ? c.grade : "A",
         };
       });
 
@@ -291,6 +297,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
           ohComponents: oh.ohComponents,
           rabUnitPrice: rabSatuan,
           rabTotalPrice: rabTotal,
+          ...(grade !== undefined ? { grade: grade || null } : {}),
           ...(componentUpdate ? { components: componentUpdate } : {}),
           ...(groupId !== undefined ? { groupId: groupId || null } : {}),
           ...(isByOwner !== undefined ? { isByOwner } : {}),

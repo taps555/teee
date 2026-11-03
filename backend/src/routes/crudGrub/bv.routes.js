@@ -350,7 +350,8 @@ router.post(
 /** GET /projects/:projectId/bv-items */
 router.get("/projects/:projectId/bv-items", verifyToken, async (req, res) => {
   try {
-    if (!ensureBvRole(req, res)) return;
+    // GET = baca. Template PELAKSANA bv:MANAGE boleh baca (guard tulis tetap via authorizeRoles di PUT/POST/DELETE).
+    // ensureBvRole khusus mutasi — jangan blokir baca di sini.
     const { projectId } = req.params;
     const items = await prisma.bvItem.findMany({
       where: { projectId, parentBvItemId: null },

@@ -34,7 +34,10 @@ services:
       - divescorp_net
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-https://api.divescorp.com}
     container_name: divescorp_frontend
     restart: unless-stopped
     expose:
@@ -55,4 +58,3 @@ services:
 networks:
   divescorp_net:
     driver: bridge
-
