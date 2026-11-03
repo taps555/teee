@@ -51,13 +51,9 @@ jobs:
             echo " [4/5] Verifikasi Status Layanan (Health Check)..."
             echo "=================================================="
             docker compose ps
-            # Tunggu 3 detik dan verifikasi endpoint kesehatan API backend
+            # Tunggu 3 detik dan verifikasi endpoint kesehatan API backend (1 baris agar tidak dipecah SSH action)
             sleep 3
-            docker compose exec -T backend node -e "
-              fetch('http://localhost:3000/health')
-                .then(r => r.ok ? console.log('Backend Health Check OK (HTTP ' + r.status + ')') : process.exit(1))
-                .catch(e => { console.error('Health Check Failed:', e.message); process.exit(1); });
-            "
+            docker compose exec -T backend node -e "fetch('http://localhost:3000/health').then(r => { if (!r.ok) process.exit(1); console.log('Backend Health OK (HTTP ' + r.status + ')'); }).catch(e => { console.error('Health Check Failed:', e.message); process.exit(1); })"
 
             echo "=================================================="
             echo " [5/5] Membersihkan Docker Image Lama...          "
