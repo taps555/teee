@@ -9,8 +9,6 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
       - ./postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -32,8 +30,6 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
     expose:
       - "3000"
-    ports:
-      - "3000:3000"
     networks:
       - divescorp_net
 
@@ -41,22 +37,18 @@ services:
     build:
       context: ./frontend
       args:
-        VITE_API_URL: ${VITE_API_URL}
+        VITE_API_URL: ${VITE_API_URL:-https://api.divescorp.com}
     container_name: divescorp_frontend
     restart: unless-stopped
     expose:
       - "80"
-    ports:
-      - "80:80"
     networks:
       - divescorp_net
 
   cloudflared:
     image: cloudflare/cloudflared:latest
     container_name: divescorp_cloudflared
-    restart: "no"
-    profiles:
-      - tunnel
+    restart: unless-stopped
     command: tunnel --no-autoupdate run
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN}
@@ -66,4 +58,3 @@ services:
 networks:
   divescorp_net:
     driver: bridge
-
