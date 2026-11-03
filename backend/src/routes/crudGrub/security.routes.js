@@ -151,6 +151,41 @@ router.get('/users', async (_req, res) => {
   } catch { res.status(500).json({ error: 'Gagal memuat direktori user.' }); }
 });
 
+// DELETE /api/security/users/:id — hapus user. Khusus OWNER.
+// Aturan: tidak bisa hapus diri sendiri, tidak bisa hapus sesama OWNER.
+router.delete('/users/:id', verifyToken, async (req, res) => {
+  try {
+    if (req.user?.role !== 'OWNER') {
+      return res.status(403).json({ error: 'Hanya Owner yang boleh menghapus user.' });
+    }
+    const { id } = req.params;
+    if (id === req.user.id) {
+      return res.status(400).json({ error: 'Tidak bisa menghapus akun sendiri.' });
+    }
+    const target = await prisma.user.findUnique({ where: { id } });
+    if (!target) return res.status(404).json({ error: 'User tidak ditemukan.' });
+    if (target.role === 'OWNER') {
+      return res.status(403).json({ error: 'Akun Owner tidak bisa dihapus.' });
+    }
+    // Tolak bila user masih punya jejak transaksi (jangan hapus paksa).
+    const [po, inv, tugas] = await Promise.all([
+      prisma.purchaseOrder.count({ where: { OR: [{ createdById: id }, { approvedById: id }] } }),
+      prisma.activityLog.count({ where: { userId: id } }),
+      prisma.taskItem.count({ where: { OR: [{ creatorId: id }, { assigneeId: id }] } }),
+    ]);
+    if (po > 0 || inv > 0 || tugas > 0) {
+      return res.status(409).json({ error: 'User masih punya riwayat (PO/aktivitas/tugas). Nonaktifkan saja, jangan hapus.' });
+    }
+    await prisma.$transaction([
+      prisma.userPermissionOverride.deleteMany({ where: { userId: id } }),
+      prisma.projectMember.deleteMany({ where: { userId: id } }),
+      prisma.user.delete({ where: { id } }),
+    ]);
+    await logSecurity(req, { module: 'USER', action: 'DELETE_USER', entityType: 'USER', entityId: id, entityName: target.name, summary: `Menghapus user ${target.name} (${target.role})`, changes: {} });
+    res.json({ message: `User ${target.name} berhasil dihapus.` });
+  } catch (error) { res.status(500).json({ error: error.message || 'Gagal menghapus user.' }); }
+});
+
 router.get('/activity-logs', async (req, res) => {
   try {
     const page = Math.max(1, Number(req.query.page) || 1);
