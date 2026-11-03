@@ -142,11 +142,14 @@ async function getUserAccess(prisma, user) {
   if (user.role === 'OWNER') {
     return Object.fromEntries(MODULES.map((module) => [module.key, 'MANAGE']));
   }
-  const overrideRows = await prisma.userPermissionOverride.findMany({
-    where: { userId: user.id },
-    include: { permission: true },
-  });
-  const overridden = new Set(overrideRows.map((row) => row.permission.key));
+  let overridden = new Set();
+  if (prisma.userPermissionOverride) {
+    const overrideRows = await prisma.userPermissionOverride.findMany({
+      where: { userId: user.id },
+      include: { permission: true },
+    });
+    overridden = new Set(overrideRows.map((row) => row.permission.key));
+  }
 
   const roleRows = await prisma.rolePermission.findMany({
     where: { role: user.role, allowed: true },

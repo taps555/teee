@@ -176,11 +176,14 @@ router.delete('/users/:id', verifyToken, async (req, res) => {
     if (po > 0 || inv > 0 || tugas > 0) {
       return res.status(409).json({ error: 'User masih punya riwayat (PO/aktivitas/tugas). Nonaktifkan saja, jangan hapus.' });
     }
-    await prisma.$transaction([
-      prisma.userPermissionOverride.deleteMany({ where: { userId: id } }),
+    const deleteOps = [
       prisma.projectMember.deleteMany({ where: { userId: id } }),
       prisma.user.delete({ where: { id } }),
-    ]);
+    ];
+    if (prisma.userPermissionOverride) {
+      deleteOps.unshift(prisma.userPermissionOverride.deleteMany({ where: { userId: id } }));
+    }
+    await prisma.$transaction(deleteOps);
     await logSecurity(req, { module: 'USER', action: 'DELETE_USER', entityType: 'USER', entityId: id, entityName: target.name, summary: `Menghapus user ${target.name} (${target.role})`, changes: {} });
     res.json({ message: `User ${target.name} berhasil dihapus.` });
   } catch (error) { res.status(500).json({ error: error.message || 'Gagal menghapus user.' }); }
@@ -306,11 +309,14 @@ router.get('/permissions/my-access', async (req, res) => {
       return res.json({ data: { role, template: allManage, projectScope: null, overrides: {} } });
     }
     const template = await getUserAccess(prisma, { id: req.user.id, role });
-    const overrideRows = await prisma.userPermissionOverride.findMany({
-      where: { userId: req.user.id },
-      include: { permission: true },
-    });
-    const overrides = Object.fromEntries(overrideRows.map((row) => [row.permission.key, row.allowed]));
+    let overrides = {};
+    if (prisma.userPermissionOverride) {
+      const overrideRows = await prisma.userPermissionOverride.findMany({
+        where: { userId: req.user.id },
+        include: { permission: true },
+      });
+      overrides = Object.fromEntries(overrideRows.map((row) => [row.permission.key, row.allowed]));
+    }
     const memberships = await prisma.projectMember.findMany({ where: { userId: req.user.id }, select: { projectId: true } });
     res.json({ data: { role, template, projectScope: memberships.length ? memberships.map((m) => m.projectId) : null, overrides } });
   } catch (error) {
@@ -322,6 +328,7 @@ router.get('/permissions/my-access', async (req, res) => {
 router.get('/permissions/overrides', async (req, res) => {
   try {
     if (req.user?.role !== 'OWNER') return res.status(403).json({ error: 'Hanya OWNER yang dapat melihat override akses.' });
+    if (!prisma.userPermissionOverride) return res.json({ data: [] });
     const rows = await prisma.userPermissionOverride.findMany({
       include: { permission: true, user: { select: { id: true, name: true, username: true, role: true } } },
       orderBy: { createdAt: 'desc' },
@@ -338,6 +345,7 @@ router.put('/permissions/overrides/:userId', async (req, res) => {
     const target = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true, name: true } });
     if (!target) return res.status(404).json({ error: 'User tidak ditemukan.' });
     if (target.role === 'OWNER') return res.status(400).json({ error: 'OWNER tidak bisa di-override (selalu full akses).' });
+    if (!prisma.userPermissionOverride) return res.status(400).json({ error: 'Model UserPermissionOverride belum aktif di Prisma Client. Jalankan prisma generate.' });
     const validLevels = ['NONE', 'READ', 'MANAGE'];
     const wanted = {};
     for (const module of MODULES) {
@@ -380,7 +388,9 @@ router.delete('/permissions/overrides/:userId', async (req, res) => {
   try {
     if (req.user?.role !== 'OWNER') return res.status(403).json({ error: 'Hanya OWNER yang dapat menghapus override akses.' });
     const userId = String(req.params.userId);
-    await prisma.userPermissionOverride.deleteMany({ where: { userId } });
+    if (prisma.userPermissionOverride) {
+      await prisma.userPermissionOverride.deleteMany({ where: { userId } });
+    }
     await logSecurity(req, { module: 'SETTING', action: 'PERMISSION_OVERRIDE_RESET', entityType: 'USER', entityId: userId, entityName: userId, summary: 'Override akses user dihapus (kembali ke template role).', changes: {} });
     res.json({ message: 'Override akses dihapus. User kembali memakai template role.' });
   } catch (error) { res.status(500).json({ error: error.message || 'Gagal menghapus override akses.' }); }

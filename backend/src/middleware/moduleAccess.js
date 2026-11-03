@@ -16,15 +16,18 @@ async function canSeeSellingPrice(user) {
     select: { id: true, key: true },
   });
   const byKey = new Map(permissions.map((permission) => [permission.key, permission.id]));
+  const overridePromise = prisma.userPermissionOverride
+    ? prisma.userPermissionOverride.findMany({
+        where: { userId: user.id, permissionId: { in: [...byKey.values()] } },
+        select: { permission: { select: { key: true } } },
+      })
+    : Promise.resolve([]);
   const [roleRows, overrideRows] = await Promise.all([
     prisma.rolePermission.findMany({
       where: { role: user.role, permissionId: { in: [...byKey.values()] }, allowed: true },
       select: { permission: { select: { key: true } } },
     }),
-    prisma.userPermissionOverride.findMany({
-      where: { userId: user.id, permissionId: { in: [...byKey.values()] } },
-      select: { permission: { select: { key: true } } },
-    }),
+    overridePromise,
   ]);
   const keys = new Set([
     ...roleRows.map((row) => row.permission.key),
