@@ -64,7 +64,12 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
       await loadUsers();
     } catch (error) { toast.error(error.message); }
   };
-  const loadPermissions = async () => { if (profile.role !== 'OWNER' && currentUser?.role !== 'OWNER') return; const response = await securityService.getPermissionTemplates(); setPermissionData(response.data); setPermissionDraft(response.data?.template?.ADMIN || {}); };
+  const loadPermissions = async () => {
+    if (profile.role !== 'OWNER' && currentUser?.role !== 'OWNER') return;
+    const response = await securityService.getPermissionTemplates();
+    setPermissionData(response.data);
+    setPermissionDraft(response.data?.template?.[permissionRole] || {});
+  };
   const loadOverrides = async () => {
     if (profile.role !== 'OWNER' && currentUser?.role !== 'OWNER') return;
     const response = await securityService.getPermissionOverrides();
