@@ -6,7 +6,8 @@ const AccessContext = createContext(null);
 
 // Map tab FE -> key modul RBAC.
 const TAB_MODULE = {
-  'project-board': 'project',
+  'project-board': 'project_board',
+  'task-board': 'task_board',
   'data-survey': 'survey',
   bv: 'bv',
   rab: 'rab',

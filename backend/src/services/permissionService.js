@@ -4,6 +4,8 @@ const ROLE_ORDER = ['OWNER', 'ADMIN', 'FINANCE', 'PURCHASING', 'PERENCANA', 'PEL
 
 const MODULES = [
   { key: 'project', label: 'Project', hint: 'Data dasar dan identitas proyek' },
+  { key: 'project_board', label: 'Project Board', hint: 'Daftar, ringkasan, dan navigasi proyek' },
+  { key: 'task_board', label: 'Papan Tugas', hint: 'Task, penugasan, dan progres pekerjaan' },
   { key: 'survey', label: 'Survey', hint: 'Survey lapangan dan hasil 3D' },
   { key: 'design', label: 'Penawaran Desain', hint: 'Penawaran dan persetujuan desain' },
   { key: 'bv', label: 'BV', hint: 'Back Up Volume dan sinkronisasi RAB' },
@@ -30,12 +32,12 @@ const SENSITIVE_ACTIONS = {
 };
 
 const DEFAULT_TEMPLATE = {
-  OWNER: { project: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'MANAGE', spk_subcon: 'MANAGE', finance: 'MANAGE', purchasing: 'MANAGE', setting: 'MANAGE', audit: 'MANAGE' },
-  ADMIN: { project: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'MANAGE', spk_subcon: 'MANAGE', finance: 'READ', purchasing: 'MANAGE', setting: 'READ', audit: 'READ' },
-  FINANCE: { project: 'READ', survey: 'NONE', design: 'READ', bv: 'READ', rab: 'READ', spk_client: 'READ', spk_subcon: 'READ', finance: 'MANAGE', purchasing: 'READ', setting: 'READ', audit: 'READ' },
-  PURCHASING: { project: 'READ', survey: 'NONE', design: 'NONE', bv: 'READ', rab: 'READ', spk_client: 'NONE', spk_subcon: 'READ', finance: 'READ', purchasing: 'MANAGE', setting: 'READ', audit: 'READ' },
-  PERENCANA: { project: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'READ', spk_subcon: 'READ', finance: 'NONE', purchasing: 'READ', setting: 'READ', audit: 'READ' },
-  PELAKSANA: { project: 'READ', survey: 'READ', design: 'READ', bv: 'MANAGE', rab: 'READ', spk_client: 'READ', spk_subcon: 'READ', finance: 'NONE', purchasing: 'READ', setting: 'READ', audit: 'NONE' },
+  OWNER: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'MANAGE', spk_subcon: 'MANAGE', finance: 'MANAGE', purchasing: 'MANAGE', setting: 'MANAGE', audit: 'MANAGE' },
+  ADMIN: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'MANAGE', spk_subcon: 'MANAGE', finance: 'READ', purchasing: 'MANAGE', setting: 'READ', audit: 'READ' },
+  FINANCE: { project: 'READ', project_board: 'NONE', task_board: 'NONE', survey: 'NONE', design: 'READ', bv: 'READ', rab: 'READ', spk_client: 'READ', spk_subcon: 'READ', finance: 'MANAGE', purchasing: 'READ', setting: 'READ', audit: 'READ' },
+  PURCHASING: { project: 'READ', project_board: 'READ', task_board: 'READ', survey: 'NONE', design: 'NONE', bv: 'READ', rab: 'READ', spk_client: 'NONE', spk_subcon: 'READ', finance: 'READ', purchasing: 'MANAGE', setting: 'READ', audit: 'READ' },
+  PERENCANA: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'READ', spk_subcon: 'READ', finance: 'NONE', purchasing: 'READ', setting: 'READ', audit: 'READ' },
+  PELAKSANA: { project: 'READ', project_board: 'READ', task_board: 'READ', survey: 'READ', design: 'READ', bv: 'MANAGE', rab: 'READ', spk_client: 'READ', spk_subcon: 'READ', finance: 'NONE', purchasing: 'READ', setting: 'READ', audit: 'NONE' },
 };
 
 function permissionKey(moduleKey, level) {
@@ -130,6 +132,23 @@ async function seedPermissions(prisma) {
   await prisma.$transaction(rows.map((row) => prisma.permission.upsert({
     where: { key: row.key }, create: row, update: {},
   })));
+
+  // Seed hanya membuat permission role yang belum ada.
+  // Jangan menimpa RolePermission existing: itu akan membatalkan pengaturan Owner.
+  const permissions = await prisma.permission.findMany({ where: { module: { in: MODULES.map((module) => module.key) } } });
+  const byKey = new Map(permissions.map((row) => [row.key, row]));
+  await prisma.$transaction(ROLE_ORDER.flatMap((role) => MODULES.flatMap((module) => {
+    const level = DEFAULT_TEMPLATE[role]?.[module.key] || 'NONE';
+    return ACCESS_LEVELS.map((candidate) => {
+      const permission = byKey.get(permissionKey(module.key, candidate));
+      if (!permission) return null;
+      return prisma.rolePermission.upsert({
+        where: { role_permissionId: { role, permissionId: permission.id } },
+        create: { role, permissionId: permission.id, allowed: candidate === level },
+        update: {},
+      });
+    }).filter(Boolean);
+  }).flat()));
 }
 
 /**
