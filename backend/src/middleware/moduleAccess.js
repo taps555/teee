@@ -65,7 +65,7 @@ function resolveModule(pathname) {
   if (path.includes('/time-schedule') || path.includes('/rap-time-schedule') || path.startsWith('/api/global-schedule')) return 'project';
   if (path.includes('/join-opname')) return 'bv';
   if (path.includes('/complaint') || path.includes('/bast')) return 'project';
-  if (path.startsWith('/api/tasks')) return 'project';
+  if (path.startsWith('/api/tasks')) return 'task_board';
   if (path.includes('lapangan')) return 'purchasing';
   if (path.includes('/rab-items') || path.startsWith('/api/rab')) return 'rab';
   if (path.includes('/bv-items') || path.startsWith('/api/bv')) return 'bv';
