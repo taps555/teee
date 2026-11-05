@@ -1,4 +1,5 @@
 import { fetchAPI } from './api';
+import { openAuthenticatedDocument } from './authenticatedDocumentService';
 
 const rawApi = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
 const API_BASE_URL = rawApi ? `${rawApi}/api` : '/api';
@@ -28,7 +29,6 @@ export const bastService = {
       method: 'DELETE',
     }),
 
-  // URL Helpers untuk View & Download PDF
-  getPdfViewUrl: (id) => `${API_BASE_URL}/bast/${id}/pdf/view`,
-  getPdfDownloadUrl: (id) => `${API_BASE_URL}/bast/${id}/pdf/download`,
+  openPdfView: (id) => openAuthenticatedDocument(`${API_BASE_URL}/bast/${id}/pdf/view`),
+  downloadPdf: (id) => openAuthenticatedDocument(`${API_BASE_URL}/bast/${id}/pdf/download`, { download: true, filename: `bast-${id}.pdf` }),
 };

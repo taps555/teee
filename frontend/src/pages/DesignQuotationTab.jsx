@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Calculator, Eye, FileDown, Plus, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { designQuotationService } from '../services/designQuotationService';
+import { openAuthenticatedDocument } from '../services/authenticatedDocumentService';
 import { useDesignQuotations } from '../hooks/useDesignQuotations';
 import styles from '../styles/DataSurvey.module.css';
 
@@ -204,8 +205,8 @@ function DesignQuotationTab({ projectId, surveys = [], projectName = '' }) {
                   <td>{money(quotation.item2dPrice)}</td>
                   <td style={{ color: '#e8c874', fontWeight: 700 }}>{money(quotationTotal(quotation))}</td>
                   <td><div className={styles.actionsCell}>
-                    <a className={styles.btnIcon} href={designQuotationService.getPdfViewUrl(quotation.id)} target="_blank" rel="noopener noreferrer"><Eye size={14} /> PDF</a>
-                    <a className={styles.btnGold} href={designQuotationService.getPdfDownloadUrl(quotation.id)} style={{ textDecoration: 'none', padding: '7px 12px', fontSize: '0.78rem' }}><FileDown size={13} /> Unduh</a>
+                    <button type="button" className={styles.btnIcon} onClick={() => openAuthenticatedDocument(`${import.meta.env.VITE_API_URL || ''}/api/design-quotations/${quotation.id}/pdf/view`)}><Eye size={14} /> PDF</button>
+                    <button type="button" className={styles.btnGold} onClick={() => openAuthenticatedDocument(`${import.meta.env.VITE_API_URL || ''}/api/design-quotations/${quotation.id}/pdf/download`, { download: true, filename: `design-quotation-${quotation.id}.pdf` })} style={{ padding: '7px 12px', fontSize: '0.78rem' }}><FileDown size={13} /> Unduh</button>
                   </div></td>
                 </tr>
               ))}
