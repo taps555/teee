@@ -56,10 +56,22 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
   const isOwner = profile.role === 'OWNER' || currentUser?.role === 'OWNER';
   const handleDeleteUser = async (entry) => {
     if (!isOwner) return toast.error('Hanya Owner yang boleh menghapus user.');
-    if (entry.role === 'OWNER') return toast.error('Akun Owner tidak bisa dihapus.');
-    if (!window.confirm(`Hapus user "${entry.name} (${entry.username})"? Tindakan ini tidak bisa dibatalkan.`)) return;
+    if (entry.id === profile.id || entry.id === currentUser?.id) return toast.error('Tidak bisa menghapus akun sendiri.');
+    let confirmUsername;
+    if (entry.role === 'OWNER') {
+      confirmUsername = window.prompt(
+        `Menghapus akun OWNER "${entry.name}" (${entry.username}).\n\n` +
+        'Tindakan permanen. Ketik username akun ini untuk konfirmasi:'
+      );
+      if (confirmUsername === null) return;
+      if (confirmUsername.trim().toLowerCase() !== String(entry.username).toLowerCase()) {
+        return toast.error('Konfirmasi tidak cocok. Penghapusan dibatalkan.');
+      }
+    } else if (!window.confirm(`Hapus user "${entry.name} (${entry.username})"? Tindakan ini tidak bisa dibatalkan.`)) {
+      return;
+    }
     try {
-      const res = await securityService.deleteUser(entry.id);
+      const res = await securityService.deleteUser(entry.id, confirmUsername);
       toast.success(res?.message || 'User dihapus.');
       await loadUsers();
     } catch (error) { toast.error(error.message); }
@@ -212,7 +224,7 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
     ),
     users: (
       <section className="setting-card"><div className="setting-section-title"><div><span>DIREKTORI READ-ONLY</span><h2>Pengguna berdasarkan Peran</h2><p>Pengguna tidak bisa mengubah akun orang lain.</p></div><strong>{users.length} user</strong></div>
-        <div className="setting-role-list">{roleOrder.filter((role) => groupedUsers[role]?.length).map((role) => <div className="setting-role" key={role}><div className="setting-role-head"><strong>{role}</strong><span>{groupedUsers[role].length} user</span></div><div className="setting-table-wrap"><table><thead><tr><th>Pengguna</th><th>Nama Pengguna</th><th>Email</th><th>Terakhir Login</th><th>Status</th>{isOwner && <th>Aksi</th>}</tr></thead><tbody>{groupedUsers[role].map((entry) => <tr key={entry.id}><td><div className="setting-user-cell">{entry.photoUrl ? <img src={securityService.photoUrl(entry.photoUrl)} alt="" /> : <i>{initials(entry.name)}</i>}<strong>{entry.name}</strong></div></td><td>{entry.username}</td><td>{entry.email || '-'}</td><td>{dateText(entry.lastLoginAt)}</td><td><span className="setting-status success">Aktif</span></td>{isOwner && <td>{entry.role === 'OWNER' ? <span>-</span> : <button type="button" className="setting-btn danger" onClick={() => handleDeleteUser(entry)}><Trash2 size={14} /> Hapus</button>}</td>}</tr>)}</tbody></table></div></div>)}</div>
+        <div className="setting-role-list">{roleOrder.filter((role) => groupedUsers[role]?.length).map((role) => <div className="setting-role" key={role}><div className="setting-role-head"><strong>{role}</strong><span>{groupedUsers[role].length} user</span></div><div className="setting-table-wrap"><table><thead><tr><th>Pengguna</th><th>Nama Pengguna</th><th>Email</th><th>Terakhir Login</th><th>Status</th>{isOwner && <th>Aksi</th>}</tr></thead><tbody>{groupedUsers[role].map((entry) => <tr key={entry.id}><td><div className="setting-user-cell">{entry.photoUrl ? <img src={securityService.photoUrl(entry.photoUrl)} alt="" /> : <i>{initials(entry.name)}</i>}<strong>{entry.name}</strong></div></td><td>{entry.username}</td><td>{entry.email || '-'}</td><td>{dateText(entry.lastLoginAt)}</td><td><span className="setting-status success">Aktif</span></td>{isOwner && <td>{(entry.id === profile.id || entry.id === currentUser?.id) ? <span>-</span> : <button type="button" className="setting-btn danger" onClick={() => handleDeleteUser(entry)}><Trash2 size={14} /> Hapus</button>}</td>}</tr>)}</tbody></table></div></div>)}</div>
       </section>
     ),
     permissions: (

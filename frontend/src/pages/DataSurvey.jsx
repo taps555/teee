@@ -183,7 +183,7 @@ function AreaFormCard({ area, index, onChange, onRemove }) {
       <div style={{ marginTop: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
           <span style={{ fontSize: '0.72rem', color: '#7d6733', fontFamily: 'JetBrains Mono, monospace', letterSpacing: '0.06em' }}>
-            FOTO ({(area.photosFiles?.length || 0) + (area.existingPhotoUrls?.length || 0)}/20)
+            FOTO ({(area.photosFiles?.length || 0) + (area.existingPhotoUrls?.length || 0)})
           </span>
           <button type="button" className={styles.btnIcon} onClick={() => fileInputRef.current?.click()} style={{ padding: '4px 10px', fontSize: '0.72rem' }}>
             <Camera size={12} /> Pilih Foto
@@ -535,22 +535,22 @@ function SurveyRow({ survey, onDelete, onEdit }) {
             >
               <Edit size={14} /> Edit
             </button>
-            <a
-              href={surveyService.getPdfViewUrl(survey.id)}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
               className={styles.btnIcon}
+              type="button"
+              onClick={async () => { try { await surveyService.openPdf(survey.id, 'view'); } catch (error) { toast.error(error.message); } }}
               style={{ textDecoration: 'none' }}
             >
               <Eye size={14} /> PDF
-            </a>
-            <a
-              href={surveyService.getPdfDownloadUrl(survey.id)}
+            </button>
+            <button
               className={styles.btnGold}
-              style={{ textDecoration: 'none', padding: '7px 12px', fontSize: '0.78rem' }}
+              type="button"
+              onClick={async () => { try { await surveyService.openPdf(survey.id, 'download'); } catch (error) { toast.error(error.message); } }}
+              style={{ padding: '7px 12px', fontSize: '0.78rem' }}
             >
               <FileDown size={13} /> Unduh
-            </a>
+            </button>
             <button
               className={styles.btnDanger}
               type="button"

@@ -152,7 +152,10 @@ router.get('/users', async (_req, res) => {
 });
 
 // DELETE /api/security/users/:id — hapus user. Khusus OWNER.
-// Aturan: tidak bisa hapus diri sendiri, tidak bisa hapus sesama OWNER.
+// Aturan: OWNER boleh hapus OWNER lain, dengan 2 pengaman:
+//   1. tidak bisa hapus diri sendiri
+//   2. wajib tersisa minimal 1 OWNER setelah penghapusan
+// Target OWNER juga wajib konfirmasi dengan mengetik username-nya.
 router.delete('/users/:id', verifyToken, async (req, res) => {
   try {
     if (req.user?.role !== 'OWNER') {
@@ -164,18 +167,36 @@ router.delete('/users/:id', verifyToken, async (req, res) => {
     }
     const target = await prisma.user.findUnique({ where: { id } });
     if (!target) return res.status(404).json({ error: 'User tidak ditemukan.' });
-    if (target.role === 'OWNER') {
-      return res.status(403).json({ error: 'Akun Owner tidak bisa dihapus.' });
+
+    const isOwnerTarget = target.role === 'OWNER';
+    if (isOwnerTarget) {
+      const ownerCount = await prisma.user.count({ where: { role: 'OWNER' } });
+      if (ownerCount <= 1) {
+        return res.status(409).json({ error: 'Sistem wajib punya minimal satu akun Owner.' });
+      }
+      const confirm = String(req.body?.confirmUsername || req.query?.confirmUsername || '').trim();
+      if (confirm.toLowerCase() !== String(target.username).toLowerCase()) {
+        return res.status(400).json({ error: 'Konfirmasi salah. Ketik username akun Owner yang dihapus.' });
+      }
     }
-    // Tolak bila user masih punya jejak transaksi (jangan hapus paksa).
-    const [po, inv, tugas] = await Promise.all([
-      prisma.purchaseOrder.count({ where: { OR: [{ createdById: id }, { approvedById: id }] } }),
-      prisma.activityLog.count({ where: { userId: id } }),
-      prisma.taskItem.count({ where: { OR: [{ creatorId: id }, { assigneeId: id }] } }),
-    ]);
-    if (po > 0 || inv > 0 || tugas > 0) {
-      return res.status(409).json({ error: 'User masih punya riwayat (PO/aktivitas/tugas). Nonaktifkan saja, jangan hapus.' });
+
+    // Tugas ikut terhapus (relasi cascade) -> selalu dicegah.
+    const tugas = await prisma.taskItem.count({ where: { OR: [{ creatorId: id }, { assigneeId: id }] } });
+    if (tugas > 0) {
+      return res.status(409).json({ error: 'User ini pembuat/penerima tugas. Nonaktifkan saja, jangan hapus.' });
     }
+    // Riwayat PO & aktivitas tidak hilang saat user dihapus (relasi diset null),
+    // jadi hanya dicegah untuk role non-Owner agar pembersihan akun Owner tetap bisa.
+    if (!isOwnerTarget) {
+      const [po, inv] = await Promise.all([
+        prisma.purchaseOrder.count({ where: { OR: [{ createdById: id }, { approvedById: id }] } }),
+        prisma.activityLog.count({ where: { userId: id } }),
+      ]);
+      if (po > 0 || inv > 0) {
+        return res.status(409).json({ error: 'User masih punya riwayat (PO/aktivitas). Nonaktifkan saja, jangan hapus.' });
+      }
+    }
+
     const deleteOps = [
       prisma.projectMember.deleteMany({ where: { userId: id } }),
       prisma.user.delete({ where: { id } }),
@@ -184,7 +205,7 @@ router.delete('/users/:id', verifyToken, async (req, res) => {
       deleteOps.unshift(prisma.userPermissionOverride.deleteMany({ where: { userId: id } }));
     }
     await prisma.$transaction(deleteOps);
-    await logSecurity(req, { module: 'USER', action: 'DELETE_USER', entityType: 'USER', entityId: id, entityName: target.name, summary: `Menghapus user ${target.name} (${target.role})`, changes: {} });
+    await logSecurity(req, { module: 'USER', action: 'DELETE_USER', entityType: 'USER', entityId: id, entityName: target.name, summary: `${isOwnerTarget ? 'Menghapus akun Owner' : 'Menghapus user'} ${target.name} (${target.role})`, changes: {} });
     res.json({ message: `User ${target.name} berhasil dihapus.` });
   } catch (error) { res.status(500).json({ error: error.message || 'Gagal menghapus user.' }); }
 });
