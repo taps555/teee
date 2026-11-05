@@ -183,7 +183,7 @@ function AreaFormCard({ area, index, onChange, onRemove }) {
       <div style={{ marginTop: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
           <span style={{ fontSize: '0.72rem', color: '#7d6733', fontFamily: 'JetBrains Mono, monospace', letterSpacing: '0.06em' }}>
-            FOTO ({(area.photosFiles?.length || 0) + (area.existingPhotoUrls?.length || 0)}/20)
+            FOTO ({(area.photosFiles?.length || 0) + (area.existingPhotoUrls?.length || 0)})
           </span>
           <button type="button" className={styles.btnIcon} onClick={() => fileInputRef.current?.click()} style={{ padding: '4px 10px', fontSize: '0.72rem' }}>
             <Camera size={12} /> Pilih Foto
