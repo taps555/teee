@@ -1,4 +1,5 @@
 import { fetchAPI } from './api';
+import { openAuthenticatedDocument } from './authenticatedDocumentService';
 
 const API_ORIGIN = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
 
@@ -12,9 +13,6 @@ export const designQuotationService = {
       body: JSON.stringify(payload),
     }),
 
-  getPdfViewUrl: (quotationId) =>
-    `${API_ORIGIN}/api/design-quotations/${quotationId}/pdf/view`,
-
-  getPdfDownloadUrl: (quotationId) =>
-    `${API_ORIGIN}/api/design-quotations/${quotationId}/pdf/download`,
+  openPdfView: (id) => openAuthenticatedDocument(`${API_ORIGIN}/api/design-quotations/${id}/pdf/view`),
+  downloadPdf: (id) => openAuthenticatedDocument(`${API_ORIGIN}/api/design-quotations/${id}/pdf/download`, { download: true, filename: `design-quotation-${id}.pdf` }),
 };

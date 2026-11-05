@@ -1,4 +1,5 @@
 import { buildApiUrl, parseJsonSafe } from "./utils";
+import { openAuthenticatedDocument } from './authenticatedDocumentService';
 
 const rawApi = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
 const API_BASE_URL = rawApi ? `${rawApi}/api` : '/api';
@@ -73,7 +74,7 @@ export const joinOpnameService = {
     }
     if (date) url.searchParams.append("date", date);
     if (type) url.searchParams.append("type", type);
-    window.open(url.toString(), "_blank");
+    return openAuthenticatedDocument(url.toString(), { download: true, filename: `join-opname-${projectId}.pdf` });
   },
 
   exportExcel: (projectId, filterValue, date, type = "daily", workSubCategoryId = null, monthStr = null) => {
@@ -91,6 +92,6 @@ export const joinOpnameService = {
     if (date) url.searchParams.append("date", date);
     if (type) url.searchParams.append("type", type);
     if (monthStr) url.searchParams.append("month", monthStr);
-    window.location.href = url.toString();
+    return openAuthenticatedDocument(url.toString(), { download: true, filename: `join-opname-${projectId}.xlsx` });
   }
 };

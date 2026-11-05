@@ -406,6 +406,7 @@ model Client {
 model Project {
   id                String                  @id @default(cuid())
   name              String
+  coverImage        String?
   location          String
   hspkPeriod        Int
   discipline        Discipline? // Dibuat opsional; proyek bisa bersifat campuran/general

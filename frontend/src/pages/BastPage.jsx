@@ -165,22 +165,22 @@ const BastPage = () => {
                   <td>{bast.pihakPertamaName || '-'}</td>
                   <td>
                     <div className={styles.actionsCell}>
-                      <a 
-                        href={bastService.getPdfViewUrl(bast.id)} 
-                        target="_blank" 
-                        rel="noreferrer"
+                      <button 
+                        type="button"
+                        onClick={() => bastService.openPdfView(bast.id)}
                         className={`${styles.btnAction} ${styles.view}`}
                         title="Lihat PDF"
                       >
                         <Eye size={16} />
-                      </a>
-                      <a 
-                        href={bastService.getPdfDownloadUrl(bast.id)} 
+                      </button>
+                      <button 
+                        type="button"
+                        onClick={() => bastService.downloadPdf(bast.id)}
                         className={`${styles.btnAction} ${styles.download}`}
                         title="Unduh PDF"
                       >
                         <Download size={16} />
-                      </a>
+                      </button>
                       <button 
                         className={`${styles.btnAction} ${styles.edit}`}
                         onClick={() => handleOpenEdit(bast)}

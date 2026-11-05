@@ -42,7 +42,7 @@
   font-weight: 500;
   color: var(--text);
 }
-.boardActions { display: flex; align-items: center; gap: 20px; }
+.boardActions { display: flex; align-items: center; gap: 16px; }
 .searchBox {
   display: flex; align-items: center; background-color: var(--surface);
   border: 1px solid var(--border);
@@ -52,7 +52,21 @@
 .searchBox:focus-within { border-color: var(--gold); }
 .searchBox input {
   background: transparent; border: none; color: var(--text); outline: none;
-  font-family: var(--font-body);
+  font-family: var(--font-body); font-size: 0.85rem; width: 220px;
+}
+.searchClearBtn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: color 0.2s ease;
+}
+.searchClearBtn:hover {
+  color: var(--gold-bright);
 }
 .iconBtn {
   background: transparent; border: none; color: var(--text-muted); cursor: pointer;
@@ -72,24 +86,111 @@
 .boardToolbar {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
   padding: 20px 32px;
 }
-.filterGroup { display: flex; gap: 12px; }
-.toolbarBtn {
-  display: flex; align-items: center; gap: 8px;
-  background-color: var(--surface); border: 1px solid var(--border);
-  color: var(--text); padding: 8px 16px; border-radius: 4px; cursor: pointer;
-  font-family: var(--font-body); font-size: 0.85rem;
+.filterGroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.toolbarSelectWrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.toolbarSelectIcon {
+  position: absolute;
+  left: 12px;
+  color: var(--gold-dim);
+  pointer-events: none;
+}
+
+.toolbarSelect {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  border-radius: 4px;
+  padding: 8px 32px 8px 34px;
+  outline: none;
+  cursor: pointer;
   transition: border-color 0.2s ease, color 0.2s ease;
 }
-.toolbarBtn:hover { border-color: var(--gold-dim); color: var(--gold-bright); }
+
+.toolbarSelect:hover {
+  border-color: var(--gold-dim);
+  color: var(--gold-bright);
+}
+
+.toolbarSelect:focus {
+  border-color: var(--gold);
+}
+
+.toolbarSelectChevron {
+  position: absolute;
+  right: 10px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.toolbarCountBadge {
+  display: flex;
+  align-items: center;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--gold-bright);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  padding: 8px 12px;
+  border-radius: 4px;
+}
+
+.toolbarRefreshBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  width: 36px;
+  height: 36px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.toolbarRefreshBtn:hover:not(:disabled) {
+  border-color: var(--gold-dim);
+  color: var(--gold-bright);
+}
+
+.toolbarRefreshBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 
 .createNewBtn {
-  display: flex; align-items: center; gap: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   background: linear-gradient(135deg, var(--gold-dim), var(--gold));
-  color: #17140f; font-weight: 700;
-  border: none; padding: 8px 24px; border-radius: 4px; cursor: pointer;
-  font-family: var(--font-body); font-size: 0.85rem;
+  color: #17140f;
+  font-weight: 700;
+  border: none;
+  padding: 9px 24px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: var(--font-body);
+  font-size: 0.85rem;
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 .createNewBtn:hover {
@@ -103,7 +204,7 @@
   grid-template-columns: repeat(3, 1fr);
   gap: 24px;
   padding: 0 32px 32px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .emptyState {
@@ -128,25 +229,17 @@
   .gridContainer {
     grid-template-columns: 1fr;
   }
-}
-
-.columnHeader {
-  display: flex; justify-content: space-between; align-items: center;
-}
-.columnHeader h3 {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--gold-dim);
-  margin: 0; display: flex; align-items: center; gap: 8px;
-}
-.count {
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--text-muted);
-  padding: 2px 6px; border-radius: 4px; font-size: 0.75rem;
-  font-family: var(--font-mono);
+  .boardNavbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+  }
+  .boardActions {
+    justify-content: space-between;
+  }
+  .searchBox input {
+    width: 100%;
+  }
 }
 
 /* Kanban Cards */
@@ -158,6 +251,9 @@
   overflow: hidden;
   box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
   transition: 0.25s ease, transform 0.25s ease, box-shadow 0.25s ease;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 
 .kanbanCard::before,
@@ -195,19 +291,153 @@
   border-color: rgba(201, 162, 75, 0.45);
 }
 
-.cardImage {
-  height: 120px;
-  background-color: var(--border-soft);
-  background-size: cover; background-position: center;
-  filter: saturate(0.85) brightness(0.9);
+/* Card Cover Wrapper: Fixed height so all cards are strictly identical regardless of image size */
+.cardCoverWrapper {
+  position: relative;
+  width: 100%;
+  height: 140px;
+  overflow: hidden;
+  background-color: #14110b;
+  border-bottom: 1px solid var(--border-soft);
 }
 
-.cardBody { padding: 16px; }
+.cardImage {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+  filter: saturate(0.85) brightness(0.92);
+  transition: transform 0.3s ease, filter 0.3s ease;
+}
+
+.kanbanCard:hover .cardImage {
+  transform: scale(1.04);
+  filter: saturate(1) brightness(0.98);
+}
+
+/* Elegant Architectural Placeholder */
+.cardPlaceholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background:
+    radial-gradient(ellipse 90% 70% at 50% 50%, rgba(201, 162, 75, 0.1), transparent 75%),
+    linear-gradient(135deg, #17140f 0%, #0e0d0a 100%);
+  position: relative;
+  user-select: none;
+}
+
+.cardPlaceholder::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: 
+    linear-gradient(rgba(201, 162, 75, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(201, 162, 75, 0.05) 1px, transparent 1px);
+  background-size: 14px 14px;
+  pointer-events: none;
+}
+
+.placeholderIconWrapper {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  background: rgba(201, 162, 75, 0.08);
+  border: 1px dashed rgba(201, 162, 75, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gold);
+  z-index: 1;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.kanbanCard:hover .placeholderIconWrapper {
+  transform: scale(1.06);
+  border-color: var(--gold-bright);
+  color: var(--gold-bright);
+}
+
+.placeholderText {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  z-index: 1;
+}
+
+/* Cover Actions (Upload / Change / Delete Button) */
+.coverActionsGroup {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 5;
+}
+
+.coverActionBtn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(18, 15, 10, 0.85);
+  backdrop-filter: blur(4px);
+  border: 1px solid rgba(201, 162, 75, 0.4);
+  color: var(--gold-bright);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+
+.coverActionBtn:hover:not(:disabled) {
+  background: var(--gold);
+  color: #120f0a;
+  border-color: var(--gold-bright);
+  transform: scale(1.1);
+}
+
+.coverActionBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.coverActionBtnDanger {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.coverActionBtnDanger:hover:not(:disabled) {
+  background: #ef4444;
+  color: #ffffff;
+  border-color: #f87171;
+}
+
+.cardBody {
+  padding: 16px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
 .badge {
   font-family: var(--font-mono);
-  font-size: 0.6rem; padding: 4px 8px; border-radius: 4px; font-weight: 600;
+  font-size: 0.6rem;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-weight: 600;
   letter-spacing: 0.04em;
   border: 1px solid;
+  align-self: flex-start;
 }
 .badgeResidential { color: var(--gold-bright); border-color: var(--gold-dim); }
 .badgeCommercial { color: var(--gold-bright); border-color: var(--gold-dim); }
@@ -221,7 +451,7 @@
 }
 .clientText { font-size: 0.75rem; color: var(--text-muted); margin: 0 0 16px 0; }
 
-.progressBarContainer { margin-top: 8px; }
+.progressBarContainer { margin-top: auto; padding-top: 8px; }
 .progressInfo {
   display: flex; justify-content: space-between;
   font-family: var(--font-mono);
@@ -240,8 +470,12 @@
 }
 
 .cardFooter {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 12px 16px; border-top: 1px solid var(--border-soft);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-soft);
+  margin-top: auto;
 }
 .date { display: flex; align-items: center; gap: 6px; font-size: 0.75rem; color: var(--text-muted); }
 .assigneeAvatar { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--gold-dim); }

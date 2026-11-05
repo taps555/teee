@@ -7,6 +7,9 @@
 # Database data volume
 postgres_data/
 
+# Uploaded files persistent volume
+backend_uploads/
+
 # Local docker override (khusus mesin developer, jangan ikut deploy)
 docker-compose.override.yml
 

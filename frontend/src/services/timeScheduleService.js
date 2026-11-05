@@ -1,3 +1,5 @@
+import { openAuthenticatedDocument } from './authenticatedDocumentService';
+
 const rawApi = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
 const API_BASE_URL = rawApi ? `${rawApi}/api` : '/api';
 
@@ -85,6 +87,6 @@ export const timeScheduleService = {
         url.searchParams.append('discipline', filterValue);
       }
     }
-    window.open(url.toString(), "_blank");
+    return openAuthenticatedDocument(url.toString(), { download: true, filename: `time-schedule-${projectId}.xlsx` });
   }
 };
