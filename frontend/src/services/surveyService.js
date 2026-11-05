@@ -26,9 +26,30 @@ export const surveyService = {
   delete: (surveyId) =>
     fetchAPI(`/surveys/${surveyId}`, { method: 'DELETE' }),
 
-  // URL untuk buka/unduh PDF (bukan fetch, langsung di <a href>)
-  getPdfViewUrl: (surveyId) => `${BASE_URL}/api/surveys/${surveyId}/pdf/view`,
-  getPdfDownloadUrl: (surveyId) => `${BASE_URL}/api/surveys/${surveyId}/pdf/download`,
+  // PDF authenticated: browser <a href> tidak dapat mengirim Authorization.
+  openPdf: async (surveyId, mode = 'view') => {
+    const token = localStorage.getItem('token');
+    const path = mode === 'download' ? 'download' : 'view';
+    const response = await fetch(`${BASE_URL}/api/surveys/${surveyId}/pdf/${path}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => null);
+      throw new Error(error?.error || `Gagal memuat PDF (${response.status}).`);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    if (mode === 'download') {
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `survey-${surveyId}.pdf`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+  },
 
   // Hasil desain 3D per project: screenshot/render + link Google Drive.
   get3dResult: (projectId) =>

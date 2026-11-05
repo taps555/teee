@@ -33,7 +33,7 @@ export const securityService = {
   },
   deletePhoto: () => fetchAPI('/security/me/photo', { method: 'DELETE' }),
   getUsers: () => fetchAPI('/security/users'),
-  deleteUser: (id) => fetchAPI(`/security/users/${id}`, { method: 'DELETE' }),
+  deleteUser: (id, confirmUsername) => fetchAPI(`/security/users/${id}`, { method: 'DELETE', body: confirmUsername ? JSON.stringify({ confirmUsername }) : undefined }),
   getPermissionTemplates: () => fetchAPI('/security/permissions/templates'),
   updatePermissionTemplate: (role, permissions) => fetchAPI(`/security/permissions/templates/${role}`, { method: 'PUT', body: JSON.stringify({ permissions }) }),
   getProjectMemberships: () => fetchAPI('/security/project-memberships'),
