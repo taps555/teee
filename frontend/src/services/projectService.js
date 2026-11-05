@@ -25,6 +25,22 @@ export const projectService = {
       body: JSON.stringify(projectData),
     }),
 
+  // Upload/Ganti cover image project
+  uploadCover: (id, file) => {
+    const formData = new FormData();
+    formData.append('cover', file);
+    return fetchAPI(`/projects/${id}/cover`, {
+      method: 'POST',
+      body: formData,
+    });
+  },
+
+  // Hapus cover image project (kembali ke placeholder)
+  deleteCover: (id) =>
+    fetchAPI(`/projects/${id}/cover`, {
+      method: 'DELETE',
+    }),
+
   // Simpan konfigurasi kategori pekerjaan per proyek
   updateCategories: (id, categories) =>
     fetchAPI(`/projects/${id}/categories`, {

@@ -10,8 +10,43 @@ const {
 const {
   deleteProjectWithSurveys,
 } = require("../services/projectDeletionService");
+const { attachProjectProgress } = require("../services/projectProgressService");
 const path = require("path");
 const fs = require("fs");
+const multer = require("multer");
+
+// ==========================================
+// KONFIGURASI MULTER UNTUK COVER PROYEK
+// ==========================================
+const coverStorage = multer.diskStorage({
+  destination: function (req, file, cb) {
+    const dir = "./public/uploads/project-covers";
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    cb(null, dir);
+  },
+  filename: function (req, file, cb) {
+    const ext = path.extname(file.originalname).toLowerCase() || ".jpg";
+    const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
+    cb(null, `cover-${uniqueSuffix}${ext}`);
+  },
+});
+
+const uploadCover = multer({
+  storage: coverStorage,
+  limits: { fileSize: 10 * 1024 * 1024 }, // Maksimal 10MB
+  fileFilter: (req, file, cb) => {
+    const allowed = /jpeg|jpg|png|webp|gif/;
+    const extname = allowed.test(path.extname(file.originalname).toLowerCase());
+    const mimetype = allowed.test(file.mimetype);
+    if (extname && mimetype) {
+      return cb(null, true);
+    }
+    cb(new Error("Hanya file gambar (JPG, PNG, WEBP, GIF) yang diperbolehkan!"));
+  },
+});
+
 
 const PROJECT_MUTATION_ROLES = ["OWNER", "ADMIN", "PERENCANA"];
 
@@ -169,7 +204,8 @@ router.get("/:id", async (req, res, next) => {
     });
     if (!project)
       return res.status(404).json({ error: "Project tidak ditemukan" });
-    res.json(project);
+    const withProgress = await attachProjectProgress(project);
+    res.json(withProgress);
   } catch (err) {
     next(err);
   }
@@ -190,7 +226,8 @@ router.get("/", async (req, res, next) => {
       include: { client: true, workCategories: { include: { workCategory: true } } },
       orderBy: { createdAt: "desc" },
     });
-    res.json(projects);
+    const withProgress = await attachProjectProgress(projects);
+    res.json(withProgress);
   } catch (err) {
     next(err);
   }
@@ -437,6 +474,130 @@ router.put("/:id/categories", async (req, res, next) => {
   }
 });
 
+// POST /api/projects/:id/cover — upload/ganti gambar cover
+router.post(
+  "/:id/cover",
+  verifyToken,
+  authorizeRoles(...PROJECT_MUTATION_ROLES),
+  (req, res, next) => {
+    uploadCover.single("cover")(req, res, (err) => {
+      if (err instanceof multer.MulterError) {
+        if (err.code === "LIMIT_FILE_SIZE") {
+          return res.status(400).json({ error: "Ukuran gambar maksimal 10MB." });
+        }
+        return res.status(400).json({ error: err.message });
+      } else if (err) {
+        return res.status(400).json({ error: err.message });
+      }
+      next();
+    });
+  },
+  async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      if (!req.file) {
+        return res.status(400).json({ error: "File gambar cover tidak ditemukan." });
+      }
+
+      const existing = await prisma.project.findUnique({
+        where: { id },
+        select: { id: true, coverImage: true },
+      });
+      if (!existing) {
+        if (req.file.path) {
+          fs.unlink(req.file.path, () => {});
+        }
+        return res.status(404).json({ error: "Project tidak ditemukan" });
+      }
+
+      const relativeUrl = `/uploads/project-covers/${req.file.filename}`;
+
+      // Hapus cover lama jika ada di uploads/project-covers
+      if (
+        existing.coverImage &&
+        typeof existing.coverImage === "string" &&
+        existing.coverImage.startsWith("/uploads/project-covers/")
+      ) {
+        const oldPath = path.join("./public", existing.coverImage);
+        fs.unlink(oldPath, (unlinkErr) => {
+          if (unlinkErr && unlinkErr.code !== "ENOENT") {
+            console.error("Gagal hapus cover lama:", unlinkErr.message);
+          }
+        });
+      }
+
+      const updated = await prisma.project.update({
+        where: { id },
+        data: { coverImage: relativeUrl },
+        include: {
+          client: true,
+          workCategories: { include: { workCategory: true } },
+        },
+      });
+
+      res.json({
+        message: "Cover proyek berhasil diperbarui.",
+        coverImage: relativeUrl,
+        project: updated,
+      });
+    } catch (err) {
+      if (req.file?.path) {
+        fs.unlink(req.file.path, () => {});
+      }
+      next(err);
+    }
+  }
+);
+
+// DELETE /api/projects/:id/cover — hapus cover gambar (kembali ke placeholder)
+router.delete(
+  "/:id/cover",
+  verifyToken,
+  authorizeRoles(...PROJECT_MUTATION_ROLES),
+  async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      const existing = await prisma.project.findUnique({
+        where: { id },
+        select: { id: true, coverImage: true },
+      });
+      if (!existing) {
+        return res.status(404).json({ error: "Project tidak ditemukan" });
+      }
+
+      if (
+        existing.coverImage &&
+        typeof existing.coverImage === "string" &&
+        existing.coverImage.startsWith("/uploads/project-covers/")
+      ) {
+        const oldPath = path.join("./public", existing.coverImage);
+        fs.unlink(oldPath, (unlinkErr) => {
+          if (unlinkErr && unlinkErr.code !== "ENOENT") {
+            console.error("Gagal hapus cover:", unlinkErr.message);
+          }
+        });
+      }
+
+      const updated = await prisma.project.update({
+        where: { id },
+        data: { coverImage: null },
+        include: {
+          client: true,
+          workCategories: { include: { workCategory: true } },
+        },
+      });
+
+      res.json({
+        message: "Cover proyek berhasil dihapus (placeholder aktif).",
+        coverImage: null,
+        project: updated,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 // DELETE /api/projects/:id
 router.delete(
   "/:id",
@@ -453,6 +614,13 @@ router.delete(
       // RESTRICT tidak memblokir penghapusan project dan tidak meninggalkan
       // file foto survey pada disk. BV/RAB/TimeSchedule tetap memakai cascade.
       const { surveyPhotoUrls } = await deleteProjectWithSurveys(prisma, existing);
+      if (
+        existing.coverImage &&
+        typeof existing.coverImage === "string" &&
+        existing.coverImage.startsWith("/uploads/project-covers/")
+      ) {
+        fs.unlink(path.join("./public", existing.coverImage), () => {});
+      }
       for (const url of surveyPhotoUrls) {
         if (typeof url !== "string" || !url.startsWith("/uploads/surveys/")) continue;
         fs.unlink(path.join("./public", url), (unlinkError) => {
