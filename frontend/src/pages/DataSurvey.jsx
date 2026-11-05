@@ -535,22 +535,22 @@ function SurveyRow({ survey, onDelete, onEdit }) {
             >
               <Edit size={14} /> Edit
             </button>
-            <a
-              href={surveyService.getPdfViewUrl(survey.id)}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
               className={styles.btnIcon}
+              type="button"
+              onClick={async () => { try { await surveyService.openPdf(survey.id, 'view'); } catch (error) { toast.error(error.message); } }}
               style={{ textDecoration: 'none' }}
             >
               <Eye size={14} /> PDF
-            </a>
-            <a
-              href={surveyService.getPdfDownloadUrl(survey.id)}
+            </button>
+            <button
               className={styles.btnGold}
-              style={{ textDecoration: 'none', padding: '7px 12px', fontSize: '0.78rem' }}
+              type="button"
+              onClick={async () => { try { await surveyService.openPdf(survey.id, 'download'); } catch (error) { toast.error(error.message); } }}
+              style={{ padding: '7px 12px', fontSize: '0.78rem' }}
             >
               <FileDown size={13} /> Unduh
-            </a>
+            </button>
             <button
               className={styles.btnDanger}
               type="button"

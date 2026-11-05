@@ -9,7 +9,8 @@ const { streamSurveyPdf } = require("../exportToFile/surveyView.routes"); // tar
 const { verifyToken, authorizeRoles } = require("../../middleware/auth");
 const { normalizeSurvey3dPayload } = require("../../services/survey3dValidation");
 
-const MAX_PHOTOS_PER_AREA = 20;
+// Jumlah foto per area tidak dibatasi oleh aplikasi.
+// Batas praktis tetap mengikuti kapasitas upload/server dan storage.
 
 // ==========================================
 // KONFIGURASI MULTER UNTUK FOTO SURVEY
@@ -248,20 +249,7 @@ router.post(
       if (!project)
         return res.status(404).json({ error: "Project tidak ditemukan." });
 
-      // Validasi jumlah foto per area SEBELUM proses simpan apapun
-      for (let areaIndex = 0; areaIndex < (areas || []).length; areaIndex++) {
-        const count = req.files.filter((f) =>
-          f.fieldname.startsWith(`photo_${areaIndex}_`),
-        ).length;
-        if (count > MAX_PHOTOS_PER_AREA) {
-          return res.status(400).json({
-            error: `Area ke-${areaIndex + 1} (${
-              areas[areaIndex]?.areaName || "-"
-            }) punya ${count} foto, maksimal ${MAX_PHOTOS_PER_AREA} foto per area.`,
-          });
-        }
-      }
-
+      // Foto per area tidak dibatasi oleh aplikasi.
       const areasToCreate = (areas || []).map((area, areaIndex) => {
         const areaPhotoFiles = req.files
           .filter((f) => f.fieldname.startsWith(`photo_${areaIndex}_`))
@@ -379,7 +367,7 @@ async function getSurveyForPdf(surveyId) {
 /**
  * GET /surveys/:id/pdf/view
  */
-router.get("/surveys/:id/pdf/view", async (req, res) => {
+router.get("/surveys/:id/pdf/view", verifyToken, async (req, res) => {
   try {
     const survey = await getSurveyForPdf(req.params.id);
     if (!survey)
@@ -399,7 +387,7 @@ router.get("/surveys/:id/pdf/view", async (req, res) => {
 /**
  * GET /surveys/:id/pdf/download
  */
-router.get("/surveys/:id/pdf/download", async (req, res) => {
+router.get("/surveys/:id/pdf/download", verifyToken, async (req, res) => {
   try {
     const survey = await getSurveyForPdf(req.params.id);
     if (!survey)
@@ -461,21 +449,7 @@ router.put("/surveys/:id", uploadSurvey.any(), async (req, res) => {
     if (!existingSurvey)
       return res.status(404).json({ error: "Laporan survey tidak ditemukan." });
 
-    // Validasi jumlah foto per area (foto lama yg dipertahankan + foto baru)
-    for (let areaIndex = 0; areaIndex < (areas || []).length; areaIndex++) {
-      const newCount = req.files.filter((f) =>
-        f.fieldname.startsWith(`photo_${areaIndex}_`),
-      ).length;
-      const keepCount = (areas[areaIndex]?.existingPhotoUrls || []).length;
-      if (newCount + keepCount > MAX_PHOTOS_PER_AREA) {
-        return res.status(400).json({
-          error: `Area ke-${areaIndex + 1} (${
-            areas[areaIndex]?.areaName || "-"
-          }) punya ${newCount + keepCount} foto, maksimal ${MAX_PHOTOS_PER_AREA} foto per area.`,
-        });
-      }
-    }
-
+    // Foto lama + baru per area tidak dibatasi oleh aplikasi.
     // Kumpulkan url foto lama yg TIDAK dipertahankan (buat dihapus dari disk)
     const urlsToDelete = [];
     for (const oldArea of existingSurvey.areas) {
