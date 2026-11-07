@@ -3,6 +3,7 @@
 const express = require('express');
 const prisma = require('../lib/prisma');
 const { calculateJobPrice } = require('../services/calculateService');
+const { verifyToken } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -78,13 +79,59 @@ router.get('/price-items', async (req, res) => {
 
 
 
+/** POST /jobs — tambah item HSPK dari web */
+router.post('/jobs', verifyToken, async (req, res) => {
+  try {
+    const { name, paymentUnit, category, reference, period, grade, workCategoryId, components = [] } = req.body;
+    const parsedPeriod = Number(period);
+    if (!String(name || '').trim() || !String(paymentUnit || '').trim()) return res.status(400).json({ error: 'Nama pekerjaan dan satuan wajib diisi.' });
+    if (!Number.isInteger(parsedPeriod) || parsedPeriod < 2000 || parsedPeriod > 2100) return res.status(400).json({ error: 'Periode harus berupa tahun yang valid.' });
+    if (!workCategoryId) return res.status(400).json({ error: 'Kategori pekerjaan wajib dipilih.' });
+    const categoryRow = await prisma.workCategory.findUnique({ where: { id: workCategoryId }, select: { id: true, isActive: true } });
+    if (!categoryRow?.isActive) return res.status(400).json({ error: 'Kategori pekerjaan tidak aktif atau tidak ditemukan.' });
+    if (!Array.isArray(components)) return res.status(400).json({ error: 'Komponen HSPK wajib berupa array.' });
+    for (const component of components) {
+      const coefficient = Number(component?.coefficient);
+      if (!component?.priceItemId || !['BAHAN', 'UPAH', 'ALAT'].includes(component?.section) || !Number.isFinite(coefficient) || coefficient < 0) {
+        return res.status(400).json({ error: 'Komponen HSPK tidak valid.' });
+      }
+    }
+    const created = await prisma.jobType.create({
+      data: { name: name.trim(), paymentUnit: paymentUnit.trim(), category: category || null, reference: reference || null, period: parsedPeriod, grade: grade || null, workCategoryId, discipline: null, components: { create: components.map((component) => ({ priceItemId: component.priceItemId, section: component.section, coefficient: Number(component.coefficient) })) } },
+      include: { components: { include: { priceItem: true } } },
+    });
+    res.status(201).json({ message: 'Item HSPK berhasil ditambahkan.', data: created });
+  } catch (error) {
+    if (error.code === 'P2002') return res.status(409).json({ error: 'Item HSPK dengan identitas yang sama sudah ada.' });
+    console.error('Error Create Job:', error);
+    res.status(500).json({ error: 'Terjadi kesalahan saat menambah item HSPK.' });
+  }
+});
+
 /** PUT /jobs/:id — Update Pekerjaan dan Replace Komponennya */
-router.put('/jobs/:id', async (req, res) => {
+router.put('/jobs/:id', verifyToken, async (req, res) => {
   try {
     const { id } = req.params;
     const { name, paymentUnit, category, reference, period, components } = req.body;
-
-    // Pastikan data eksis terlebih dahulu
+    if (!String(name || '').trim() || !String(paymentUnit || '').trim()) {
+      return res.status(400).json({ error: 'Nama pekerjaan dan satuan wajib diisi.' });
+    }
+    const parsedPeriod = Number(period);
+    if (!Number.isInteger(parsedPeriod) || parsedPeriod < 2000 || parsedPeriod > 2100) {
+      return res.status(400).json({ error: 'Periode harus berupa tahun yang valid.' });
+    }
+    if (!Array.isArray(components)) {
+      return res.status(400).json({ error: 'Komponen HSPK wajib berupa array.' });
+    }
+    for (const component of components) {
+      const coefficient = Number(component?.coefficient);
+      if (!component?.priceItemId || !['BAHAN', 'UPAH', 'ALAT'].includes(component?.section)) {
+        return res.status(400).json({ error: 'Setiap komponen wajib memiliki master item dan jenis yang valid.' });
+      }
+      if (!Number.isFinite(coefficient) || coefficient < 0) {
+        return res.status(400).json({ error: 'Koefisien komponen harus berupa angka tidak negatif.' });
+      }
+    }
     const existingJob = await prisma.jobType.findUnique({ where: { id } });
     if (!existingJob) return res.status(404).json({ error: 'Jenis pekerjaan tidak ditemukan.' });
 
@@ -97,7 +144,7 @@ router.put('/jobs/:id', async (req, res) => {
         paymentUnit,
         category,
         reference,
-        period: parseInt(period, 10),
+        period: parsedPeriod,
         components: {
           deleteMany: {}, // Hapus komponen lama
           create: components?.map(comp => ({ // Insert ulang berdasarkan form
@@ -124,7 +171,7 @@ router.put('/jobs/:id', async (req, res) => {
 // ==========================================
 
 /** DELETE /jobs/:id — Hapus Jenis Pekerjaan beserta komponennya */
-router.delete('/jobs/:id', async (req, res) => {
+router.delete('/jobs/:id', verifyToken, async (req, res) => {
   try {
     const { id } = req.params;
 

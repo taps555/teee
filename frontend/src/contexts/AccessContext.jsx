@@ -9,6 +9,9 @@ const TAB_MODULE = {
   'project-board': 'project_board',
   'task-board': 'task_board',
   'data-survey': 'survey',
+  'upload-hspk': 'hspk_editor',
+  'work-categories': 'hspk_editor',
+  'hspk-editor': 'hspk_editor',
   bv: 'bv',
   rab: 'rab',
   'spk-client': 'spk_client',
@@ -91,7 +94,7 @@ export const useAccess = () => useContext(AccessContext) || {
 
 // Guard halaman untuk akses URL langsung: blok tab yang tidak punya akses.
 const GUARD_MESSAGE = {
-  project: 'Project', survey: 'Survey', design: 'Penawaran Desain', bv: 'Back Up Volume',
+  project: 'Project', survey: 'Survey', hspk_editor: 'Editor HSPK/AHSP', upload_hspk: 'Upload HSPK / AHSP', design: 'Penawaran Desain', bv: 'Back Up Volume',
   rab: 'RAB Budgeting', spk_client: 'SPK Client', spk_subcon: 'SPK Subcon',
   finance: 'Finance', purchasing: 'Purchasing', setting: 'Setting', audit: 'Activity Log',
 };

@@ -68,7 +68,7 @@ app.use(activityLogger(prisma));
 // RBAC enforcement global: verifikasi token + cek permission per halaman modul.
 // Path /api/auth dikecualikan (login/register belum punya token).
 const { moduleAccessGuard, attachProjectScope } = require("./middleware/moduleAccess");
-const PUBLIC_API_PREFIXES = ["/api/auth", "/api/health", "/api/upload"];
+const PUBLIC_API_PREFIXES = ["/api/auth", "/api/health"];
 app.use("/api", (req, res, next) => {
   const publicPath = PUBLIC_API_PREFIXES.some((prefix) => (req.originalUrl || req.url || "").startsWith(prefix));
   if (publicPath) return next();

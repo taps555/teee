@@ -86,7 +86,7 @@ const Sidebar = ({ activeTab, setActiveTab, onLogout, user }) => {
     if (["time-schedule", "global-schedule", "join-opname", "complain", "item-tracking", "kelola-jasa", "po-jasa"].includes(activeTab)) setIsPelaksanaanOpen(true);
     if (["finance", "pengajuan-bayar", "permintaan-bayar", "pembayaran-supplier", "invoice-supplier", "pembayaran-jasa", "invoice-jasa", "pembayaran-finance", "invoice-penjualan", "invoice-operasional", "buku-besar", "transfer-bank", "laporan-laba"].includes(activeTab)) setIsFinanceOpen(true);
     if (["po-material", "habis-pakai"].includes(activeTab)) setIsPurchasingOpen(true);
-    if (["upload-hspk", "work-categories"].includes(activeTab)) setIsHspkOpen(true);
+    if (["upload-hspk", "work-categories", "hspk-editor"].includes(activeTab)) setIsHspkOpen(true);
   }, [activeTab]);
 
   const handleNavigation = (e, tab) => {
@@ -219,6 +219,7 @@ const Sidebar = ({ activeTab, setActiveTab, onLogout, user }) => {
               {isHspkOpen && !isCollapsed && (
                 <ul className="mt-1 flex flex-col gap-1 list-none p-0">
                   <SubNavItem icon={Upload} label="Upload Data" tab="upload-hspk" />
+                  <SubNavItem icon={Layers} label="Editor HSPK / AHSP" tab="hspk-editor" />
                   <SubNavItem icon={Layers} label="Kategori Pekerjaan" tab="work-categories" />
                 </ul>
               )}

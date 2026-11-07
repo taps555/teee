@@ -26,6 +26,9 @@ async function calculateJobPrice(jobTypeId) {
     subtotal[comp.section] += lineTotal;
     
     breakdown[comp.section].push({
+      id: comp.id,
+      priceItemId: comp.priceItemId,
+      type: comp.priceItem.type,
       name: comp.priceItem.name,
       unit: comp.priceItem.unit,
       coefficient,

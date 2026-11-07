@@ -1,0 +1,145 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Search, Save, X, Plus, Trash2, RefreshCw } from 'lucide-react';
+import { workCategoryService } from '../services/workCategoryService';
+import { toast } from 'react-hot-toast';
+import '../styles/HspkEditorPage.css';
+
+const GROUPS = [
+  ['UPAH', 'Tenaga Kerja'],
+  ['BAHAN', 'Bahan'],
+  ['ALAT', 'Alat'],
+];
+
+function HspkEditorPage() {
+  const [categories, setCategories] = useState([]);
+  const [categoryId, setCategoryId] = useState('');
+  const [period, setPeriod] = useState('');
+  const [search, setSearch] = useState('');
+  const [jobs, setJobs] = useState([]);
+  const [selectedId, setSelectedId] = useState('');
+  const [detail, setDetail] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [master, setMaster] = useState([]);
+  const [createMode, setCreateMode] = useState(false);
+
+  const selectedCategory = useMemo(() => categories.find((item) => item.id === categoryId), [categories, categoryId]);
+
+  const loadCategories = async () => {
+    const rows = await workCategoryService.getAll();
+    setCategories((rows || []).filter((item) => item.isActive));
+    if (!categoryId && rows?.[0]?.id) setCategoryId(rows[0].id);
+  };
+
+  const loadJobs = async () => {
+    setLoading(true);
+    try {
+      const rows = await workCategoryService.searchJobs({
+        workCategoryId: categoryId || undefined,
+        period: period || undefined,
+        q: search || undefined,
+      });
+      setJobs(Array.isArray(rows) ? rows : []);
+      if (selectedId && !rows.some((row) => row.id === selectedId)) {
+        setSelectedId('');
+        setDetail(null);
+      }
+    } catch (error) {
+      toast.error(error.message || 'Gagal memuat item HSPK.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { loadCategories().catch((error) => toast.error(error.message)); }, []);
+  useEffect(() => { if (categoryId) loadJobs(); }, [categoryId, period]);
+  useEffect(() => {
+    const timer = setTimeout(() => { if (categoryId) loadJobs(); }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const openJob = async (id) => {
+    setSelectedId(id);
+    setLoadingDetail(true);
+    try {
+      const response = await workCategoryService.getJob(id);
+      setDetail({
+        ...response.jobType,
+        components: GROUPS.flatMap(([section]) => (response.breakdown?.[section] || []).map((item) => ({
+          priceItemId: item.priceItemId,
+          section,
+          name: item.name,
+          unit: item.unit,
+          coefficient: item.coefficient,
+          unitPrice: item.unitPrice,
+        }))),
+      });
+    } catch (error) {
+      toast.error(error.message || 'Gagal memuat detail HSPK.');
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
+  const searchMaster = async (query) => {
+    try {
+      const rows = await workCategoryService.searchPriceItems({ period: detail?.period, workCategoryId: categoryId, q: query });
+      setMaster(Array.isArray(rows) ? rows.slice(0, 30) : []);
+    } catch (error) { toast.error(error.message || 'Gagal mencari master komponen.'); }
+  };
+
+  const updateComponent = (index, field, value) => {
+    setDetail((current) => ({ ...current, components: current.components.map((item, idx) => idx === index ? { ...item, [field]: field === 'coefficient' ? Number(value) : value } : item) }));
+  };
+
+  const addFromMaster = (item) => {
+    setDetail((current) => ({ ...current, components: [...current.components, { priceItemId: item.id, section: item.type, name: item.name, unit: item.unit, coefficient: 0 }] }));
+    setMaster([]);
+  };
+
+  const openCreate = () => {
+    setCreateMode(true);
+    setSelectedId('');
+    setDetail({ id: null, name: '', paymentUnit: '', category: selectedCategory?.name || null, reference: '', period: Number(period) || new Date().getFullYear(), grade: '', components: [] });
+  };
+
+  const save = async () => {
+    if (!detail?.name?.trim() || !detail?.paymentUnit?.trim()) return toast.error('Nama pekerjaan dan satuan wajib diisi.');
+    if (detail.components.some((item) => !item.priceItemId || !['BAHAN', 'UPAH', 'ALAT'].includes(item.section) || Number(item.coefficient) < 0)) return toast.error('Komponen atau koefisien belum valid.');
+    setSaving(true);
+    try {
+      const payload = {
+        name: detail.name.trim(),
+        paymentUnit: detail.paymentUnit.trim(),
+        category: detail.category,
+        reference: detail.reference,
+        period: Number(detail.period),
+        components: detail.components.map(({ priceItemId, section, coefficient }) => ({ priceItemId, section, coefficient })),
+      };
+      if (createMode) {
+        await workCategoryService.createJob({ ...payload, grade: detail.grade || null, workCategoryId: categoryId });
+        toast.success('Item HSPK berhasil ditambahkan.');
+        setCreateMode(false);
+        await loadJobs();
+      } else {
+        await workCategoryService.updateJob(detail.id, payload);
+        toast.success('Perubahan HSPK disimpan.');
+        await loadJobs();
+        await openJob(detail.id);
+      }
+    } catch (error) {
+      toast.error(error.message || 'Gagal menyimpan perubahan HSPK.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return <div className="hspk-editor-page">
+    <div className="hspk-editor-head"><div><div className="hspk-editor-crumb">HSPK / AHSP / Editor</div><h1>Monitoring HSPK</h1><p>Kelola item pekerjaan dan komponen hasil import Excel.</p></div><button className="hspk-primary" onClick={openCreate}><Plus size={15}/> Tambah Item HSPK</button></div>
+    <div className="hspk-toolbar"><select value={categoryId} onChange={(event) => { setCategoryId(event.target.value); setSelectedId(''); setDetail(null); }}><option value="">Pilih sheet/kategori</option>{categories.map((item) => <option key={item.id} value={item.id}>{item.code} — {item.name}</option>)}</select><input value={period} onChange={(event) => setPeriod(event.target.value)} placeholder="Periode, contoh 2026"/><label className="hspk-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari kode atau nama pekerjaan..."/></label></div>
+    <div className="hspk-editor-layout"><aside className="hspk-category-panel"><strong>Sheet / Kategori</strong>{categories.map((item) => <button className={item.id === categoryId ? 'active' : ''} key={item.id} onClick={() => { setCategoryId(item.id); setSelectedId(''); setDetail(null); }}>{item.name}<small>{item.code}</small></button>)}</aside><section className="hspk-job-panel"><div className="hspk-panel-title"><strong>{selectedCategory?.name || 'Pilih kategori'}</strong><span>{jobs.length} item</span></div>{loading ? <div className="hspk-empty">Memuat item...</div> : jobs.length === 0 ? <div className="hspk-empty">Belum ada item pada filter ini.</div> : jobs.map((job) => <button className={`hspk-job-row ${selectedId === job.id ? 'selected' : ''}`} key={job.id} onClick={() => openJob(job.id)}><span className="hspk-code">{job.reference || '-'}</span><span><b>{job.name}</b><small>{job.paymentUnit} · {job.grade || 'Tanpa grade'}</small></span><span>{job.needsReview ? 'Perlu diperiksa' : 'Komponen tersedia'}</span></button>)}</section><aside className="hspk-detail-panel">{!detail ? <div className="hspk-empty">{loadingDetail ? 'Memuat detail...' : 'Pilih item untuk melihat rincian.'}</div> : <><div className="hspk-detail-head"><div><b>Edit rincian HSPK</b><small>{detail.reference || detail.id} · {detail.period}</small></div><button onClick={() => setDetail(null)}><X size={16}/></button></div><label>Nama pekerjaan<input value={detail.name || ''} onChange={(event) => setDetail({ ...detail, name: event.target.value })}/></label><label>Satuan<input value={detail.paymentUnit || ''} onChange={(event) => setDetail({ ...detail, paymentUnit: event.target.value })}/></label>{GROUPS.map(([section, label]) => <div className="hspk-component-group" key={section}><div><b>{label}</b><button onClick={() => searchMaster('')}><Plus size={14}/> Dari master</button></div>{detail.components.map((item, index) => item.section === section && <div className="hspk-component-row" key={`${item.priceItemId}-${index}`}><input value={item.name} readOnly/><input value={item.unit} readOnly/><input type="number" min="0" step="0.000001" value={item.coefficient} onChange={(event) => updateComponent(index, 'coefficient', event.target.value)}/><button onClick={() => setDetail({ ...detail, components: detail.components.filter((_, idx) => idx !== index) })}><Trash2 size={14}/></button></div>)}</div>)}{master.length > 0 && <div className="hspk-master-results">{master.map((item) => <button key={item.id} onClick={() => addFromMaster(item)}>{item.name}<small>{item.type} · {item.unit} · Rp {Number(item.price).toLocaleString('id-ID')}</small></button>)}</div>}<button className="hspk-save" disabled={saving} onClick={save}><Save size={15}/> {saving ? 'Menyimpan...' : 'Simpan perubahan'}</button></>}</aside></div>
+  </div>;
+}
+
+export default HspkEditorPage;

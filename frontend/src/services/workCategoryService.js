@@ -47,8 +47,19 @@ export const workCategoryService = {
     }),
 
   // DELETE /api/work-categories/:id — hapus permanen kategori
-  remove: (id) =>
-    fetchAPI(`/work-categories/${id}`, {
-      method: 'DELETE',
-    }),
+  remove: (id) => fetchAPI(`/work-categories/${id}`, { method: 'DELETE' }),
+
+  // CRUD item HSPK/AHSP yang sudah diimpor sebagai JobType.
+  createJob: (data) => fetchAPI('/jobs', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  }),
+  updateJob: (id, data) => fetchAPI(`/jobs/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  }),
+  getJob: (id) => fetchAPI(`/jobs/${id}`),
+  removeJob: (id) => fetchAPI(`/jobs/${id}`, { method: 'DELETE' }),
+  searchJobs: (params = {}) => fetchAPI(`/jobs?${new URLSearchParams(params).toString()}`),
+  searchPriceItems: (params = {}) => fetchAPI(`/price-items?${new URLSearchParams(params).toString()}`),
 };
