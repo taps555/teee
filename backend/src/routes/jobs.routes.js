@@ -9,7 +9,7 @@ const router = express.Router();
 
 /** GET /api/jobs?period=2026&q=beton&category=...&workCategoryId=... */
 router.get('/jobs', async (req, res) => {
-  const { period, q, category, discipline, grade, workCategoryId } = req.query;
+  const { period, q, category, discipline, grade, workCategoryId, page, pageSize } = req.query;
   const where = {};
   const parsedPeriod = period === undefined || period === '' || String(period) === 'undefined'
     ? null : parseInt(period, 10);
@@ -40,9 +40,16 @@ router.get('/jobs', async (req, res) => {
     where.discipline = discipline;
   }
 
+  // Pagination: default pageSize 30, batas wajar. Total dihitung agar UI bisa
+  // menghitung jumlah halaman; tanpa pagination semua ribuan baris ter-load.
+  const size = Math.min(Math.max(parseInt(pageSize, 10) || 30, 1), 200);
+  const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+  const total = await prisma.jobType.count({ where });
   const jobs = await prisma.jobType.findMany({
     where,
     orderBy: [{ category: 'asc' }, { name: 'asc' }],
+    skip: (pageNum - 1) * size,
+    take: size,
     select: {
       id: true, name: true, paymentUnit: true, category: true,
       period: true, needsReview: true, reference: true, discipline: true, grade: true,
@@ -50,7 +57,7 @@ router.get('/jobs', async (req, res) => {
       workCategory: { select: { id: true, code: true, name: true } },
     },
   });
-  res.json(jobs);
+  res.json({ data: jobs, pagination: { total, page: pageNum, pageSize: size } });
 });
 
 /** GET /api/jobs/:id — detail AHSP lengkap dengan harga total terhitung */
