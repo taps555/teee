@@ -11,10 +11,13 @@ const router = express.Router();
 router.get('/jobs', async (req, res) => {
   const { period, q, category, discipline, grade, workCategoryId } = req.query;
   const where = {};
-  if (period) where.period = parseInt(period, 10);
-  if (category) where.category = { contains: category, mode: 'insensitive' };
-  if (q) where.name = { contains: q, mode: 'insensitive' };
-  if (grade) where.grade = grade;
+  const parsedPeriod = period === undefined || period === '' || String(period) === 'undefined'
+    ? null : parseInt(period, 10);
+  if (parsedPeriod !== null && Number.isInteger(parsedPeriod)) where.period = parsedPeriod;
+  const searchTerm = String(q || '').trim();
+  if (searchTerm && searchTerm !== 'undefined') where.name = { contains: searchTerm, mode: 'insensitive' };
+  if (category && category !== 'undefined') where.category = { contains: String(category), mode: 'insensitive' };
+  if (grade && grade !== 'undefined') where.grade = String(grade);
 
   // Filter kategori: sama dengan buildWorkCategoryItemWhere di BV/RAB —
   // kategori SIPIL/INTERIOR juga mencakup data legacy (workCategoryId null,
@@ -61,12 +64,15 @@ router.get('/jobs/:id', async (req, res) => {
 router.get('/price-items', async (req, res) => {
   const { period, type, q, discipline, grade, workCategoryId } = req.query;
   const where = {};
-  if (period) where.period = parseInt(period, 10);
-  if (type) where.type = type;
-  if (q) where.name = { contains: q, mode: 'insensitive' };
-  if (discipline) where.discipline = discipline;
-  if (grade) where.grade = grade;
-  if (workCategoryId) where.workCategoryId = workCategoryId;
+  const parsedPeriod = period === undefined || period === '' || String(period) === 'undefined'
+    ? null : parseInt(period, 10);
+  if (parsedPeriod !== null && Number.isInteger(parsedPeriod)) where.period = parsedPeriod;
+  if (type && type !== 'undefined') where.type = String(type);
+  const searchTerm = String(q || '').trim();
+  if (searchTerm && searchTerm !== 'undefined') where.name = { contains: searchTerm, mode: 'insensitive' };
+  if (discipline && discipline !== 'undefined') where.discipline = String(discipline);
+  if (grade && grade !== 'undefined') where.grade = String(grade);
+  if (workCategoryId && workCategoryId !== 'undefined') where.workCategoryId = String(workCategoryId);
 
   const items = await prisma.priceItem.findMany({
     where,

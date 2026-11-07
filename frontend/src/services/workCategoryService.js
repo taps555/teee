@@ -60,6 +60,18 @@ export const workCategoryService = {
   }),
   getJob: (id) => fetchAPI(`/jobs/${id}`),
   removeJob: (id) => fetchAPI(`/jobs/${id}`, { method: 'DELETE' }),
-  searchJobs: (params = {}) => fetchAPI(`/jobs?${new URLSearchParams(params).toString()}`),
-  searchPriceItems: (params = {}) => fetchAPI(`/price-items?${new URLSearchParams(params).toString()}`),
+  searchJobs: (params = {}) => {
+    const clean = {};
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') clean[key] = value;
+    }
+    return fetchAPI(`/jobs?${new URLSearchParams(clean).toString()}`);
+  },
+  searchPriceItems: (params = {}) => {
+    const clean = {};
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') clean[key] = value;
+    }
+    return fetchAPI(`/price-items?${new URLSearchParams(clean).toString()}`);
+  },
 };
