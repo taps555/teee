@@ -26,6 +26,7 @@ function HspkEditorPage() {
   const [masterQuery, setMasterQuery] = useState('');
   const [masterPage, setMasterPage] = useState(1);
   const [masterPagination, setMasterPagination] = useState({ total: 0, pageSize: 50 });
+  const [master, setMaster] = useState([]);
   const [createMode, setCreateMode] = useState(false);
 
   const selectedCategory = useMemo(() => categories.find((item) => item.id === categoryId), [categories, categoryId]);
@@ -120,7 +121,8 @@ function HspkEditorPage() {
   };
 
   const addFromMaster = (item) => {
-    setDetail((current) => ({ ...current, components: [...current.components, { priceItemId: item.id, section: item.type, name: item.name, unit: item.unit, coefficient: 0 }] }));
+    const section = masterType || item.type;
+    setDetail((current) => ({ ...current, components: [...current.components, { priceItemId: item.id, section, name: item.name, unit: item.unit, coefficient: 0 }] }));
     setMaster([]);
     setMasterQuery('');
   };
