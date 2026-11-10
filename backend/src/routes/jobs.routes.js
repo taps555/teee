@@ -3,6 +3,7 @@
 const express = require('express');
 const prisma = require('../lib/prisma');
 const { calculateJobPrice } = require('../services/calculateService');
+const { computeNextAhspReference } = require('../services/hspkCodeService');
 const { verifyToken } = require('../middleware/auth');
 
 const router = express.Router();
@@ -60,6 +61,93 @@ router.get('/jobs', async (req, res) => {
   res.json({ data: jobs, pagination: { total, page: pageNum, pageSize: size } });
 });
 
+/**
+ * GET /api/jobs/code-options?workCategoryId=...&period=2026&category=Persiapan
+ * Mengembalikan daftar kelompok kode AHSP yang sudah ada beserta kode berikutnya.
+ * Kode mengikuti struktur AHSP (contoh 1.1.1 -> 1.1.1.7), tidak diketik bebas.
+ */
+router.get('/jobs/code-options', async (req, res) => {
+  try {
+    const { workCategoryId, period, category } = req.query;
+    const parsedPeriod = Number(period);
+    if (!Number.isInteger(parsedPeriod)) {
+      return res.status(400).json({ error: 'Periode wajib berupa tahun yang valid.' });
+    }
+    if (!workCategoryId) {
+      return res.status(400).json({ error: 'Kategori pekerjaan wajib dipilih.' });
+    }
+    const where = { workCategoryId: String(workCategoryId), period: parsedPeriod, reference: { not: null } };
+    if (category && String(category) !== 'undefined' && String(category).trim()) {
+      where.category = String(category).trim();
+    }
+    const rows = await prisma.jobType.findMany({ where, select: { reference: true } });
+
+    const groups = new Map();
+    for (const row of rows) {
+      const reference = String(row.reference || '').trim();
+      if (!reference) continue;
+      const segments = reference.split('.');
+      if (segments.length < 3) continue;
+      const prefix = segments.slice(0, 3).join('.');
+      if (!groups.has(prefix)) groups.set(prefix, []);
+      groups.get(prefix).push(segments);
+    }
+
+    const options = [];
+    for (const [prefix, list] of groups.entries()) {
+      // Kedalaman kode mengikuti AHSP: bisa 3, 4, atau 5 segmen.
+      const maxDepth = Math.max(...list.map((segments) => segments.length));
+      const deepest = list.filter((segments) => segments.length === maxDepth);
+      let best = null;
+      let bestNumber = -1;
+      for (const segments of deepest) {
+        const lastNumber = parseInt(segments[segments.length - 1], 10);
+        if (Number.isFinite(lastNumber) && lastNumber > bestNumber) {
+          bestNumber = lastNumber;
+          best = segments;
+        }
+      }
+      if (!best) continue;
+      const nextSegments = [...best];
+      nextSegments[nextSegments.length - 1] = String(bestNumber + 1);
+      options.push({
+        prefix,
+        depth: maxDepth,
+        count: list.length,
+        last: best.join('.'),
+        next: nextSegments.join('.'),
+      });
+    }
+
+    options.sort((a, b) => {
+      const left = a.prefix.split('.').map(Number);
+      const right = b.prefix.split('.').map(Number);
+      for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+        const diff = (left[i] || 0) - (right[i] || 0);
+        if (diff !== 0) return diff;
+      }
+      return 0;
+    });
+
+    const distinctCategories = await prisma.jobType.findMany({
+      where: { workCategoryId: String(workCategoryId), period: parsedPeriod, category: { not: null } },
+      distinct: ['category'],
+      select: { category: true },
+      orderBy: { category: 'asc' },
+    });
+
+    res.json({
+      category: category ? String(category).trim() : null,
+      period: parsedPeriod,
+      options,
+      categories: distinctCategories.map((row) => row.category).filter(Boolean),
+    });
+  } catch (error) {
+    console.error('Error Code Options:', error);
+    res.status(500).json({ error: 'Gagal menyiapkan kode pekerjaan.' });
+  }
+});
+
 /** GET /api/jobs/:id — detail AHSP lengkap dengan harga total terhitung */
 router.get('/jobs/:id', async (req, res) => {
   const result = await calculateJobPrice(req.params.id);
@@ -114,7 +202,7 @@ router.post('/jobs', verifyToken, async (req, res) => {
       }
     }
     const created = await prisma.jobType.create({
-      data: { name: name.trim(), paymentUnit: paymentUnit.trim(), category: category || null, reference: reference || null, period: parsedPeriod, grade: grade || null, workCategoryId, discipline: null, components: { create: components.map((component) => ({ priceItemId: component.priceItemId, section: component.section, coefficient: Number(component.coefficient) })) } },
+      data: { name: name.trim(), paymentUnit: paymentUnit.trim(), category: category || null, reference: reference || null, period: parsedPeriod, grade: grade || null, workCategoryId, discipline: null,        components: { create: components.map((component) => ({ priceItemId: component.priceItemId, section: component.section, coefficient: Number(component.coefficient), unitPrice: component.unitPrice != null ? Number(component.unitPrice) : undefined })) } },
       include: { components: { include: { priceItem: true } } },
     });
     res.status(201).json({ message: 'Item HSPK berhasil ditambahkan.', data: created });
@@ -167,7 +255,8 @@ router.put('/jobs/:id', verifyToken, async (req, res) => {
           create: components?.map(comp => ({ // Insert ulang berdasarkan form
             priceItemId: comp.priceItemId,
             section: comp.section,
-            coefficient: comp.coefficient
+            coefficient: comp.coefficient,
+            unitPrice: comp.unitPrice != null ? Number(comp.unitPrice) : undefined,
           })) || []
         }
       }

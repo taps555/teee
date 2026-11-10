@@ -20,7 +20,7 @@ async function calculateJobPrice(jobTypeId) {
 
   for (const comp of jobType.components) {
     const coefficient = Number(comp.coefficient);
-    const unitPrice = Number(comp.priceItem.price);
+    const unitPrice = comp.unitPrice != null ? Number(comp.unitPrice) : Number(comp.priceItem.price);
     const lineTotal = coefficient * unitPrice;
     
     subtotal[comp.section] += lineTotal;

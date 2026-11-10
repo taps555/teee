@@ -27,6 +27,9 @@ function HspkEditorPage() {
   const [masterPage, setMasterPage] = useState(1);
   const [masterPagination, setMasterPagination] = useState({ total: 0, pageSize: 50 });
   const [master, setMaster] = useState([]);
+  const [codeCategories, setCodeCategories] = useState([]);
+  const [codeOptions, setCodeOptions] = useState([]);
+  const [codePrefix, setCodePrefix] = useState('');
   const [createMode, setCreateMode] = useState(false);
 
   const selectedCategory = useMemo(() => categories.find((item) => item.id === categoryId), [categories, categoryId]);
@@ -73,17 +76,18 @@ function HspkEditorPage() {
     setLoadingDetail(true);
     try {
       const response = await workCategoryService.getJob(id);
-      setDetail({
+      const result = {
         ...response.jobType,
         components: GROUPS.flatMap(([section]) => (response.breakdown?.[section] || []).map((item) => ({
           priceItemId: item.priceItemId,
           section,
           name: item.name,
           unit: item.unit,
-          coefficient: item.coefficient,
-          unitPrice: item.unitPrice,
+          coefficient: Number(item.coefficient),
+          unitPrice: item.unitPrice ?? item.priceItem?.price,
         }))),
-      });
+      };
+      setDetail(result);
     } catch (error) {
       toast.error(error.message || 'Gagal memuat detail HSPK.');
     } finally {
@@ -91,14 +95,16 @@ function HspkEditorPage() {
     }
   };
 
-  const searchMaster = async (query, pageNum = 1) => {
+  const searchMaster = async (query, pageNum = 1, typeOverride = null) => {
     try {
+      const activeType = typeOverride !== null ? typeOverride : masterType;
+      const activePeriod = detail?.period || Number(period) || new Date().getFullYear();
       const term = String(query || '').trim().toLowerCase();
       const response = await workCategoryService.searchPriceItems({
-        period: detail?.period,
+        period: activePeriod,
         workCategoryId: categoryId,
         q: term || undefined,
-        type: masterType || undefined,
+        type: activeType || undefined,
         page: pageNum,
         pageSize: 50,
       });
@@ -117,20 +123,73 @@ function HspkEditorPage() {
   };
 
   const updateComponent = (index, field, value) => {
-    setDetail((current) => ({ ...current, components: current.components.map((item, idx) => idx === index ? { ...item, [field]: field === 'coefficient' ? Number(value) : value } : item) }));
+    setDetail((current) => ({ ...current, components: current.components.map((item, idx) => idx === index ? { ...item, [field]: ['coefficient', 'unitPrice'].includes(field) ? Number(value) : value } : item) }));
   };
 
   const addFromMaster = (item) => {
     const section = masterType || item.type;
-    setDetail((current) => ({ ...current, components: [...current.components, { priceItemId: item.id, section, name: item.name, unit: item.unit, coefficient: 0 }] }));
+    const initialPrice = item.price != null ? Number(item.price) : 0;
+    setDetail((current) => ({
+      ...current,
+      components: [
+        ...current.components,
+        { priceItemId: item.id, section, name: item.name, unit: item.unit, coefficient: 0, unitPrice: initialPrice },
+      ],
+    }));
     setMaster([]);
     setMasterQuery('');
   };
 
-  const openCreate = () => {
+  const applyCodeOptions = (response) => {
+    setCodeCategories(response?.categories || []);
+    const options = response?.options || [];
+    setCodeOptions(options);
+    const first = options[0];
+    setCodePrefix(first?.prefix || '');
+    setDetail((current) => ({ ...current, reference: first?.next || '' }));
+  };
+
+  const openCreate = async () => {
+    const nextPeriod = Number(period) || new Date().getFullYear();
     setCreateMode(true);
     setSelectedId('');
-    setDetail({ id: null, name: '', paymentUnit: '', category: selectedCategory?.name || null, reference: '', period: Number(period) || new Date().getFullYear(), grade: '', components: [] });
+    setMasterType('');
+    setMaster([]);
+    setCodeOptions([]);
+    setCodePrefix('');
+    setDetail({ id: null, name: '', paymentUnit: '', category: '', reference: '', period: nextPeriod, grade: '', components: [] });
+    try {
+      const response = await workCategoryService.getCodeOptions({ workCategoryId: categoryId, period: nextPeriod });
+      setCodeCategories(response.categories || []);
+      const firstCategory = response.categories?.[0] || '';
+      if (firstCategory) {
+        const scoped = await workCategoryService.getCodeOptions({ workCategoryId: categoryId, period: nextPeriod, category: firstCategory });
+        setDetail((current) => ({ ...current, category: firstCategory }));
+        applyCodeOptions(scoped);
+      }
+    } catch (error) {
+      toast.error(error.message || 'Gagal memuat struktur kode AHSP.');
+    }
+  };
+
+  const handleCategoryChange = async (categoryValue) => {
+    const nextPeriod = Number(detail?.period) || new Date().getFullYear();
+    setDetail((current) => ({ ...current, category: categoryValue, reference: '' }));
+    setCodeOptions([]);
+    setCodePrefix('');
+    if (!categoryValue) return;
+    try {
+      const response = await workCategoryService.getCodeOptions({ workCategoryId: categoryId, period: nextPeriod, category: categoryValue });
+      applyCodeOptions(response);
+    } catch (error) {
+      toast.error(error.message || 'Gagal memuat urutan kode AHSP.');
+    }
+  };
+
+  const handlePrefixChange = (prefixValue) => {
+    const selected = codeOptions.find((option) => option.prefix === prefixValue);
+    setCodePrefix(prefixValue);
+    setDetail((current) => ({ ...current, reference: selected?.next || '' }));
   };
 
   const save = async () => {
@@ -144,7 +203,12 @@ function HspkEditorPage() {
         category: detail.category,
         reference: detail.reference,
         period: Number(detail.period),
-        components: detail.components.map(({ priceItemId, section, coefficient }) => ({ priceItemId, section, coefficient })),
+        components: detail.components.map(({ priceItemId, section, coefficient, unitPrice }) => ({
+          priceItemId,
+          section,
+          coefficient: Number(coefficient),
+          unitPrice: unitPrice != null ? Number(unitPrice) : undefined,
+        })),
       };
       if (createMode) {
         await workCategoryService.createJob({ ...payload, grade: detail.grade || null, workCategoryId: categoryId });
@@ -183,6 +247,45 @@ function HspkEditorPage() {
               <button type="button" onClick={() => setDetail(null)}><X size={16}/></button>
             </div>
 
+            <div className="hspk-form-grid">
+              <label>
+                Kategori pekerjaan
+                {createMode ? (
+                  <select
+                    value={detail.category || ""}
+                    onChange={(event) => handleCategoryChange(event.target.value)}
+                  >
+                    <option value="">Pilih kelompok pekerjaan</option>
+                    {codeCategories.map((name) => (
+                      <option key={name} value={name}>{name}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input value={detail.category || ""} readOnly />
+                )}
+              </label>
+              <label>
+                Kode pekerjaan
+                <input value={detail.reference || ""} readOnly placeholder="Otomatis mengikuti AHSP" />
+              </label>
+            </div>
+
+            {createMode && codeOptions.length > 0 && (
+              <label>
+                Cabang kode AHSP
+                <select
+                  value={codePrefix}
+                  onChange={(event) => handlePrefixChange(event.target.value)}
+                >
+                  {codeOptions.map((option) => (
+                    <option key={option.prefix} value={option.prefix}>
+                      {option.prefix} · terakhir {option.last} → berikutnya {option.next}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             <label>
               Nama pekerjaan
               <input
@@ -206,7 +309,9 @@ function HspkEditorPage() {
                     type="button"
                     onClick={() => {
                       setMasterType(section);
-                      searchMaster("", 1);
+                      setMasterQuery('');
+                      setMasterPage(1);
+                      searchMaster('', 1, section);
                     }}
                   >
                     <Plus size={14}/> Dari master
@@ -215,15 +320,28 @@ function HspkEditorPage() {
                 {detail.components.map((item, index) =>
                   item.section === section && (
                     <div className="hspk-component-row" key={`${item.priceItemId}-${index}`}>
-                      <input value={item.name} readOnly />
+                      <input value={item.name} readOnly title={item.name} />
                       <input value={item.unit} readOnly />
                       <input
                         type="number"
                         min="0"
                         step="0.000001"
                         value={item.coefficient}
+                        title="Koefisien"
                         onChange={(event) => updateComponent(index, "coefficient", event.target.value)}
                       />
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={item.unitPrice != null ? item.unitPrice : ''}
+                        title="Harga Satuan AHSP (Rp)"
+                        placeholder="Harga AHSP"
+                        onChange={(event) => updateComponent(index, "unitPrice", event.target.value)}
+                      />
+                      <span className="hspk-component-subtotal">
+                        Rp {Math.round(Number(item.coefficient || 0) * Number(item.unitPrice || 0)).toLocaleString('id-ID')}
+                      </span>
                       <button
                         type="button"
                         onClick={() =>
@@ -241,8 +359,9 @@ function HspkEditorPage() {
               </div>
             ))}
 
-            {masterType && (
+        {masterType && (
               <div className="hspk-master-search">
+                <div className="hspk-master-search-title">Master {masterType === 'UPAH' ? 'Tenaga Kerja' : masterType === 'BAHAN' ? 'Bahan' : 'Alat'}</div>
                 <div className="hspk-master-search-bar">
                   <Search size={14} />
                   <input

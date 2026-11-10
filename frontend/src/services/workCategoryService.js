@@ -60,6 +60,13 @@ export const workCategoryService = {
   }),
   getJob: (id) => fetchAPI(`/jobs/${id}`),
   removeJob: (id) => fetchAPI(`/jobs/${id}`, { method: 'DELETE' }),
+  getCodeOptions: (params = {}) => {
+    const clean = {};
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') clean[key] = value;
+    }
+    return fetchAPI(`/jobs/code-options?${new URLSearchParams(clean).toString()}`);
+  },
   searchJobs: (params = {}) => {
     const clean = {};
     for (const [key, value] of Object.entries(params)) {

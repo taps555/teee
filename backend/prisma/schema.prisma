@@ -290,6 +290,8 @@ model JobComponent {
   priceItem   PriceItem    @relation(fields: [priceItemId], references: [id])
   section     ResourceType // A = UPAH, B = BAHAN, C = ALAT
   coefficient Decimal      @db.Decimal(14, 6)
+  // Harga awal mengikuti PriceItem.price; dapat disesuaikan pada item HSPK.
+  unitPrice   Decimal?     @db.Decimal(18, 4)
 
   @@index([jobTypeId])
   @@index([priceItemId])
