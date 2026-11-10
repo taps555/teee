@@ -69,7 +69,7 @@ router.get('/jobs/:id', async (req, res) => {
 
 /** GET /api/price-items?period=2026&type=BAHAN&q=semen */
 router.get('/price-items', async (req, res) => {
-  const { period, type, q, discipline, grade, workCategoryId } = req.query;
+  const { period, type, q, discipline, grade, workCategoryId, page, pageSize } = req.query;
   const where = {};
   const parsedPeriod = period === undefined || period === '' || String(period) === 'undefined'
     ? null : parseInt(period, 10);
@@ -81,12 +81,16 @@ router.get('/price-items', async (req, res) => {
   if (grade && grade !== 'undefined') where.grade = String(grade);
   if (workCategoryId && workCategoryId !== 'undefined') where.workCategoryId = String(workCategoryId);
 
+  const size = Math.min(Math.max(parseInt(pageSize, 10) || 50, 1), 500);
+  const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+  const total = await prisma.priceItem.count({ where });
   const items = await prisma.priceItem.findMany({
     where,
     orderBy: { name: 'asc' },
-    take: 500,
+    skip: (pageNum - 1) * size,
+    take: size,
   });
-  res.json(items);
+  res.json({ data: items, pagination: { total, page: pageNum, pageSize: size } });
 });
 
 

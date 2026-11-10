@@ -22,7 +22,10 @@ function HspkEditorPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [master, setMaster] = useState([]);
+  const [masterType, setMasterType] = useState('');
+  const [masterQuery, setMasterQuery] = useState('');
+  const [masterPage, setMasterPage] = useState(1);
+  const [masterPagination, setMasterPagination] = useState({ total: 0, pageSize: 50 });
   const [createMode, setCreateMode] = useState(false);
 
   const selectedCategory = useMemo(() => categories.find((item) => item.id === categoryId), [categories, categoryId]);
@@ -87,15 +90,28 @@ function HspkEditorPage() {
     }
   };
 
-  const searchMaster = async (query) => {
+  const searchMaster = async (query, pageNum = 1) => {
     try {
       const term = String(query || '').trim().toLowerCase();
-      const rows = await workCategoryService.searchPriceItems({ period: detail?.period, workCategoryId: categoryId, q: term, type: detail?.masterType || undefined });
-      let list = Array.isArray(rows) ? rows : [];
-      if (list.length === 0 && term.length > 0) {
-        list = (await workCategoryService.searchPriceItems({ period: detail?.period, workCategoryId: categoryId, type: detail?.masterType || undefined })).filter((item) => String(item.name || '').toLowerCase().includes(term));
+      const response = await workCategoryService.searchPriceItems({
+        period: detail?.period,
+        workCategoryId: categoryId,
+        q: term || undefined,
+        type: masterType || undefined,
+        page: pageNum,
+        pageSize: 50,
+      });
+      let list = [];
+      let total = 0;
+      if (response && response.data && Array.isArray(response.data)) {
+        list = response.data;
+        total = response.pagination?.total || 0;
+      } else if (Array.isArray(response)) {
+        list = response;
+        total = response.length;
       }
-      setMaster(list.slice(0, 100));
+      setMaster(list);
+      setMasterPagination({ total, page: pageNum, pageSize: 50 });
     } catch (error) { toast.error(error.message || 'Gagal mencari master komponen.'); }
   };
 
@@ -106,6 +122,7 @@ function HspkEditorPage() {
   const addFromMaster = (item) => {
     setDetail((current) => ({ ...current, components: [...current.components, { priceItemId: item.id, section: item.type, name: item.name, unit: item.unit, coefficient: 0 }] }));
     setMaster([]);
+    setMasterQuery('');
   };
 
   const openCreate = () => {
@@ -145,11 +162,138 @@ function HspkEditorPage() {
     }
   };
 
-  return <div className="hspk-editor-page">
+  return (
+    <div className="hspk-editor-page">
     <div className="hspk-editor-head"><div><div className="hspk-editor-crumb">HSPK / AHSP / Editor</div><h1>Monitoring HSPK</h1><p>Kelola item pekerjaan dan komponen hasil import Excel.</p></div><button className="hspk-primary" onClick={openCreate}><Plus size={15}/> Tambah Item HSPK</button></div>
     <div className="hspk-toolbar"><select value={categoryId} onChange={(event) => { setCategoryId(event.target.value); setSelectedId(''); setDetail(null); }}><option value="">Pilih sheet/kategori</option>{categories.map((item) => <option key={item.id} value={item.id}>{item.code} — {item.name}</option>)}</select><input value={period} onChange={(event) => setPeriod(event.target.value)} placeholder="Periode, contoh 2026"/><label className="hspk-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari kode atau nama pekerjaan..."/></label></div>
-    <div className="hspk-editor-layout"><aside className="hspk-category-panel"><strong>Sheet / Kategori</strong>{categories.map((item) => <button className={item.id === categoryId ? 'active' : ''} key={item.id} onClick={() => { setCategoryId(item.id); setSelectedId(''); setDetail(null); }}>{item.name}<small>{item.code}</small></button>)}</aside><section className="hspk-job-panel"><div className="hspk-panel-title"><strong>{selectedCategory?.name || 'Pilih kategori'}</strong><span>{pagination.total} item</span></div>{loading ? <div className="hspk-empty">Memuat item...</div> : jobs.length === 0 ? <div className="hspk-empty">Belum ada item pada filter ini.</div> : <>{jobs.map((job) => <button className={`hspk-job-row ${selectedId === job.id ? 'selected' : ''}`} key={job.id} onClick={() => openJob(job.id)}><span className="hspk-code">{job.reference || '-'}</span><span><b>{job.name}</b><small>{job.paymentUnit} · {job.grade || 'Tanpa grade'}</small></span><span>{job.needsReview ? 'Perlu diperiksa' : 'Komponen tersedia'}</span></button>)}<div className="hspk-pagination"><button disabled={pagination.page <= 1} onClick={() => loadJobs(pagination.page - 1)}>Sebelumnya</button><span>Halaman {pagination.page} dari {Math.max(Math.ceil(pagination.total / pagination.pageSize), 1)}</span><button disabled={pagination.page >= Math.ceil(pagination.total / pagination.pageSize)} onClick={() => loadJobs(pagination.page + 1)}>Berikutnya</button></div></>}</section><aside className="hspk-detail-panel">{!detail ? <div className="hspk-empty">{loadingDetail ? 'Memuat detail...' : 'Pilih item untuk melihat rincian.'}</div> : <><div className="hspk-detail-head"><div><b>Edit rincian HSPK</b><small>{detail.reference || detail.id} · {detail.period}</small></div><button onClick={() => setDetail(null)}><X size={16}/></button></div><label>Nama pekerjaan<input value={detail.name || ''} onChange={(event) => setDetail({ ...detail, name: event.target.value })}/></label><label>Satuan<input value={detail.paymentUnit || ''} onChange={(event) => setDetail({ ...detail, paymentUnit: event.target.value })}/></label>{GROUPS.map(([section, label]) => <div className="hspk-component-group" key={section}><div><b>{label}</b><button onClick={() => { setDetail((current) => ({ ...current, masterType: section })); searchMaster(''); }}><Plus size={14}/> Dari master</button></div>{detail.components.map((item, index) => item.section === section && <div className="hspk-component-row" key={`${item.priceItemId}-${index}`}><input value={item.name} readOnly/><input value={item.unit} readOnly/><input type="number" min="0" step="0.000001" value={item.coefficient} onChange={(event) => updateComponent(index, 'coefficient', event.target.value)}/><button onClick={() => setDetail({ ...detail, components: detail.components.filter((_, idx) => idx !== index) })}><Trash2 size={14}/></button></div>)}</div>)}{master.length > 0 && <div className="hspk-master-results">{master.map((item) => <button key={item.id} onClick={() => addFromMaster(item)}>{item.name}<small>{item.type} · {item.unit} · Rp {Number(item.price).toLocaleString('id-ID')}</small></button>)}</div>}<button className="hspk-save" disabled={saving} onClick={save}><Save size={15}/> {saving ? 'Menyimpan...' : 'Simpan perubahan'}</button></>}</aside></div>
-  </div>;
+    <div className="hspk-editor-layout"><aside className="hspk-category-panel"><strong>Sheet / Kategori</strong>{categories.map((item) => <button className={item.id === categoryId ? 'active' : ''} key={item.id} onClick={() => { setCategoryId(item.id); setSelectedId(''); setDetail(null); }}>{item.name}<small>{item.code}</small></button>)}</aside><section className="hspk-job-panel"><div className="hspk-panel-title"><strong>{selectedCategory?.name || 'Pilih kategori'}</strong><span>{pagination.total} item</span></div>{loading ? <div className="hspk-empty">Memuat item...</div> : jobs.length === 0 ? <div className="hspk-empty">Belum ada item pada filter ini.</div> : <>{jobs.map((job) => <button className={`hspk-job-row ${selectedId === job.id ? 'selected' : ''}`} key={job.id} onClick={() => openJob(job.id)}><span className="hspk-code">{job.reference || '-'}</span><span><b>{job.name}</b><small>{job.paymentUnit} · {job.grade || 'Tanpa grade'}</small></span><span>{job.needsReview ? 'Perlu diperiksa' : 'Komponen tersedia'}</span></button>)}<div className="hspk-pagination"><button disabled={pagination.page <= 1} onClick={() => loadJobs(pagination.page - 1)}>Sebelumnya</button><span>Halaman {pagination.page} dari {Math.max(Math.ceil(pagination.total / pagination.pageSize), 1)}</span><button disabled={pagination.page >= Math.ceil(pagination.total / pagination.pageSize)} onClick={() => loadJobs(pagination.page + 1)}>Berikutnya</button></div></>}</section><aside className="hspk-detail-panel">
+        {!detail ? (
+          <div className="hspk-empty">
+            {loadingDetail ? "Memuat detail..." : "Pilih item untuk melihat rincian."}
+          </div>
+        ) : (
+          <div>
+            <div className="hspk-detail-head">
+              <div>
+                <b>Edit rincian HSPK</b>
+                <small>{detail.reference || detail.id} · {detail.period}</small>
+              </div>
+              <button type="button" onClick={() => setDetail(null)}><X size={16}/></button>
+            </div>
+
+            <label>
+              Nama pekerjaan
+              <input
+                value={detail.name || ""}
+                onChange={(event) => setDetail({ ...detail, name: event.target.value })}
+              />
+            </label>
+            <label>
+              Satuan
+              <input
+                value={detail.paymentUnit || ""}
+                onChange={(event) => setDetail({ ...detail, paymentUnit: event.target.value })}
+              />
+            </label>
+
+            {GROUPS.map(([section, label]) => (
+              <div className="hspk-component-group" key={section}>
+                <div>
+                  <b>{label}</b>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMasterType(section);
+                      searchMaster("", 1);
+                    }}
+                  >
+                    <Plus size={14}/> Dari master
+                  </button>
+                </div>
+                {detail.components.map((item, index) =>
+                  item.section === section && (
+                    <div className="hspk-component-row" key={`${item.priceItemId}-${index}`}>
+                      <input value={item.name} readOnly />
+                      <input value={item.unit} readOnly />
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.000001"
+                        value={item.coefficient}
+                        onChange={(event) => updateComponent(index, "coefficient", event.target.value)}
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDetail({
+                            ...detail,
+                            components: detail.components.filter((_, idx) => idx !== index),
+                          })
+                        }
+                      >
+                        <Trash2 size={14}/>
+                      </button>
+                    </div>
+                  )
+                )}
+              </div>
+            ))}
+
+            {masterType && (
+              <div className="hspk-master-search">
+                <div className="hspk-master-search-bar">
+                  <Search size={14} />
+                  <input
+                    value={masterQuery}
+                    onChange={(event) => {
+                      setMasterQuery(event.target.value);
+                      searchMaster(event.target.value, 1);
+                    }}
+                    placeholder={`Cari ${masterType === "UPAH" ? "tenaga kerja" : masterType === "BAHAN" ? "bahan" : "alat"}...`}
+                  />
+                  <button type="button" onClick={() => setMasterType("")}><X size={14}/></button>
+                </div>
+                {master.length > 0 && (
+                  <div className="hspk-master-results">
+                    {master.map((item) => (
+                      <button type="button" key={item.id} onClick={() => addFromMaster(item)}>
+                        {item.name}
+                        <small>{item.type} · {item.unit} · Rp {Number(item.price).toLocaleString("id-ID")}</small>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="hspk-master-pagination">
+                  <button
+                    type="button"
+                    disabled={masterPagination.page <= 1}
+                    onClick={() => searchMaster(masterQuery, (masterPagination.page || 1) - 1)}
+                  >
+                    Sebelumnya
+                  </button>
+                  <span>
+                    Hal {masterPagination.page || 1} / {Math.max(Math.ceil((masterPagination.total || 0) / (masterPagination.pageSize || 50)), 1)} ({masterPagination.total || 0} item)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={(masterPagination.page || 1) >= Math.ceil((masterPagination.total || 0) / (masterPagination.pageSize || 50))}
+                    onClick={() => searchMaster(masterQuery, (masterPagination.page || 1) + 1)}
+                  >
+                    Berikutnya
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <button type="button" className="hspk-save" disabled={saving} onClick={save}>
+              <Save size={15}/> {saving ? "Menyimpan..." : "Simpan perubahan"}
+            </button>
+          </div>
+        )}
+      </aside>
+    </div>
+  </div>
+);
 }
 
 export default HspkEditorPage;
