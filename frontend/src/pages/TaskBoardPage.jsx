@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Sparkles,
   ArrowRight,
+  Tag,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { taskService } from '../services/taskService';
@@ -35,12 +36,14 @@ const TaskBoardPage = () => {
 
   const { projects } = useProjects();
   const [users, setUsers] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Filter States
   const [filterScope, setFilterScope] = useState('my'); // 'my' atau 'all'
   const [filterProject, setFilterProject] = useState('all'); // 'all', 'none', atau projectId
+  const [filterCategory, setFilterCategory] = useState('all'); // 'all', 'none', atau categoryId
   const [filterPriority, setFilterPriority] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -48,10 +51,6 @@ const TaskBoardPage = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalTask, setModalTask] = useState(null);
   const [modalDefaultStatus, setModalDefaultStatus] = useState('TODO');
-
-  // Inline Quick-Add states per column
-  const [inlineTitles, setInlineTitles] = useState({ TODO: '', IN_PROGRESS: '', DONE: '' });
-  const [activeInlineCol, setActiveInlineCol] = useState(null);
 
   // Load Users List for Assignee Dropdown
   const loadUsers = useCallback(async () => {
@@ -63,6 +62,16 @@ const TaskBoardPage = () => {
     }
   }, []);
 
+  // Load Task Categories
+  const loadCategories = useCallback(async () => {
+    try {
+      const cList = await taskService.getCategories();
+      setCategories(cList);
+    } catch (err) {
+      console.error('Failed to load categories:', err);
+    }
+  }, []);
+
   // Fetch Tasks with filters
   const fetchTasks = useCallback(async () => {
     try {
@@ -70,6 +79,7 @@ const TaskBoardPage = () => {
       const params = {};
       if (filterScope === 'my') params.scope = 'my';
       if (filterProject !== 'all') params.projectId = filterProject;
+      if (filterCategory !== 'all') params.categoryId = filterCategory;
       if (filterPriority !== 'all') params.priority = filterPriority;
       if (searchQuery.trim()) params.search = searchQuery.trim();
 
@@ -81,11 +91,12 @@ const TaskBoardPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [filterScope, filterProject, filterPriority, searchQuery]);
+  }, [filterScope, filterProject, filterCategory, filterPriority, searchQuery]);
 
   useEffect(() => {
     loadUsers();
-  }, [loadUsers]);
+    loadCategories();
+  }, [loadUsers, loadCategories]);
 
   useEffect(() => {
     fetchTasks();
@@ -174,27 +185,6 @@ const TaskBoardPage = () => {
     }
   };
 
-  // Quick Inline Add Task
-  const handleInlineAdd = async (status) => {
-    const title = inlineTitles[status]?.trim();
-    if (!title) return;
-
-    try {
-      const created = await taskService.createTask({
-        title,
-        status,
-        projectId: filterProject !== 'all' && filterProject !== 'none' ? filterProject : null,
-        assigneeId: currentUserId,
-      });
-      toast.success('Tugas ditambahkan!');
-      setInlineTitles((prev) => ({ ...prev, [status]: '' }));
-      setActiveInlineCol(null);
-      setTasks((prev) => [created, ...prev]);
-    } catch (err) {
-      toast.error('Gagal menambahkan tugas');
-    }
-  };
-
   // Quick Toggle Complete Checkbox
   const handleToggleStatus = async (task) => {
     const isSuperAdmin = userRole === 'OWNER';
@@ -243,8 +233,20 @@ const TaskBoardPage = () => {
     } else {
       // Create
       const created = await taskService.createTask(taskData);
-      setTasks((prev) => [created, ...prev]);
-      toast.success('Tugas baru berhasil dibuat!');
+
+      // Jika berada pada view "Tugas Saya" (filterScope === 'my') dan tugas didelegasikan
+      // kepada pengguna lain (assigneeId !== currentUserId), maka tugas tersebut TIDAK boleh
+      // di-render pada view "Tugas Saya" milik pembuat (creator).
+      const isDelegatedToOtherUser = created.assigneeId && created.assigneeId !== currentUserId;
+      const isDelegatedToOtherRole = created.targetRole && created.targetRole !== userRole && !created.assigneeId;
+
+      if (filterScope === 'my' && (isDelegatedToOtherUser || isDelegatedToOtherRole)) {
+        const targetName = created.assignee?.name || (created.targetRole ? `Divisi ${created.targetRole}` : 'pengguna lain');
+        toast.success(`Tugas berhasil dibuat dan ditugaskan kepada ${targetName}!`);
+      } else {
+        setTasks((prev) => [created, ...prev]);
+        toast.success('Tugas baru berhasil dibuat!');
+      }
     }
   };
 
@@ -350,6 +352,24 @@ const TaskBoardPage = () => {
             </select>
           </div>
 
+          {/* Filter Kategori */}
+          <div className="flex items-center gap-1.5 bg-[#161513] border border-[#2e2a22] rounded-xl px-3 py-1.5 text-xs">
+            <Tag size={14} className="text-[#d4af37] shrink-0" />
+            <select
+              value={filterCategory}
+              onChange={(e) => setFilterCategory(e.target.value)}
+              className="bg-transparent text-white focus:outline-none cursor-pointer max-w-[150px] truncate"
+            >
+              <option value="all" className="bg-[#161513]">Semua Kategori</option>
+              <option value="none" className="bg-[#161513]">Tanpa Kategori</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id} className="bg-[#161513]">
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Instant Search Bar */}
           <div className="flex-1 min-w-[200px] relative">
             <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#666]" />
@@ -380,7 +400,6 @@ const TaskBoardPage = () => {
             {COLUMNS.map((column) => {
               const colTasks = columnTasks[column.id] || [];
               const Icon = column.icon;
-              const isInlineOpen = activeInlineCol === column.id;
 
               return (
                 <div
@@ -400,14 +419,6 @@ const TaskBoardPage = () => {
                         {colTasks.length}
                       </span>
                     </div>
-
-                    <button
-                      onClick={() => openAddModal(column.id)}
-                      className="p-1 rounded-md text-[#888] hover:text-[#d4af37] hover:bg-white/5 transition-colors"
-                      title={`Tambah tugas ke ${column.title}`}
-                    >
-                      <Plus size={16} />
-                    </button>
                   </div>
 
                   {/* Droppable Task List */}
@@ -461,55 +472,6 @@ const TaskBoardPage = () => {
                       </div>
                     )}
                   </Droppable>
-
-                  {/* Inline Quick Add at bottom of column */}
-                  <div className="p-3 pt-1 border-t border-[#22201a]">
-                    {isInlineOpen ? (
-                      <div className="flex flex-col gap-2 animate-in fade-in duration-100">
-                        <input
-                          type="text"
-                          autoFocus
-                          placeholder="Ketik judul lalu Enter..."
-                          value={inlineTitles[column.id] || ''}
-                          onChange={(e) =>
-                            setInlineTitles((prev) => ({
-                              ...prev,
-                              [column.id]: e.target.value,
-                            }))
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') handleInlineAdd(column.id);
-                            if (e.key === 'Escape') setActiveInlineCol(null);
-                          }}
-                          className="w-full bg-[#1c1a16] border border-[#d4af37]/50 rounded-xl px-3 py-2 text-xs text-white placeholder-[#666] focus:outline-none"
-                        />
-                        <div className="flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setActiveInlineCol(null)}
-                            className="px-2.5 py-1 text-xs text-[#888] hover:text-white"
-                          >
-                            Batal
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleInlineAdd(column.id)}
-                            className="px-3 py-1 bg-[#d4af37] text-black font-semibold rounded-lg text-xs hover:bg-[#b08d2c]"
-                          >
-                            Tambah
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={() => setActiveInlineCol(column.id)}
-                        className="w-full py-2 flex items-center justify-center gap-2 text-xs text-[#888] hover:bg-white/5 hover:text-[#f2ead9] rounded-xl transition-colors border border-transparent hover:border-[#333]"
-                      >
-                        <Plus size={14} />
-                        <span>Tambah Kartu Cepat</span>
-                      </button>
-                    )}
-                  </div>
                 </div>
               );
             })}
@@ -525,6 +487,7 @@ const TaskBoardPage = () => {
         task={modalTask}
         projects={projects}
         users={users}
+        categories={categories}
         currentUserId={currentUserId}
         defaultStatus={modalDefaultStatus}
       />

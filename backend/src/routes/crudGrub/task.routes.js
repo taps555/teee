@@ -13,6 +13,16 @@ const VALID_ROLES = [
   "ADMIN",
 ];
 
+const DEFAULT_TASK_CATEGORIES = [
+  { name: "Perencanaan", color: "#3b82f6", description: "Perencanaan dan penjadwalan" },
+  { name: "Desain", color: "#8b5cf6", description: "Desain arsitektur, 3D & render" },
+  { name: "Teknis / Lapangan", color: "#10b981", description: "Pekerjaan konstruksi dan lapangan" },
+  { name: "Pengadaan", color: "#f59e0b", description: "Pengadaan barang dan material" },
+  { name: "Keuangan", color: "#06b6d4", description: "Tagihan, invoice & pembayaran" },
+  { name: "Administrasi", color: "#ec4899", description: "Dokumen dan korespondensi" },
+  { name: "Umum", color: "#d4af37", description: "Catatan atau tugas umum" },
+];
+
 /**
  * Cek apakah user berhak mengubah status tugas (To Do -> In Progress -> Done)
  * Syarat:
@@ -33,29 +43,81 @@ const canUserChangeStatus = (user, task) => {
 };
 
 /**
+ * GET /api/tasks/categories
+ * Mengambil semua kategori tugas (otomatis inisialisasi default jika kosong)
+ */
+router.get("/tasks/categories", verifyToken, async (req, res) => {
+  try {
+    let categories = await prisma.taskCategory.findMany({
+      orderBy: { name: "asc" },
+    });
+
+    if (categories.length === 0) {
+      await prisma.taskCategory.createMany({
+        data: DEFAULT_TASK_CATEGORIES,
+        skipDuplicates: true,
+      });
+      categories = await prisma.taskCategory.findMany({
+        orderBy: { name: "asc" },
+      });
+    }
+
+    res.json({ success: true, data: categories });
+  } catch (error) {
+    console.error("Get Task Categories Error:", error);
+    res.status(500).json({ error: "Gagal memuat kategori tugas." });
+  }
+});
+
+/**
  * GET /api/tasks
- * Mengambil semua task dengan filter fleksibel (scope=my, projectId, priority, status, search)
+ * Mengambil semua task dengan filter fleksibel (scope=my, projectId, priority, status, search, categoryId)
  */
 router.get("/tasks", verifyToken, async (req, res) => {
   try {
-    const { scope, projectId, priority, status, search } = req.query;
+    const { scope, projectId, priority, status, search, categoryId } = req.query;
     const currentUserId = req.user.userId;
     const currentUserRole = req.user.role;
 
     const where = {};
 
     // Filter scope: 'my' hanya menampilkan tugas untuk akun yang sedang login:
-    // - Ditugaskan ke user langsung
-    // - Dibuat oleh user
-    // - Ditugaskan ke divisi user (targetRole)
-    // - Ditugaskan untuk semua orang (seluruh tim)
+    // - Ditugaskan langsung ke user (baik dibuat sendiri atau didelegasikan orang lain)
+    // - Dibuat oleh user ini TETAPI belum/tidak didelegasikan ke user lain atau role lain
+    // - Ditugaskan ke divisi user (targetRole) dan belum di-assign spesifik ke orang lain
+    // - Ditugaskan untuk semua orang (seluruh tim secara publik)
     if (scope === "my") {
       where.OR = [
         { assigneeId: currentUserId },
-        { creatorId: currentUserId },
-        { targetRole: currentUserRole },
-        { AND: [{ assigneeId: null }, { targetRole: null }] },
+        {
+          AND: [
+            { creatorId: currentUserId },
+            { assigneeId: null },
+            { targetRole: null },
+          ],
+        },
+        {
+          AND: [
+            { targetRole: currentUserRole },
+            { assigneeId: null },
+          ],
+        },
+        {
+          AND: [
+            { assigneeId: null },
+            { targetRole: null },
+          ],
+        },
       ];
+    }
+
+    // Filter Kategori: 'none' untuk tanpa kategori, atau ID spesifik kategori
+    if (categoryId) {
+      if (categoryId === "none") {
+        where.categoryId = null;
+      } else {
+        where.categoryId = categoryId;
+      }
     }
 
     // Filter Project: 'none' untuk internal tanpa proyek, atau ID spesifik proyek
@@ -93,6 +155,9 @@ router.get("/tasks", verifyToken, async (req, res) => {
     const tasks = await prisma.taskItem.findMany({
       where,
       include: {
+        category: {
+          select: { id: true, name: true, color: true },
+        },
         project: {
           select: { id: true, name: true },
         },
@@ -132,6 +197,7 @@ router.post("/tasks", verifyToken, async (req, res) => {
       projectId,
       assigneeId,
       targetRole,
+      categoryId,
     } = req.body;
 
     if (!title || !title.trim()) {
@@ -170,12 +236,14 @@ router.post("/tasks", verifyToken, async (req, res) => {
         priority: taskPriority,
         dueDate: dueDate ? new Date(dueDate) : null,
         projectId: projectId && projectId !== "none" ? projectId : null,
+        categoryId: categoryId && categoryId !== "none" ? categoryId : null,
         creatorId: currentUserId,
         assigneeId: finalAssigneeId,
         targetRole: finalTargetRole,
         order: lastCount,
       },
       include: {
+        category: { select: { id: true, name: true, color: true } },
         project: { select: { id: true, name: true } },
         creator: { select: { id: true, name: true, username: true, role: true } },
         assignee: { select: { id: true, name: true, username: true, role: true } },
@@ -209,6 +277,7 @@ router.put("/tasks/:id", verifyToken, async (req, res) => {
       projectId,
       assigneeId,
       targetRole,
+      categoryId,
     } = req.body;
 
     const existingTask = await prisma.taskItem.findUnique({ where: { id } });
@@ -250,10 +319,12 @@ router.put("/tasks/:id", verifyToken, async (req, res) => {
         ...(priority && { priority }),
         ...(dueDate !== undefined && { dueDate: dueDate ? new Date(dueDate) : null }),
         ...(projectId !== undefined && { projectId: projectId && projectId !== "none" ? projectId : null }),
+        ...(categoryId !== undefined && { categoryId: categoryId && categoryId !== "none" ? categoryId : null }),
         assigneeId: finalAssigneeId,
         targetRole: finalTargetRole,
       },
       include: {
+        category: { select: { id: true, name: true, color: true } },
         project: { select: { id: true, name: true } },
         creator: { select: { id: true, name: true, username: true, role: true } },
         assignee: { select: { id: true, name: true, username: true, role: true } },
@@ -304,6 +375,7 @@ router.patch("/tasks/:id/move", verifyToken, async (req, res) => {
       where: { id },
       data: dataToUpdate,
       include: {
+        category: { select: { id: true, name: true, color: true } },
         project: { select: { id: true, name: true } },
         creator: { select: { id: true, name: true, username: true, role: true } },
         assignee: { select: { id: true, name: true, username: true, role: true } },

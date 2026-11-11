@@ -13,6 +13,7 @@ import {
   UserCheck,
   ShieldAlert,
   User,
+  Tag,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -120,6 +121,22 @@ const TaskCard = ({
           ) : (
             <span className="inline-flex items-center gap-1 text-[11px] font-medium bg-white/5 text-[#888] border border-white/10 px-2 py-0.5 rounded-md">
               Internal
+            </span>
+          )}
+
+          {/* Category Badge */}
+          {task.category && (
+            <span
+              className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-md border truncate max-w-[140px]"
+              style={{
+                backgroundColor: task.category.color ? `${task.category.color}15` : 'rgba(212, 175, 55, 0.1)',
+                color: task.category.color || '#d4af37',
+                borderColor: task.category.color ? `${task.category.color}35` : 'rgba(212, 175, 55, 0.25)',
+              }}
+              title={`Kategori: ${task.category.name}`}
+            >
+              <Tag size={10} className="shrink-0" />
+              <span className="truncate">{task.category.name}</span>
             </span>
           )}
 

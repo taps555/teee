@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Calendar, Clock, AlignLeft, Type, FolderKanban, User, Flag, Users } from 'lucide-react';
+import { X, Calendar, Clock, AlignLeft, Type, FolderKanban, User, Flag, Users, Tag } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const ROLE_OPTIONS = [
@@ -18,6 +18,7 @@ const TaskModal = ({
   task = null,
   projects = [],
   users = [],
+  categories = [],
   currentUserId = null,
   defaultStatus = 'TODO',
 }) => {
@@ -27,6 +28,7 @@ const TaskModal = ({
     status: 'TODO',
     priority: 'MEDIUM',
     projectId: 'none',
+    categoryId: 'none',
     targetSelection: 'ALL', // 'ALL', 'ROLE:<role>', atau 'USER:<userId>'
     dueDate: '',
     dueTime: '',
@@ -57,6 +59,7 @@ const TaskModal = ({
           status: task.status || 'TODO',
           priority: task.priority || 'MEDIUM',
           projectId: task.projectId || 'none',
+          categoryId: task.categoryId || task.category?.id || 'none',
           targetSelection: selection,
           dueDate: dDate,
           dueTime: dTime,
@@ -68,6 +71,7 @@ const TaskModal = ({
           status: defaultStatus || 'TODO',
           priority: 'MEDIUM',
           projectId: 'none',
+          categoryId: 'none',
           targetSelection: currentUserId ? `USER:${currentUserId}` : 'ALL',
           dueDate: '',
           dueTime: '',
@@ -115,6 +119,7 @@ const TaskModal = ({
         status: formData.status,
         priority: formData.priority,
         projectId: formData.projectId === 'none' ? null : formData.projectId,
+        categoryId: formData.categoryId === 'none' ? null : formData.categoryId,
         assigneeId: finalAssigneeId,
         targetRole: finalTargetRole,
         dueDate: finalDueDate,
@@ -213,21 +218,24 @@ const TaskModal = ({
             </div>
           </div>
 
-          {/* Kolom Status & Prioritas (2 Kolom) */}
+          {/* Kolom Kategori & Prioritas (2 Kolom) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Status */}
+            {/* Kategori Tugas */}
             <div>
               <label className="flex items-center gap-2 text-xs font-semibold text-[#a89c85] uppercase tracking-wider mb-1.5">
-                Status Kolom
+                <Tag size={14} className="text-[#d4af37]" /> Kategori Tugas
               </label>
               <select
-                value={formData.status}
-                onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                className="w-full bg-[#0d0c0a] border border-[#333] rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-[#d4af37] focus:ring-1 focus:ring-[#d4af37] transition-all text-sm"
+                value={formData.categoryId}
+                onChange={(e) => setFormData({ ...formData, categoryId: e.target.value })}
+                className="w-full bg-[#0d0c0a] border border-[#333] rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-[#d4af37] focus:ring-1 focus:ring-[#d4af37] transition-all text-sm truncate"
               >
-                <option value="TODO">Belum Dikerjakan</option>
-                <option value="IN_PROGRESS">Sedang Dikerjakan</option>
-                <option value="DONE">Selesai</option>
+                <option value="none">Tanpa Kategori</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -247,6 +255,22 @@ const TaskModal = ({
                 <option value="URGENT">Mendesak</option>
               </select>
             </div>
+          </div>
+
+          {/* Kolom Status */}
+          <div>
+            <label className="flex items-center gap-2 text-xs font-semibold text-[#a89c85] uppercase tracking-wider mb-1.5">
+              Status Kolom
+            </label>
+            <select
+              value={formData.status}
+              onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+              className="w-full bg-[#0d0c0a] border border-[#333] rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-[#d4af37] focus:ring-1 focus:ring-[#d4af37] transition-all text-sm"
+            >
+              <option value="TODO">Belum Dikerjakan</option>
+              <option value="IN_PROGRESS">Sedang Dikerjakan</option>
+              <option value="DONE">Selesai</option>
+            </select>
           </div>
 
           {/* Tenggat Waktu (Tanggal & Jam) */}
