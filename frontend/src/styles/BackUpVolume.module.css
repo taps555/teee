@@ -719,6 +719,19 @@
   border-top: 2px dashed #d4af37 !important;
 }
 
+.groupDragging {
+  opacity: 0.45;
+}
+
+.groupDragOver {
+  outline: 2px dashed #d4af37;
+  outline-offset: -2px;
+}
+
+.groupHead {
+  cursor: grab;
+}
+
 .subrow {
   background: #1a1816;
   color: #9ca3af;

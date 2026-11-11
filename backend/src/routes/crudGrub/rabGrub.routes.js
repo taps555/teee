@@ -266,6 +266,311 @@ router.delete("/rab-groups/:id", protectRapWrite, async (req, res) => {
   }
 });
 
+/**
+ * PATCH /projects/:projectId/rab-groups/reorder
+ * Simpan urutan group hasil drag-and-drop.
+ * Body: { groups: [{ id, order, parentId? }] }
+ */
+router.patch("/projects/:projectId/rab-groups/reorder", protectRapWrite, async (req, res) => {
+  try {
+    const { projectId } = req.params;
+    const { groups } = req.body;
+
+    if (!Array.isArray(groups) || groups.length === 0) {
+      return res.status(400).json({ error: "Payload groups wajib berupa array." });
+    }
+
+    await assertProjectEditable(prisma, projectId);
+
+    const ids = groups.map((g) => g.id);
+    const existing = await prisma.rabGroup.findMany({
+      where: { id: { in: ids }, projectId },
+      select: { id: true, parentId: true },
+    });
+    if (existing.length !== ids.length) {
+      return res.status(404).json({ error: "Sebagian group tidak ditemukan pada project ini." });
+    }
+
+    // Tolak pemindahan group ke dalam turunannya sendiri.
+    for (const entry of groups) {
+      if (entry.parentId === undefined) continue;
+      const nextParent = entry.parentId || null;
+      if (!nextParent) continue;
+      if (nextParent === entry.id) {
+        return res.status(400).json({ error: "Group tidak boleh menjadi induk dirinya sendiri." });
+      }
+      let cursorId = nextParent;
+      const seen = new Set();
+      while (cursorId) {
+        if (cursorId === entry.id) {
+          return res.status(400).json({ error: "Group tidak boleh dipindahkan ke turunannya sendiri." });
+        }
+        if (seen.has(cursorId)) break;
+        seen.add(cursorId);
+        const parentRow = await prisma.rabGroup.findUnique({
+          where: { id: cursorId },
+          select: { parentId: true },
+        });
+        cursorId = parentRow?.parentId || null;
+      }
+    }
+
+    await prisma.$transaction(
+      groups.map((entry) =>
+        prisma.rabGroup.updateMany({
+          where: { id: entry.id, projectId },
+          data: {
+            order: Number(entry.order) || 0,
+            ...(entry.parentId !== undefined ? { parentId: entry.parentId || null } : {}),
+          },
+        })
+      )
+    );
+
+    res.json({ message: "Urutan group berhasil disimpan." });
+  } catch (error) {
+    console.error("Error Reorder RabGroup:", error);
+    res.status(error.statusCode || 500).json({ error: error.message || "Gagal menyimpan urutan group." });
+  }
+});
+
+/**
+ * POST /rab-groups/:id/clone
+ * Duplikasi group beserta sub-group, item BV, item anak, dan breakdown dimensinya.
+ * Hasil clone selalu berstatus belum di-link ke RAB.
+ */
+router.post("/rab-groups/:id/clone", protectRapWrite, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const group = await prisma.rabGroup.findUnique({ where: { id } });
+    if (!group) return res.status(404).json({ error: "Group tidak ditemukan." });
+
+    await assertProjectEditable(prisma, group.projectId);
+
+    const result = await prisma.$transaction(async (tx) => {
+      const maxOrder = await tx.rabGroup.aggregate({
+        where: { projectId: group.projectId, parentId: group.parentId || null },
+        _max: { order: true },
+      });
+      const nextOrder = (maxOrder._max.order ?? group.order) + 1;
+
+      const clonedGroup = await tx.rabGroup.create({
+        data: {
+          projectId: group.projectId,
+          name: `${group.name} (Salinan)`,
+          reference: null,
+          parentId: group.parentId || null,
+          order: nextOrder,
+        },
+      });
+
+      let bvCopied = 0;
+
+      async function copyBv(parentBvItemId, targetGroupId) {
+        const rows = await tx.bvItem.findMany({
+          where: {
+            projectId: group.projectId,
+            parentBvItemId: parentBvItemId || null,
+            ...(parentBvItemId ? {} : { groupId: id }),
+          },
+          include: { breakdowns: true },
+          orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+        });
+
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i];
+          const cloned = await tx.bvItem.create({
+            data: {
+              projectId: row.projectId,
+              groupId: targetGroupId,
+              parentBvItemId: parentBvItemId ? undefined : null,
+              isHeaderOnly: row.isHeaderOnly,
+              sourceJobTypeId: row.sourceJobTypeId,
+              name: row.name ? `${row.name} (Salinan)` : row.name,
+              keterangan: row.keterangan,
+              paymentUnit: row.paymentUnit,
+              disciplineLabel: row.disciplineLabel,
+              workCategoryId: row.workCategoryId,
+              workSubCategoryId: row.workSubCategoryId,
+              totalVolume: row.totalVolume,
+              ecommerceLink: row.ecommerceLink,
+              nameEcommerceLink: row.nameEcommerceLink,
+              order: i,
+              linkedRabItemId: null,
+              linkedGroupId: null,
+              breakdowns: {
+                create: (row.breakdowns || []).map((b) => ({
+                  keterangan: b.keterangan,
+                  panjang: b.panjang,
+                  isPChecked: b.isPChecked,
+                  lebar: b.lebar,
+                  isLChecked: b.isLChecked,
+                  tinggi: b.tinggi,
+                  isTChecked: b.isTChecked,
+                  luas: b.luas,
+                  isLuasChecked: b.isLuasChecked,
+                  keliling: b.keliling,
+                  isKelChecked: b.isKelChecked,
+                  diameter: b.diameter,
+                  berat: b.berat,
+                  isBeratChecked: b.isBeratChecked,
+                  jumlahSisi: b.jumlahSisi,
+                  jumlahBh: b.jumlahBh,
+                  waste: b.waste,
+                  subTotal: b.subTotal,
+                })),
+              },
+            },
+          });
+          bvCopied++;
+
+          await copyChildrenOf(row.id, cloned.id);
+        }
+      }
+
+      async function copyChildrenOf(sourceParentId, targetParentId) {
+        const children = await tx.bvItem.findMany({
+          where: { parentBvItemId: sourceParentId },
+          include: { breakdowns: true },
+          orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+        });
+        for (let i = 0; i < children.length; i++) {
+          const child = children[i];
+          const clonedChild = await tx.bvItem.create({
+            data: {
+              projectId: child.projectId,
+              groupId: clonedGroup.id,
+              parentBvItemId: targetParentId,
+              isHeaderOnly: child.isHeaderOnly,
+              sourceJobTypeId: child.sourceJobTypeId,
+              name: child.name ? `${child.name} (Salinan)` : child.name,
+              keterangan: child.keterangan,
+              paymentUnit: child.paymentUnit,
+              disciplineLabel: child.disciplineLabel,
+              workCategoryId: child.workCategoryId,
+              workSubCategoryId: child.workSubCategoryId,
+              totalVolume: child.totalVolume,
+              ecommerceLink: child.ecommerceLink,
+              nameEcommerceLink: child.nameEcommerceLink,
+              order: i,
+              linkedRabItemId: null,
+              linkedGroupId: null,
+              breakdowns: {
+                create: (child.breakdowns || []).map((b) => ({
+                  keterangan: b.keterangan,
+                  panjang: b.panjang,
+                  isPChecked: b.isPChecked,
+                  lebar: b.lebar,
+                  isLChecked: b.isLChecked,
+                  tinggi: b.tinggi,
+                  isTChecked: b.isTChecked,
+                  luas: b.luas,
+                  isLuasChecked: b.isLuasChecked,
+                  keliling: b.keliling,
+                  isKelChecked: b.isKelChecked,
+                  diameter: b.diameter,
+                  berat: b.berat,
+                  isBeratChecked: b.isBeratChecked,
+                  jumlahSisi: b.jumlahSisi,
+                  jumlahBh: b.jumlahBh,
+                  waste: b.waste,
+                  subTotal: b.subTotal,
+                })),
+              },
+            },
+          });
+          bvCopied++;
+          await copyChildrenOf(child.id, clonedChild.id);
+        }
+      }
+
+      // Salin sub-group beserta itemnya.
+      const subGroups = await tx.rabGroup.findMany({
+        where: { parentId: id },
+        orderBy: { order: "asc" },
+      });
+      for (let s = 0; s < subGroups.length; s++) {
+        const sg = subGroups[s];
+        const clonedSub = await tx.rabGroup.create({
+          data: {
+            projectId: sg.projectId,
+            name: sg.name,
+            reference: sg.reference,
+            parentId: clonedGroup.id,
+            order: s,
+          },
+        });
+        const subItems = await tx.bvItem.findMany({
+          where: { projectId: group.projectId, groupId: sg.id, parentBvItemId: null },
+          include: { breakdowns: true },
+          orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+        });
+        for (let i = 0; i < subItems.length; i++) {
+          const row = subItems[i];
+          const cloned = await tx.bvItem.create({
+            data: {
+              projectId: row.projectId,
+              groupId: clonedSub.id,
+              parentBvItemId: null,
+              isHeaderOnly: row.isHeaderOnly,
+              sourceJobTypeId: row.sourceJobTypeId,
+              name: row.name ? `${row.name} (Salinan)` : row.name,
+              keterangan: row.keterangan,
+              paymentUnit: row.paymentUnit,
+              disciplineLabel: row.disciplineLabel,
+              workCategoryId: row.workCategoryId,
+              workSubCategoryId: row.workSubCategoryId,
+              totalVolume: row.totalVolume,
+              ecommerceLink: row.ecommerceLink,
+              nameEcommerceLink: row.nameEcommerceLink,
+              order: i,
+              linkedRabItemId: null,
+              linkedGroupId: null,
+              breakdowns: {
+                create: (row.breakdowns || []).map((b) => ({
+                  keterangan: b.keterangan,
+                  panjang: b.panjang,
+                  isPChecked: b.isPChecked,
+                  lebar: b.lebar,
+                  isLChecked: b.isLChecked,
+                  tinggi: b.tinggi,
+                  isTChecked: b.isTChecked,
+                  luas: b.luas,
+                  isLuasChecked: b.isLuasChecked,
+                  keliling: b.keliling,
+                  isKelChecked: b.isKelChecked,
+                  diameter: b.diameter,
+                  berat: b.berat,
+                  isBeratChecked: b.isBeratChecked,
+                  jumlahSisi: b.jumlahSisi,
+                  jumlahBh: b.jumlahBh,
+                  waste: b.waste,
+                  subTotal: b.subTotal,
+                })),
+              },
+            },
+          });
+          bvCopied++;
+          await copyChildrenOf(row.id, cloned.id);
+        }
+      }
+
+      // Item BV langsung di group induk.
+      await copyBv(null, clonedGroup.id);
+
+      return { groupId: clonedGroup.id, bvCopied };
+    });
+
+    res.status(201).json({
+      message: `Group berhasil diduplikasi beserta ${result.bvCopied} item BV.`,
+      data: result,
+    });
+  } catch (error) {
+    console.error("Error Clone RabGroup:", error);
+    res.status(error.statusCode || 500).json({ error: error.message || "Gagal menduplikasi group." });
+  }
+});
+
 /** GET /rab-groups/:id/delete-preview — hitung dampak sebelum group dihapus */
 router.get("/rab-groups/:id/delete-preview", async (req, res) => {
   try {

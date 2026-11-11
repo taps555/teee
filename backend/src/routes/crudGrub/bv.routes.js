@@ -1012,7 +1012,12 @@ router.post(
 
 /**
  * PATCH /projects/:projectId/bv-items/reorder — Simpan urutan drag-and-drop (F-02)
- * Body: { items: [{ id: string, order: number, parentBvItemId?: string|null }] }
+ * Body: { items: [{ id, order, parentBvItemId?, groupId? }] }
+ *
+ * Mendukung dua jenis perpindahan:
+ *  - dalam group yang sama: hanya `order` yang berubah
+ *  - antar group: `groupId` ikut berubah, dan item RAB yang sudah ter-link
+ *    disinkronkan (groupId + order) supaya struktur BV dan RAB tetap sejalan.
  */
 router.patch(
   "/projects/:projectId/bv-items/reorder",
@@ -1028,17 +1033,61 @@ router.patch(
         return res.status(400).json({ error: "Payload items urutan wajib berupa array." });
       }
 
-      await prisma.$transaction(
-        items.map((it) =>
-          prisma.bvItem.updateMany({
+      const ids = items.map((it) => it.id);
+      const existing = await prisma.bvItem.findMany({
+        where: { id: { in: ids }, projectId },
+        select: { id: true, groupId: true, linkedRabItemId: true },
+      });
+      const byId = new Map(existing.map((row) => [row.id, row]));
+
+      await prisma.$transaction(async (tx) => {
+        for (const it of items) {
+          const current = byId.get(it.id);
+          if (!current) continue;
+
+          const nextGroupId =
+            it.groupId !== undefined ? it.groupId || null : current.groupId ?? null;
+
+          await tx.bvItem.updateMany({
             where: { id: it.id, projectId },
             data: {
               order: Number(it.order) || 0,
-              ...(it.parentBvItemId !== undefined ? { parentBvItemId: it.parentBvItemId || null } : {}),
+              ...(it.parentBvItemId !== undefined
+                ? { parentBvItemId: it.parentBvItemId || null }
+                : {}),
+              ...(it.groupId !== undefined ? { groupId: nextGroupId } : {}),
             },
-          })
-        )
-      );
+          });
+
+          // Sinkronkan posisi RAB bila item sudah ter-link dan pindah group.
+          if (current.linkedRabItemId && it.groupId !== undefined) {
+            await tx.rabItem.updateMany({
+              where: { id: current.linkedRabItemId, projectId },
+              data: { groupId: nextGroupId, order: Number(it.order) || 0 },
+            });
+          }
+
+          // Anak ikut pindah group bersama induknya.
+          if (it.groupId !== undefined) {
+            const children = await tx.bvItem.findMany({
+              where: { parentBvItemId: it.id, projectId },
+              select: { id: true, linkedRabItemId: true },
+            });
+            for (const child of children) {
+              await tx.bvItem.updateMany({
+                where: { id: child.id },
+                data: { groupId: nextGroupId },
+              });
+              if (child.linkedRabItemId) {
+                await tx.rabItem.updateMany({
+                  where: { id: child.linkedRabItemId, projectId },
+                  data: { groupId: nextGroupId },
+                });
+              }
+            }
+          }
+        }
+      });
 
       res.json({ message: "Urutan baris BV berhasil disimpan." });
     } catch (error) {

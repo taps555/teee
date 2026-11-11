@@ -83,6 +83,19 @@ export const bvService = {
       body: JSON.stringify({ items }),
     }),
 
+  reorderGroups: (projectId, groups) =>
+    fetchAPI(`/projects/${projectId}/rab-groups/reorder`, {
+      method: 'PATCH',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groups }),
+    }),
+
+  cloneGroup: (groupId) =>
+    fetchAPI(`/rab-groups/${groupId}/clone`, {
+      method: 'POST',
+      headers: authHeaders(),
+    }),
+
   // Export Backup Volume ke Excel
   exportExcel: (projectId) => {
     const token = localStorage.getItem('token');

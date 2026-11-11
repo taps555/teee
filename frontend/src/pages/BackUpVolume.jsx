@@ -895,7 +895,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     setGroupPage(1);
   }, [activeFilter, activeSubCategoryId, selectedProjectId]);
 
-  const { bvItems, loading: loadingBv, refresh, deleteBvItem, deleteBulk, linkToRab, linkToRabBulk, syncBvItem, syncBulk, cloneBulk, reorderItems } = useBvItems(selectedProjectId);
+  const { bvItems, loading: loadingBv, refresh, deleteBvItem, deleteBulk, linkToRab, linkToRabBulk, syncBvItem, syncBulk, cloneBulk, reorderItems, reorderGroups, cloneGroup } = useBvItems(selectedProjectId);
 
   const [groups, setGroups] = useState([]);
   const [loadingGroups, setLoadingGroups] = useState(false);
@@ -903,6 +903,8 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   const [collapsedHeaderIds, setCollapsedHeaderIds] = useState(new Set());
   const [draggedItemId, setDraggedItemId] = useState(null);
   const [dragOverItemId, setDragOverItemId] = useState(null);
+  const [draggedGroupId, setDraggedGroupId] = useState(null);
+  const [dragOverGroupId, setDragOverGroupId] = useState(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [approvalLocked, setApprovalLocked] = useState(false);
   const [rabBusyMessage, setRabBusyMessage] = useState('');
@@ -1269,7 +1271,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     });
   };
 
-  // F-02: simpan urutan setelah drag & drop
+  // F-02: simpan urutan setelah drag & drop item
   const persistReorder = async (orderedRows) => {
     try {
       await reorderItems(orderedRows.map((row, index) => ({ id: row.id, order: index })));
@@ -1317,6 +1319,125 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   const handleRowDragEnd = () => {
     setDraggedItemId(null);
     setDragOverItemId(null);
+  };
+
+  // ===== Drag & drop antar-group (item pindah group) =====
+  // Item yang di-drop pada group lain akan dipindah ke group tersebut, lalu
+  // urutan group tujuan disimpan. Bila item sudah ter-link ke RAB, backend
+  // ikut menyinkronkan groupId & order RAB-nya.
+  const handleRowDropToGroup = async (event, targetGroupId, targetRows) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const sourceId = draggedItemId || event.dataTransfer.getData('text/plain');
+    setDragOverItemId(null);
+    setDraggedItemId(null);
+    if (!sourceId) return;
+
+    const sourceItem = bvItems.find((row) => row.id === sourceId);
+    if (!sourceItem) return;
+
+    const currentGroupId = sourceItem.groupId || null;
+    const nextGroupId = targetGroupId === 'none' ? null : targetGroupId;
+    if (currentGroupId === nextGroupId) return;
+
+    if (sourceItem.parentBvItemId) {
+      toast.error('Sub-item mengikuti induknya. Pindahkan baris induknya.');
+      return;
+    }
+
+    const movedCount = sourceItem.children?.length || 0;
+    if (movedCount > 0 && !window.confirm(
+      `"${sourceItem.name}" memiliki ${movedCount} sub-item. Seluruh sub-item ikut pindah. Lanjutkan?`
+    )) return;
+
+    const orderedIds = [
+      ...targetRows.filter((row) => row.id !== sourceId).map((row) => row.id),
+      sourceId,
+    ];
+
+    try {
+      await reorderItems([
+        { id: sourceId, order: orderedIds.length - 1, groupId: nextGroupId },
+        ...orderedIds.slice(0, -1).map((id, index) => ({ id, order: index, groupId: nextGroupId })),
+      ]);
+      toast.success('Baris BV dipindahkan ke group baru.');
+      refresh();
+    } catch (err) {
+      toast.error(err.message || 'Gagal memindahkan baris BV.');
+      refresh();
+    }
+  };
+
+  // ===== Drag & drop group =====
+  const handleGroupDragStart = (event, group) => {
+    if (approvalLocked || group.id === 'none') {
+      event.preventDefault();
+      return;
+    }
+    setDraggedGroupId(group.id);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', `group:${group.id}`);
+  };
+
+  const handleGroupDragOver = (event, group) => {
+    if (!draggedGroupId || draggedGroupId === group.id || group.id === 'none') return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    setDragOverGroupId(group.id);
+  };
+
+  const handleGroupDrop = async (event, targetGroup, orderedGroups) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const sourceId = draggedGroupId;
+    setDragOverGroupId(null);
+    setDraggedGroupId(null);
+    if (!sourceId || sourceId === targetGroup.id) return;
+
+    const editable = orderedGroups.filter((group) => group.id !== 'none');
+    const fromIndex = editable.findIndex((group) => group.id === sourceId);
+    const toIndex = editable.findIndex((group) => group.id === targetGroup.id);
+    if (fromIndex === -1 || toIndex === -1) return;
+
+    const nextGroups = [...editable];
+    const [moved] = nextGroups.splice(fromIndex, 1);
+    nextGroups.splice(toIndex, 0, moved);
+
+    try {
+      await reorderGroups(nextGroups.map((group, index) => ({ id: group.id, order: index })));
+      setGroups((prev) => {
+        const byId = new Map(nextGroups.map((group, index) => [group.id, { ...group, order: index }]));
+        return prev.map((group) => byId.get(group.id) || group);
+      });
+      toast.success('Urutan group tersimpan.');
+    } catch (err) {
+      toast.error(err.message || 'Gagal menyimpan urutan group.');
+    }
+  };
+
+  const handleGroupDragEnd = () => {
+    setDraggedGroupId(null);
+    setDragOverGroupId(null);
+  };
+
+  // Duplikasi satu group beserta sub-group, seluruh baris BV, dan rinciannya.
+  const handleCloneGroup = async (group) => {
+    if (!group || group.id === 'none') return;
+    const totalRows = (bvByGroup[group.id] || []).length
+      + (group.children || []).reduce((sum, sg) => sum + (bvByGroup[sg.id] || []).length, 0);
+    if (!window.confirm(
+      `Duplikasi group "${group.name}" beserta ${totalRows} baris BV dan rinciannya?\n\nHasil duplikat belum ter-link ke RAB.`
+    )) return;
+
+    await runRabAction('Menduplikasi group...', async () => {
+      try {
+        await cloneGroup(group.id);
+        await fetchGroups();
+        toast.success('Group berhasil diduplikasi.');
+      } catch (err) {
+        toast.error(err.message || 'Gagal menduplikasi group.');
+      }
+    });
   };
 
   // SESUAI REQUEST: Disesuaikan dengan struktur tableHeader yang diberikan
@@ -1947,12 +2068,25 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
               const isExpanded = expandedGroupIds.has(g.id);
 
               return (
-                <div key={g.id} className={`${styles.groupBlock} ${isExpanded ? styles.groupBlockExpanded : ''}`}>
+                <div
+                  key={g.id}
+                  className={[
+                    styles.groupBlock,
+                    isExpanded ? styles.groupBlockExpanded : '',
+                    draggedGroupId === g.id ? styles.groupDragging : '',
+                    dragOverGroupId === g.id ? styles.groupDragOver : '',
+                  ].filter(Boolean).join(' ')}
+                >
                   <div
                     className={styles.groupHead}
                     role="button"
                     tabIndex={0}
                     aria-expanded={isExpanded}
+                    draggable={!approvalLocked && g.id !== 'none'}
+                    onDragStart={(e) => handleGroupDragStart(e, g)}
+                    onDragOver={(e) => handleGroupDragOver(e, g)}
+                    onDrop={(e) => handleGroupDrop(e, g, visibleGroups)}
+                    onDragEnd={handleGroupDragEnd}
                     onClick={() => toggleGroup(g.id)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
@@ -1974,6 +2108,9 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                         <>
                           <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenEditGroup(g)} title="Edit">
                             <Pencil size={14} />
+                          </button>
+                          <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleCloneGroup(g)} title="Duplikasi group beserta seluruh barisnya">
+                            <Copy size={14} />
                           </button>
                           <button type="button" className={[styles.btnSmall, styles.btnDanger].join(' ')} disabled={approvalLocked} onClick={() => handleDeleteGroup(g.id)} title="Hapus">
                             <Trash2 size={14} />
@@ -2005,21 +2142,35 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                           </div>
                         </div>
                         {subGroupItems.length > 0 ? (
-                          <div className={styles.tableWrap}>
+                          <div
+                            className={styles.tableWrap}
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={(e) => handleRowDropToGroup(e, sg.id, subGroupItems)}
+                          >
                             <table className={styles.bvTable}>
                               {renderTableHeader(subGroupItems)}
                               <tbody>{renderItemRows(subGroupItems, counter)}</tbody>
                             </table>
                           </div>
                         ) : (
-                          <p className={styles.subgroupEmpty}>Belum ada baris pekerjaan di sub-group ini.</p>
+                          <p
+                            className={styles.subgroupEmpty}
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={(e) => handleRowDropToGroup(e, sg.id, [])}
+                          >
+                            Belum ada baris pekerjaan di sub-group ini. Lepas baris di sini untuk memindahkan.
+                          </p>
                         )}
                       </React.Fragment>
                     );
                   })}
 
                   {groupItems.length > 0 && (
-                    <div className={styles.tableWrap}>
+                    <div
+                      className={styles.tableWrap}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => handleRowDropToGroup(e, g.id, groupItems)}
+                    >
                       <table className={styles.bvTable}>
                         {renderTableHeader(groupItems)}
                         <tbody>{renderItemRows(groupItems, counter)}</tbody>
@@ -2027,8 +2178,12 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                     </div>
                   )}
                   {groupItems.length === 0 && (!g.children || g.children.length === 0) && (
-                    <div className={styles.groupEmpty}>
-                      <span>Belum ada baris pekerjaan di group ini.</span>
+                    <div
+                      className={styles.groupEmpty}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => handleRowDropToGroup(e, g.id, [])}
+                    >
+                      <span>Belum ada baris pekerjaan di group ini. Lepas baris di sini untuk memindahkan.</span>
                       <button type="button" className={styles.btnPrimary} onClick={() => handleOpenAddBv(g.id, null)}>
                         <Plus size={14} /> Tambah Baris
                       </button>

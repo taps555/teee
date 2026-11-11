@@ -137,6 +137,26 @@ export const useBvItems = (projectId) => {
     }
   }, [projectId, fetchItems]);
 
+  const reorderGroups = useCallback(async (groups) => {
+    if (!projectId) return;
+    try {
+      const res = await bvService.reorderGroups(projectId, groups);
+      return res;
+    } catch (err) {
+      throw new Error(err.message || 'Gagal menyimpan urutan group');
+    }
+  }, [projectId]);
+
+  const cloneGroup = useCallback(async (groupId) => {
+    try {
+      const res = await bvService.cloneGroup(groupId);
+      await fetchItems();
+      return res;
+    } catch (err) {
+      throw new Error(err.message || 'Gagal menduplikasi group');
+    }
+  }, [fetchItems]);
+
   return {
     bvItems,
     loading,
@@ -152,5 +172,7 @@ export const useBvItems = (projectId) => {
     syncBulk,
     cloneBulk,
     reorderItems,
+    reorderGroups,
+    cloneGroup,
   };
 };
