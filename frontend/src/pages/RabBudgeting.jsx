@@ -748,9 +748,27 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       profitPercent: editModal.ohComponents.filter((c) => c.kind === "PROFIT").reduce((s, c) => s + Number(c.percent || 0), 0),
       overheadPercent: editModal.ohComponents.reduce((s, c) => s + Number(c.percent || 0), 0),
     };
+    const totalOverhead = breakdownPayload.overheadPercent;
+    if (!Number.isFinite(totalOverhead) || totalOverhead < 0 || totalOverhead > 1000) {
+      return toast.error("Persen komponen OVH harus antara 0 - 1000%.");
+    }
+    const hasInvalidComponentPercent = (editModal.ohComponents || []).some((c) => {
+      const p = Number(c.percent);
+      return !Number.isFinite(p) || p < 0 || p > 1000;
+    });
+    if (hasInvalidComponentPercent) {
+      return toast.error("Setiap komponen OVH harus memiliki persentase valid (0 - 1000%).");
+    }
+
     if (pricingMode === "manual") {
+      const rawPrice = isByOwner || isStip ? 0 : editModal.rapUnitPrice;
+      const parsedPrice = Number(String(rawPrice || 0).replace(/[^0-9.]/g, ""));
+      if (!isByOwner && !isStip && (!Number.isFinite(parsedPrice) || parsedPrice < 0)) {
+        return toast.error("Harga satuan manual harus berupa angka positif.");
+      }
+
       const updatePromise = updateRabItem(item.id, {
-          rapUnitPrice: isByOwner || isStip ? 0 : Number(rapUnitPrice),
+          rapUnitPrice: isByOwner || isStip ? 0 : parsedPrice,
           ...breakdownPayload,
           isByOwner,
           isStip,

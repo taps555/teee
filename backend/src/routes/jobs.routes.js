@@ -194,8 +194,17 @@ router.post('/jobs', verifyToken, async (req, res) => {
     const parsedPeriod = Number(period);
     if (!String(name || '').trim() || !String(paymentUnit || '').trim()) return res.status(400).json({ error: 'Nama pekerjaan dan satuan wajib diisi.' });
     if (!Number.isInteger(parsedPeriod) || parsedPeriod < 2000 || parsedPeriod > 2100) return res.status(400).json({ error: 'Periode harus berupa tahun yang valid.' });
-    if (!workCategoryId) return res.status(400).json({ error: 'Kategori pekerjaan wajib dipilih.' });
-    const categoryRow = await prisma.workCategory.findUnique({ where: { id: workCategoryId }, select: { id: true, isActive: true } });
+    let resolvedWorkCategoryId = workCategoryId;
+    if (!resolvedWorkCategoryId) {
+      const fallbackCat = await prisma.workCategory.findFirst({
+        where: { isActive: true },
+        orderBy: { sortOrder: 'asc' },
+        select: { id: true }
+      });
+      resolvedWorkCategoryId = fallbackCat?.id;
+    }
+    if (!resolvedWorkCategoryId) return res.status(400).json({ error: 'Kategori pekerjaan wajib dipilih.' });
+    const categoryRow = await prisma.workCategory.findUnique({ where: { id: resolvedWorkCategoryId }, select: { id: true, isActive: true } });
     if (!categoryRow?.isActive) return res.status(400).json({ error: 'Kategori pekerjaan tidak aktif atau tidak ditemukan.' });
     if (!Array.isArray(components)) return res.status(400).json({ error: 'Komponen HSPK wajib berupa array.' });
     for (const component of components) {
@@ -205,7 +214,7 @@ router.post('/jobs', verifyToken, async (req, res) => {
       }
     }
     const created = await prisma.jobType.create({
-      data: { name: name.trim(), paymentUnit: paymentUnit.trim(), category: category || null, reference: reference || null, period: parsedPeriod, grade: grade || null, workCategoryId, discipline: null,        components: { create: components.map((component) => ({ priceItemId: component.priceItemId, section: component.section, coefficient: Number(component.coefficient), unitPrice: component.unitPrice != null ? Number(component.unitPrice) : undefined })) } },
+      data: { name: name.trim(), paymentUnit: paymentUnit.trim(), category: category || null, reference: reference || null, period: parsedPeriod, grade: grade || null, workCategoryId: resolvedWorkCategoryId, discipline: null,        components: { create: components.map((component) => ({ priceItemId: component.priceItemId, section: component.section, coefficient: Number(component.coefficient), unitPrice: component.unitPrice != null ? Number(component.unitPrice) : undefined })) } },
       include: { components: { include: { priceItem: true } } },
     });
     res.status(201).json({ message: 'Item HSPK berhasil ditambahkan.', data: created });
