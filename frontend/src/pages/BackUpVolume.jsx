@@ -1683,7 +1683,10 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     }
   };
   const sortedGroups = [...groups].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const visibleGroups = sortedGroups.filter(g => {
+  const groupsWithDetachedBv = bvByGroup.none?.length > 0
+    ? [...sortedGroups, { id: 'none', name: 'BV Tanpa Group (Terlepas dari RAB)', children: [], order: Number.MAX_SAFE_INTEGER }]
+    : sortedGroups;
+  const visibleGroups = groupsWithDetachedBv.filter(g => {
     if (activeFilter === ALL_CATEGORY_FILTER) return true;
     return bvByGroup[g.id]?.length > 0;
   });
@@ -1964,15 +1967,19 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                       <span>{g.name}</span>
                     </div>
                     <div className={styles.groupActions} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} aria-disabled={approvalLocked} style={approvalLocked ? { pointerEvents: 'none', opacity: 0.5 } : undefined}>
-                      <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenAddBv(g.id, null)} title="Tambah Baris">
+                      <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenAddBv(g.id === 'none' ? null : g.id, null)} title={g.id === 'none' ? 'Tambah Baris (unassigned)' : 'Tambah Baris'}>
                         <Plus size={14} /> Baris
                       </button>
-                      <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenEditGroup(g)} title="Edit">
-                        <Pencil size={14} />
-                      </button>
-                      <button type="button" className={[styles.btnSmall, styles.btnDanger].join(' ')} disabled={approvalLocked} onClick={() => handleDeleteGroup(g.id)} title="Hapus">
-                        <Trash2 size={14} />
-                      </button>
+                      {g.id !== 'none' && (
+                        <>
+                          <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenEditGroup(g)} title="Edit">
+                            <Pencil size={14} />
+                          </button>
+                          <button type="button" className={[styles.btnSmall, styles.btnDanger].join(' ')} disabled={approvalLocked} onClick={() => handleDeleteGroup(g.id)} title="Hapus">
+                            <Trash2 size={14} />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
 

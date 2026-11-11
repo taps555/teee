@@ -237,11 +237,15 @@ router.delete("/rab-groups/:id", protectRapWrite, async (req, res) => {
         where: { groupId: { in: allGroupIds } },
       });
 
-      // hapus RabItem dulu (RabItemComponent ikut cascade otomatis)
-      await tx.rabItem.deleteMany({ where: { groupId: { in: allGroupIds } } });
+      // FIX: Saat group di RAB dihapus, JANGAN hapus BvItem.
+      // Cukup lepaskan ikatan (unlinked) agar data BackUp Volume tetap aman.
+      await tx.bvItem.updateMany({
+        where: { groupId: { in: allGroupIds } },
+        data: { groupId: null, linkedRabItemId: null },
+      });
 
-      // hapus BvItem top-level di group ini (children-nya ikut cascade otomatis krn onDelete: Cascade di parentBvItemId)
-      await tx.bvItem.deleteMany({ where: { groupId: { in: allGroupIds } } });
+      // hapus RabItem (RabItemComponent ikut cascade otomatis)
+      await tx.rabItem.deleteMany({ where: { groupId: { in: allGroupIds } } });
 
       // hapus group (sub-group ikut cascade otomatis krn onDelete: Cascade di parentId)
       await tx.rabGroup.delete({ where: { id } });
