@@ -146,7 +146,12 @@ function HspkEditorPage() {
     setCodeOptions(options);
     const first = options[0];
     setCodePrefix(first?.prefix || '');
-    setDetail((current) => ({ ...current, reference: first?.next || '' }));
+    setDetail((current) => ({
+      ...current,
+      reference: first?.next || '',
+      groupTitle: first?.title || '',
+      sampleItems: first?.sampleItems || [],
+    }));
   };
 
   const openCreate = async () => {
@@ -189,7 +194,12 @@ function HspkEditorPage() {
   const handlePrefixChange = (prefixValue) => {
     const selected = codeOptions.find((option) => option.prefix === prefixValue);
     setCodePrefix(prefixValue);
-    setDetail((current) => ({ ...current, reference: selected?.next || '' }));
+    setDetail((current) => ({
+      ...current,
+      reference: selected?.next || '',
+      groupTitle: selected?.title || '',
+      sampleItems: selected?.sampleItems || [],
+    }));
   };
 
   const save = async () => {
@@ -255,7 +265,7 @@ function HspkEditorPage() {
                     value={detail.category || ""}
                     onChange={(event) => handleCategoryChange(event.target.value)}
                   >
-                    <option value="">Pilih kelompok pekerjaan</option>
+                    <option value="">Pilih kategori pekerjaan</option>
                     {codeCategories.map((name) => (
                       <option key={name} value={name}>{name}</option>
                     ))}
@@ -264,26 +274,39 @@ function HspkEditorPage() {
                   <input value={detail.category || ""} readOnly />
                 )}
               </label>
-              <label>
-                Kode pekerjaan
-                <input value={detail.reference || ""} readOnly placeholder="Otomatis mengikuti AHSP" />
+              <label className="hspk-code-group-field">
+                Jenis pekerjaan
+                {createMode ? (
+                  <select
+                    value={codePrefix}
+                    onChange={(event) => handlePrefixChange(event.target.value)}
+                  >
+                    <option value="">Pilih jenis pekerjaan</option>
+                    {codeOptions.map((option) => (
+                      <option key={option.prefix} value={option.prefix}>
+                        {option.title} · {option.count} item
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input value={detail.groupTitle || detail.category || ""} readOnly />
+                )}
+                <small>Pilih nama kelompok yang paling sesuai. Kode AHSP dibuat otomatis.</small>
               </label>
             </div>
 
-            {createMode && codeOptions.length > 0 && (
-              <label>
-                Cabang kode AHSP
-                <select
-                  value={codePrefix}
-                  onChange={(event) => handlePrefixChange(event.target.value)}
-                >
-                  {codeOptions.map((option) => (
-                    <option key={option.prefix} value={option.prefix}>
-                      {option.prefix} · terakhir {option.last} → berikutnya {option.next}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            {createMode && codePrefix && (
+              <div className="hspk-code-preview">
+                <div><b>{detail.groupTitle || 'Jenis pekerjaan'}</b><small>Item baru berikutnya dalam kelompok ini</small></div>
+                <strong>{detail.reference || '—'}</strong>
+              </div>
+            )}
+
+            {createMode && detail.sampleItems?.length > 0 && (
+              <div className="hspk-code-examples">
+                <b>Contoh item dalam kelompok ini</b>
+                {detail.sampleItems.map((item) => <span key={item.ref}><em>{item.ref}</em> {item.name}</span>)}
+              </div>
             )}
 
             <label>

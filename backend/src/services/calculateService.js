@@ -1,6 +1,7 @@
 'use strict';
 
 const prisma = require('../lib/prisma');
+const { resolveGroupTitle } = require('./hspkCodeService');
 
 /**
  * Hitung "Jumlah Harga Satuan Pekerjaan" dari sebuah JobType dengan

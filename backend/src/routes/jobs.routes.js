@@ -3,7 +3,7 @@
 const express = require('express');
 const prisma = require('../lib/prisma');
 const { calculateJobPrice } = require('../services/calculateService');
-const { computeNextAhspReference } = require('../services/hspkCodeService');
+const { computeNextAhspReference, resolveGroupTitle } = require('../services/hspkCodeService');
 const { verifyToken } = require('../middleware/auth');
 
 const router = express.Router();
@@ -80,7 +80,7 @@ router.get('/jobs/code-options', async (req, res) => {
     if (category && String(category) !== 'undefined' && String(category).trim()) {
       where.category = String(category).trim();
     }
-    const rows = await prisma.jobType.findMany({ where, select: { reference: true } });
+    const rows = await prisma.jobType.findMany({ where, select: { reference: true, name: true, category: true } });
 
     const groups = new Map();
     for (const row of rows) {
@@ -90,32 +90,35 @@ router.get('/jobs/code-options', async (req, res) => {
       if (segments.length < 3) continue;
       const prefix = segments.slice(0, 3).join('.');
       if (!groups.has(prefix)) groups.set(prefix, []);
-      groups.get(prefix).push(segments);
+      groups.get(prefix).push({ segments, reference, name: row.name });
     }
 
     const options = [];
     for (const [prefix, list] of groups.entries()) {
       // Kedalaman kode mengikuti AHSP: bisa 3, 4, atau 5 segmen.
-      const maxDepth = Math.max(...list.map((segments) => segments.length));
-      const deepest = list.filter((segments) => segments.length === maxDepth);
+      const maxDepth = Math.max(...list.map((item) => item.segments.length));
+      const deepest = list.filter((item) => item.segments.length === maxDepth);
       let best = null;
       let bestNumber = -1;
-      for (const segments of deepest) {
-        const lastNumber = parseInt(segments[segments.length - 1], 10);
+      for (const item of deepest) {
+        const lastNumber = parseInt(item.segments[item.segments.length - 1], 10);
         if (Number.isFinite(lastNumber) && lastNumber > bestNumber) {
           bestNumber = lastNumber;
-          best = segments;
+          best = item.segments;
         }
       }
       if (!best) continue;
       const nextSegments = [...best];
       nextSegments[nextSegments.length - 1] = String(bestNumber + 1);
+      const title = resolveGroupTitle(prefix, category || rows[0]?.category, list[0]?.name);
       options.push({
         prefix,
+        title,
         depth: maxDepth,
         count: list.length,
         last: best.join('.'),
         next: nextSegments.join('.'),
+        sampleItems: list.slice(0, 5).map((item) => ({ ref: item.reference, name: item.name })),
       });
     }
 
