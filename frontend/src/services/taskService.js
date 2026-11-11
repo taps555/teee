@@ -3,7 +3,7 @@ import { fetchAPI } from './api';
 export const taskService = {
   /**
    * Mengambil daftar tugas dengan filter opsional
-   * @param {Object} params { scope: 'my' | 'all', projectId, priority, status, search }
+   * @param {Object} params { scope: 'my' | 'all', projectId, priority, status, search, categoryId }
    */
   async getTasks(params = {}) {
     const query = new URLSearchParams();
@@ -12,6 +12,7 @@ export const taskService = {
     if (params.priority) query.append('priority', params.priority);
     if (params.status) query.append('status', params.status);
     if (params.search) query.append('search', params.search);
+    if (params.categoryId) query.append('categoryId', params.categoryId);
 
     const qs = query.toString();
     const endpoint = `/tasks${qs ? `?${qs}` : ''}`;
@@ -78,6 +79,14 @@ export const taskService = {
    */
   async getUsers() {
     const res = await fetchAPI('/auth/users');
+    return res?.data || [];
+  },
+
+  /**
+   * Mengambil seluruh master kategori tugas
+   */
+  async getCategories() {
+    const res = await fetchAPI('/tasks/categories');
     return res?.data || [];
   },
 };
