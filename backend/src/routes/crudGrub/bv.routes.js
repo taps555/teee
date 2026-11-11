@@ -1152,7 +1152,8 @@ async function rapikanAnak(tx, indukBvId) {
   const anak = await tx.bvItem.findMany({
     where: { parentBvItemId: induk.id, linkedRabItemId: { not: null } },
     select: { linkedRabItemId: true },
-    orderBy: { createdAt: "asc" },
+    // Anak mengikuti urutan drag-and-drop BV, bukan urutan pembuatan.
+    orderBy: [{ order: "asc" }, { createdAt: "asc" }],
   });
   if (anak.length === 0) return;
 
@@ -1188,6 +1189,60 @@ async function rapikanAnak(tx, indukBvId) {
       data: { order: header.order + 1 + i },
     });
   }
+}
+
+/**
+ * Hitung posisi `RabItem.order` untuk sebuah BvItem yang baru akan di-link,
+ * berdasarkan urutan tampil BV (`BvItem.order`) di antara saudara-saudaranya.
+ */
+async function hitungInsertOrderDariBv(tx, bvItem, finalGroupId) {
+  const siblings = await tx.bvItem.findMany({
+    where: {
+      projectId: bvItem.projectId,
+      parentBvItemId: bvItem.parentBvItemId || null,
+      linkedRabItemId: { not: null },
+      id: { not: bvItem.id },
+    },
+    select: {
+      id: true,
+      order: true,
+      createdAt: true,
+      linkedRabItem: { select: { order: true } },
+    },
+    orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+  });
+
+  const targetOrder = Number(bvItem.order) || 0;
+  const beforeOrders = siblings
+    .filter((s) => (Number(s.order) || 0) < targetOrder)
+    .map((s) => s.linkedRabItem?.order)
+    .filter((o) => typeof o === "number");
+  const afterOrders = siblings
+    .filter((s) => (Number(s.order) || 0) > targetOrder)
+    .map((s) => s.linkedRabItem?.order)
+    .filter((o) => typeof o === "number");
+
+  let insertOrder;
+  if (beforeOrders.length > 0) insertOrder = Math.max(...beforeOrders) + 1;
+  else if (afterOrders.length > 0) insertOrder = Math.min(...afterOrders);
+  else {
+    const lastItem = await tx.rabItem.findFirst({
+      where: { projectId: bvItem.projectId, groupId: finalGroupId },
+      orderBy: { order: "desc" },
+      select: { order: true },
+    });
+    insertOrder = lastItem ? lastItem.order + 1 : 0;
+  }
+
+  await tx.rabItem.updateMany({
+    where: {
+      projectId: bvItem.projectId,
+      groupId: finalGroupId,
+      order: { gte: insertOrder },
+    },
+    data: { order: { increment: 1 } },
+  });
+  return insertOrder;
 }
 
 /** POST /bv-items/:id/sync — update volume RAB sesuai BV terbaru */
@@ -1273,50 +1328,12 @@ router.post("/bv-items/:id/link-to-rab", verifyToken, authorizeRoles("OWNER", "A
       // buat cangkang header RAB untuk induk (dan leluhurnya) lebih dulu.
       if (bvItem.parentBvItemId) {
         rabParentId = await pastikanIndukTerlink(tx, bvItem);
-
-        if (rabParentId) {
-          const parentRab = await tx.rabItem.findUnique({
-            where: { id: rabParentId },
-            select: { order: true, groupId: true },
-          });
-
-          // anak menempel di akhir barisan saudara yang sudah ada
-          const maxSiblingOrder = await tx.bvItem.findMany({
-            where: {
-              parentBvItemId: bvItem.parentBvItemId,
-              linkedRabItemId: { not: null },
-            },
-            include: { linkedRabItem: { select: { order: true } } },
-          });
-          const batas = maxSiblingOrder.length
-            ? Math.max(
-                ...maxSiblingOrder
-                  .map((s) => s.linkedRabItem?.order ?? -1)
-                  .filter((o) => o >= 0),
-              )
-            : parentRab.order;
-
-          insertOrder = Math.max(batas, parentRab.order) + 1;
-
-          await tx.rabItem.updateMany({
-            where: {
-              projectId: bvItem.projectId,
-              groupId: finalGroupId,
-              order: { gte: insertOrder },
-            },
-            data: { order: { increment: 1 } },
-          });
-        }
       }
 
-      if (insertOrder === undefined) {
-        const lastItem = await tx.rabItem.findFirst({
-          where: { projectId: bvItem.projectId, groupId: finalGroupId },
-          orderBy: { order: "desc" },
-          select: { order: true },
-        });
-        insertOrder = lastItem ? lastItem.order + 1 : 0;
-      }
+      // Posisi mengikuti urutan tampil BV (BvItem.order), bukan urutan klik.
+      // Untuk anak, rapikanAnak() di akhir akan menempatkannya tepat di bawah
+      // header sesuai urutan BV, jadi nilai ini hanya titik awal yang aman.
+      insertOrder = await hitungInsertOrderDariBv(tx, bvItem, finalGroupId);
 
       // --- CREATE PARENT DI TABEL RAB ---
       // FIX: discipline dulu tidak pernah diisi (selalu null) walau project punya
@@ -1493,14 +1510,15 @@ router.post("/bv-items-bulk/link-to-rab", verifyToken, authorizeRoles("OWNER", "
       let linkedCount = 0;
       const indukTersentuh = new Set();
 
-      // 1. Ambil semua data BV yang diceklis sekaligus
+      // 1. Ambil semua data BV yang diceklis sekaligus, urut tampil BV.
       const bvItemsRaw = await tx.bvItem.findMany({
         where: { id: { in: uniqueItemIds } },
-        orderBy: { createdAt: "asc" },
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
       });
 
       // 2. Pisahkan induk dan anak; induk wajib dibuat lebih dahulu.
-      // Kita wajib membuat Induknya lebih dulu, supaya saat Anak dibuat, Induknya sudah siap di RAB.
+      // Di dalam masing-masing kelompok, urutan tetap mengikuti BvItem.order
+      // supaya hasil link sama dengan urutan yang terlihat di layar BV.
       const parents = bvItemsRaw.filter((b) => !b.parentBvItemId);
       const children = bvItemsRaw.filter((b) => !!b.parentBvItemId);
       const sortedBvItems = [...parents, ...children];
@@ -1509,15 +1527,13 @@ router.post("/bv-items-bulk/link-to-rab", verifyToken, authorizeRoles("OWNER", "
         // Lewati jika sudah pernah di-link
         if (bvItem.linkedRabItemId) continue;
 
-        // 3. Tentukan Urutan (Taruh di posisi paling bawah pada grupnya)
-        const lastItem = await tx.rabItem.findFirst({
-          where: {
-            projectId: bvItem.projectId,
-            groupId: bvItem.groupId,
-          },
-          orderBy: { order: "desc" },
-        });
-        const insertOrder = lastItem ? lastItem.order + 1 : 0;
+        // 3. Tentukan urutan mengikuti posisi BV di antara saudara-saudaranya
+        // yang sudah ter-link (bukan selalu menempel di paling bawah).
+        const insertOrder = await hitungInsertOrderDariBv(
+          tx,
+          bvItem,
+          bvItem.groupId || null,
+        );
 
         // 4. Siapa "Bapaknya" di tabel RAB — kalau induknya belum ter-link
         // (tidak ikut dicentang), buatkan cangkang header dulu supaya anak
@@ -1657,14 +1673,14 @@ router.post("/bv-items-bulk/sync", verifyToken, authorizeRoles("OWNER", "ADMIN",
       let syncedCount = 0;
       const indukTersentuh = new Set();
 
-      // Ambil hanya item BV yang sudah pernah di-link
+      // Ambil hanya item BV yang sudah pernah di-link, urut tampil BV.
       const bvItems = await tx.bvItem.findMany({
         where: {
           id: { in: uniqueItemIds },
           linkedRabItemId: { not: null },
         },
         include: { linkedRabItem: true },
-        orderBy: { createdAt: "asc" },
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
       });
 
       for (const bvItem of bvItems) {
