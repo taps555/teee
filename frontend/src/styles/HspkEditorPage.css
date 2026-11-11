@@ -12,7 +12,7 @@
 .hspk-search{display:flex;align-items:center;gap:8px;width:330px}
 .hspk-search input{border:0;outline:0;background:transparent;color:#f2ead9;width:100%;padding:0}
 .hspk-search svg{color:#a89c85}
-.hspk-editor-layout{display:grid;grid-template-columns:220px minmax(360px,1fr) 390px;gap:12px}
+.hspk-editor-layout{display:grid;grid-template-columns:minmax(420px,1fr) 420px;gap:14px}
 .hspk-category-panel,.hspk-job-panel,.hspk-detail-panel{background:#17140f;border:1px solid #322b1e;border-radius:6px;overflow:hidden}
 .hspk-category-panel>strong{display:block;padding:14px 16px;border-bottom:1px solid #322b1e;color:#c9a24b;font-size:13px;letter-spacing:.04em;text-transform:uppercase}
 .hspk-category-panel button{display:flex;justify-content:space-between;width:100%;background:transparent;color:#a89c85;border:0;border-bottom:1px solid #2a2318;padding:11px 14px;text-align:left;cursor:pointer;font-family:inherit;font-size:13px}
