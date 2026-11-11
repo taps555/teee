@@ -646,7 +646,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         const results = await response.json();
         setEditModal((prev) => ({
           ...prev,
-          switchResults: Array.isArray(results) ? results : [],
+          switchResults: Array.isArray(results) ? results : (Array.isArray(results?.data) ? results.data : []),
         }));
       }
     } catch (error) {
