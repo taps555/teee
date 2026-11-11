@@ -687,14 +687,15 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         }),
       ]);
       const [db, da, du] = await Promise.all([
-        rb.ok ? rb.json() : [],
-        ra.ok ? ra.json() : [],
-        ru.ok ? ru.json() : [],
+        rb.ok ? rb.json() : { data: [] },
+        ra.ok ? ra.json() : { data: [] },
+        ru.ok ? ru.json() : { data: [] },
       ]);
+      const toItems = (response) => Array.isArray(response) ? response : (Array.isArray(response?.data) ? response.data : []);
       const merged = [
-        ...(Array.isArray(db) ? db : []),
-        ...(Array.isArray(da) ? da : []),
-        ...(Array.isArray(du) ? du : []),
+        ...toItems(db),
+        ...toItems(da),
+        ...toItems(du),
       ];
       setEditModal((prev) => ({ ...prev, bahanResults: merged.slice(0, 30) }));
     } catch {
