@@ -116,6 +116,27 @@ export const useBvItems = (projectId) => {
     }
   }, [fetchItems]);
 
+  const cloneBulk = useCallback(async (ids) => {
+    try {
+      const res = await bvService.cloneBulk(ids);
+      await fetchItems();
+      return res;
+    } catch (err) {
+      throw new Error(err.message || 'Gagal menduplikasi item BV');
+    }
+  }, [fetchItems]);
+
+  const reorderItems = useCallback(async (items) => {
+    if (!projectId) return;
+    try {
+      const res = await bvService.reorder(projectId, items);
+      await fetchItems();
+      return res;
+    } catch (err) {
+      throw new Error(err.message || 'Gagal menyimpan urutan item BV');
+    }
+  }, [projectId, fetchItems]);
+
   return {
     bvItems,
     loading,
@@ -129,5 +150,7 @@ export const useBvItems = (projectId) => {
     linkToRabBulk,
     syncBvItem, // 👇 EXPORT FUNGSI DI SINI 👇
     syncBulk,
+    cloneBulk,
+    reorderItems,
   };
 };

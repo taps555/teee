@@ -17,7 +17,7 @@ import {
   requiresHeaderCategoryChangeConfirmation,
 } from '../utils/workSubCategorySelection';
 import { countItemsBySubCategory, filterItemTreeBySubCategory } from '../utils/workSubCategoryFilter';
-import { Pencil, Trash2, Plus, RefreshCw, Download, Eye, ChevronDown, History } from 'lucide-react';
+import { Pencil, Trash2, Plus, RefreshCw, Download, Eye, ChevronDown, History, Copy } from 'lucide-react';
 import BvRabHistoryPanel from '../components/BvRabHistoryPanel';
 import BvRabApprovalBar from '../components/BvRabApprovalBar';
 import toast from 'react-hot-toast';
@@ -895,11 +895,14 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     setGroupPage(1);
   }, [activeFilter, activeSubCategoryId, selectedProjectId]);
 
-  const { bvItems, loading: loadingBv, refresh, deleteBvItem, deleteBulk, linkToRab, linkToRabBulk, syncBvItem, syncBulk } = useBvItems(selectedProjectId);
+  const { bvItems, loading: loadingBv, refresh, deleteBvItem, deleteBulk, linkToRab, linkToRabBulk, syncBvItem, syncBulk, cloneBulk, reorderItems } = useBvItems(selectedProjectId);
 
   const [groups, setGroups] = useState([]);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [checkedIds, setCheckedIds] = useState([]);
+  const [collapsedHeaderIds, setCollapsedHeaderIds] = useState(new Set());
+  const [draggedItemId, setDraggedItemId] = useState(null);
+  const [dragOverItemId, setDragOverItemId] = useState(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [approvalLocked, setApprovalLocked] = useState(false);
   const [rabBusyMessage, setRabBusyMessage] = useState('');
@@ -1238,6 +1241,84 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     }
   }, [loadingBv, loadingGroups]);
 
+  // F-01: duplikasi item BV terpilih (beserta breakdown & anak-anaknya)
+  const handleBulkClone = async () => {
+    if (approvalLocked) {
+      toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
+      return;
+    }
+    if (checkedIds.length === 0) return;
+    if (!window.confirm(`Duplikasi ${checkedIds.length} item terpilih beserta rincian dan turunannya?`)) return;
+
+    toast.promise(cloneBulk(checkedIds), {
+      loading: 'Menduplikasi item BV...',
+      success: 'Berhasil menduplikasi item BV!',
+      error: (err) => err?.message || 'Gagal menduplikasi item BV.',
+    }).then(() => {
+      setCheckedIds([]);
+    }).catch((err) => console.error(err));
+  };
+
+  // F-03: collapse / expand baris header (parent) pada tabel BV
+  const toggleHeaderCollapse = (id) => {
+    setCollapsedHeaderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  // F-02: simpan urutan setelah drag & drop
+  const persistReorder = async (orderedRows) => {
+    try {
+      await reorderItems(orderedRows.map((row, index) => ({ id: row.id, order: index })));
+      toast.success('Urutan baris BV tersimpan.');
+    } catch (err) {
+      toast.error(err.message || 'Gagal menyimpan urutan.');
+      refresh();
+    }
+  };
+
+  const handleRowDragStart = (event, item) => {
+    if (approvalLocked) {
+      event.preventDefault();
+      return;
+    }
+    setDraggedItemId(item.id);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', item.id);
+  };
+
+  const handleRowDragOver = (event, item) => {
+    if (!draggedItemId || draggedItemId === item.id) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    setDragOverItemId(item.id);
+  };
+
+  const handleRowDrop = async (event, targetItem, tableRows) => {
+    event.preventDefault();
+    const sourceId = draggedItemId || event.dataTransfer.getData('text/plain');
+    setDragOverItemId(null);
+    setDraggedItemId(null);
+    if (!sourceId || sourceId === targetItem.id) return;
+
+    const fromIndex = tableRows.findIndex((row) => row.id === sourceId);
+    const toIndex = tableRows.findIndex((row) => row.id === targetItem.id);
+    if (fromIndex === -1 || toIndex === -1) return;
+
+    const nextRows = [...tableRows];
+    const [moved] = nextRows.splice(fromIndex, 1);
+    nextRows.splice(toIndex, 0, moved);
+    await persistReorder(nextRows);
+  };
+
+  const handleRowDragEnd = () => {
+    setDraggedItemId(null);
+    setDragOverItemId(null);
+  };
+
   // SESUAI REQUEST: Disesuaikan dengan struktur tableHeader yang diberikan
   const renderTableHeader = (itemsInTable = []) => {
     const tableItemIds = getAllIdsFromTable(itemsInTable);
@@ -1290,6 +1371,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
       const no = it.isHeaderOnly ? counterObj.n++ : it.parentBvItemId ? "" : counterObj.n++;
       const isChild = !!it.parentBvItemId;
       const isChecked = checkedIds.includes(it.id);
+      const isCollapsed = collapsedHeaderIds.has(it.id);
       const hasSingleBreakdown = it.breakdowns && it.breakdowns.length === 1;
       const b0 = hasSingleBreakdown ? it.breakdowns[0] : null;
       const statusLabel = it.linkStatus === 'SUDAH_DILINK'
@@ -1323,7 +1405,18 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
 
       return (
         <React.Fragment key={it.id}>
-          <tr className={it.isHeaderOnly ? styles.headerRow : ''}>
+          <tr
+            className={[
+              it.isHeaderOnly ? styles.headerRow : '',
+              draggedItemId === it.id ? styles.rowDragging : '',
+              dragOverItemId === it.id ? styles.rowDragOver : '',
+            ].filter(Boolean).join(' ')}
+            draggable={!approvalLocked}
+            onDragStart={(e) => handleRowDragStart(e, it)}
+            onDragOver={(e) => handleRowDragOver(e, it)}
+            onDrop={(e) => handleRowDrop(e, it, items)}
+            onDragEnd={handleRowDragEnd}
+          >
             <td>
               <input
                 type="checkbox"
@@ -1332,9 +1425,31 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                 onChange={() => handleToggleCheck(it.id)}
               />
             </td>
-            <td>{no}</td>
+            <td className={styles.dragCell} title={approvalLocked ? '' : 'Tahan & geser untuk mengubah urutan'}>
+              <span aria-hidden="true">⠿ </span>{no}
+            </td>
             <td className={styles.jobDescriptionCell} style={{ paddingLeft: isChild ? 18 : 6 }}>
-              {isChild ? '-- ' : ''}{it.name}
+              {isChild ? (
+                <span className={styles.childBranchPrefix} aria-hidden="true">└─ </span>
+              ) : (
+                ''
+              )}
+              {it.isHeaderOnly && it.children && it.children.length > 0 && (
+                <button
+                  type="button"
+                  className={styles.subgroupToggleBtn}
+                  title={isCollapsed ? 'Buka rincian sub-group' : 'Ciutkan rincian sub-group'}
+                  aria-expanded={!isCollapsed}
+                  onClick={() => toggleHeaderCollapse(it.id)}
+                  onDragStart={(e) => e.stopPropagation()}
+                >
+                  {isCollapsed ? '▶' : '▼'}
+                </button>
+              )}
+              {it.name}
+              {it.isHeaderOnly && it.children && it.children.length > 0 && (
+                <span style={{ fontSize: 10, color: '#8b8577', marginLeft: 6 }}>({it.children.length} item)</span>
+              )}
             </td>
             <td>
               {categoryLabel && (
@@ -1471,7 +1586,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             ))
           )}
 
-          {it.children && renderItemRows(it.children, counterObj)}
+          {it.children && !isCollapsed && renderItemRows(it.children, counterObj)}
         </React.Fragment>
       );
     });
@@ -1780,6 +1895,9 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             <strong>{checkedIds.length}</strong> item terpilih
           </span>
           <div className={styles.bulkActions} aria-disabled={approvalLocked} style={approvalLocked ? { pointerEvents: 'none', opacity: 0.5 } : undefined}>
+            <button type="button" className={styles.btnSubtle} disabled={approvalLocked} onClick={handleBulkClone} title="Duplikasi item terpilih beserta rinciannya">
+              <Copy size={15} /> Duplikasi
+            </button>
             <button type="button" className={styles.btnDanger} disabled={approvalLocked} onClick={handleBulkDelete}>
               <Trash2 size={15} /> Hapus
             </button>

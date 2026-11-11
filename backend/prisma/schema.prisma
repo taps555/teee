@@ -630,6 +630,9 @@ model BvItem {
 
   breakdowns BvBreakdown[]
 
+  // Urutan tampil hasil drag-and-drop (F-02). Default 0 supaya data lama tetap valid.
+  order Int @default(0)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

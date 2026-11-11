@@ -69,6 +69,20 @@ export const bvService = {
       body: JSON.stringify({ itemIds }),
     }),
 
+  cloneBulk: (itemIds) =>
+    fetchAPI(`/bv-items-bulk/clone`, {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ itemIds }),
+    }),
+
+  reorder: (projectId, items) =>
+    fetchAPI(`/projects/${projectId}/bv-items/reorder`, {
+      method: 'PATCH',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items }),
+    }),
+
   // Export Backup Volume ke Excel
   exportExcel: (projectId) => {
     const token = localStorage.getItem('token');

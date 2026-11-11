@@ -371,10 +371,10 @@ router.get("/projects/:projectId/bv-items", verifyToken, async (req, res) => {
             workCategory: true,
             workSubCategory: true,
           },
-          orderBy: { createdAt: "asc" },
+          orderBy: [{ order: "asc" }, { createdAt: "asc" }],
         },
       },
-      orderBy: { createdAt: "asc" },
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
     });
 
     const result = items.map(withStatus);
@@ -853,6 +853,200 @@ router.delete(
       .json({ error: error.message || "Gagal menghapus data massal." });
   }
 });
+
+/**
+ * POST /bv-items-bulk/clone — Deep copy item BV terpilih (F-01)
+ * Menyalin data item, baris breakdowns, dan anak-anaknya secara rekursif.
+ * Status hasil clone selalu UNLINKED (tidak menunjuk linkedRabItemId asal).
+ */
+router.post(
+  "/bv-items-bulk/clone",
+  verifyToken,
+  authorizeRoles(...BV_MUTATION_ROLES),
+  guardBvApproval,
+  async (req, res) => {
+    try {
+      const { itemIds } = req.body;
+      if (!Array.isArray(itemIds) || itemIds.length === 0) {
+        return res.status(400).json({ error: "Pilih minimal 1 item BV untuk diduplikasi." });
+      }
+
+      const uniqueIds = [...new Set(itemIds)];
+      const sourceItems = await prisma.bvItem.findMany({
+        where: { id: { in: uniqueIds } },
+        include: {
+          breakdowns: true,
+          children: {
+            include: { breakdowns: true },
+            orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+          },
+        },
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+      });
+
+      if (sourceItems.length === 0) {
+        return res.status(404).json({ error: "Item BV yang dipilih tidak ditemukan." });
+      }
+
+      const clonedIds = [];
+
+      await prisma.$transaction(async (tx) => {
+        for (const item of sourceItems) {
+          // Ambil max order di scope project & parent yang sama agar clone diletakkan setelahnya
+          const maxOrderAgg = await tx.bvItem.aggregate({
+            where: {
+              projectId: item.projectId,
+              parentBvItemId: item.parentBvItemId || null,
+            },
+            _max: { order: true },
+          });
+          const nextOrder = (maxOrderAgg._max.order ?? item.order) + 1;
+
+          // Siapkan baris breakdown bersih
+          const clonedBreakdowns = (item.breakdowns || []).map((b) => ({
+            keterangan: b.keterangan,
+            panjang: b.panjang,
+            isPChecked: b.isPChecked,
+            lebar: b.lebar,
+            isLChecked: b.isLChecked,
+            tinggi: b.tinggi,
+            isTChecked: b.isTChecked,
+            luas: b.luas,
+            isLuasChecked: b.isLuasChecked,
+            keliling: b.keliling,
+            isKelChecked: b.isKelChecked,
+            diameter: b.diameter,
+            berat: b.berat,
+            isBeratChecked: b.isBeratChecked,
+            jumlahSisi: b.jumlahSisi,
+            jumlahBh: b.jumlahBh,
+            waste: b.waste,
+            subTotal: b.subTotal,
+          }));
+
+          const clonedItem = await tx.bvItem.create({
+            data: {
+              projectId: item.projectId,
+              groupId: item.groupId,
+              parentBvItemId: item.parentBvItemId,
+              isHeaderOnly: item.isHeaderOnly,
+              sourceJobTypeId: item.sourceJobTypeId,
+              name: item.name ? `${item.name} (Salinan)` : "Salinan Item BV",
+              keterangan: item.keterangan,
+              paymentUnit: item.paymentUnit,
+              disciplineLabel: item.disciplineLabel,
+              workCategoryId: item.workCategoryId,
+              workSubCategoryId: item.workSubCategoryId,
+              totalVolume: item.totalVolume,
+              ecommerceLink: item.ecommerceLink,
+              nameEcommerceLink: item.nameEcommerceLink,
+              order: nextOrder,
+              linkedRabItemId: null, // Aturan keamanan: hasil clone unlinked
+              breakdowns: { create: clonedBreakdowns },
+            },
+          });
+
+          clonedIds.push(clonedItem.id);
+
+          // Salin children (jika item adalah header yang menaungi anak)
+          if (Array.isArray(item.children) && item.children.length > 0) {
+            for (let cIdx = 0; cIdx < item.children.length; cIdx++) {
+              const child = item.children[cIdx];
+              const childBreakdowns = (child.breakdowns || []).map((b) => ({
+                keterangan: b.keterangan,
+                panjang: b.panjang,
+                isPChecked: b.isPChecked,
+                lebar: b.lebar,
+                isLChecked: b.isLChecked,
+                tinggi: b.tinggi,
+                isTChecked: b.isTChecked,
+                luas: b.luas,
+                isLuasChecked: b.isLuasChecked,
+                keliling: b.keliling,
+                isKelChecked: b.isKelChecked,
+                diameter: b.diameter,
+                berat: b.berat,
+                isBeratChecked: b.isBeratChecked,
+                jumlahSisi: b.jumlahSisi,
+                jumlahBh: b.jumlahBh,
+                waste: b.waste,
+                subTotal: b.subTotal,
+              }));
+
+              await tx.bvItem.create({
+                data: {
+                  projectId: child.projectId,
+                  groupId: child.groupId,
+                  parentBvItemId: clonedItem.id, // Relasikan ke parent klon
+                  isHeaderOnly: child.isHeaderOnly,
+                  sourceJobTypeId: child.sourceJobTypeId,
+                  name: child.name ? `${child.name} (Salinan)` : "Salinan Child BV",
+                  keterangan: child.keterangan,
+                  paymentUnit: child.paymentUnit,
+                  disciplineLabel: child.disciplineLabel,
+                  workCategoryId: child.workCategoryId,
+                  workSubCategoryId: child.workSubCategoryId,
+                  totalVolume: child.totalVolume,
+                  ecommerceLink: child.ecommerceLink,
+                  nameEcommerceLink: child.nameEcommerceLink,
+                  order: cIdx,
+                  linkedRabItemId: null,
+                  breakdowns: { create: childBreakdowns },
+                },
+              });
+            }
+          }
+        }
+      });
+
+      res.status(201).json({
+        message: `Berhasil menduplikasi ${sourceItems.length} item BV beserta relasinya.`,
+        clonedIds,
+      });
+    } catch (error) {
+      console.error("Error Clone Bulk BV:", error);
+      res.status(500).json({ error: error.message || "Gagal menduplikasi item BV." });
+    }
+  }
+);
+
+/**
+ * PATCH /projects/:projectId/bv-items/reorder — Simpan urutan drag-and-drop (F-02)
+ * Body: { items: [{ id: string, order: number, parentBvItemId?: string|null }] }
+ */
+router.patch(
+  "/projects/:projectId/bv-items/reorder",
+  verifyToken,
+  authorizeRoles(...BV_MUTATION_ROLES),
+  guardBvApproval,
+  async (req, res) => {
+    try {
+      const { projectId } = req.params;
+      const { items } = req.body;
+
+      if (!Array.isArray(items) || items.length === 0) {
+        return res.status(400).json({ error: "Payload items urutan wajib berupa array." });
+      }
+
+      await prisma.$transaction(
+        items.map((it) =>
+          prisma.bvItem.updateMany({
+            where: { id: it.id, projectId },
+            data: {
+              order: Number(it.order) || 0,
+              ...(it.parentBvItemId !== undefined ? { parentBvItemId: it.parentBvItemId || null } : {}),
+            },
+          })
+        )
+      );
+
+      res.json({ message: "Urutan baris BV berhasil disimpan." });
+    } catch (error) {
+      console.error("Error Reorder BV Items:", error);
+      res.status(500).json({ error: error.message || "Gagal menyimpan urutan baris BV." });
+    }
+  }
+);
 
 // ===========================================================================
 // HELPER STRUKTUR — dipakai endpoint link & sync (single maupun massal)
