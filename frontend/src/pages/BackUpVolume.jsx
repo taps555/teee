@@ -909,6 +909,11 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   const [approvalLocked, setApprovalLocked] = useState(false);
   const [rabBusyMessage, setRabBusyMessage] = useState('');
 
+  // Approval UI belum aktif; state lock tidak boleh memblokir BV.
+  useEffect(() => {
+    if (!BV_RAB_APPROVAL_UI_ENABLED) setApprovalLocked(false);
+  }, []);
+
   // Jalankan aksi ke RAB sambil menampilkan layar proses.
   const runRabAction = async (message, action) => {
     if (rabBusyMessage) return;
@@ -1939,7 +1944,9 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             onChange={(e) => {
               setExpandedGroupIds(new Set());
               setSelectedProjectId(e.target.value);
-              setApprovalLocked(true);
+              // Saat UI approval dimatikan, jangan pernah mengunci BV.
+              // Kalau dikunci di sini, tidak ada komponen yang membukanya lagi.
+              setApprovalLocked(BV_RAB_APPROVAL_UI_ENABLED);
               onProjectChange?.(e.target.value || null);
             }}
           />
