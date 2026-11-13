@@ -285,6 +285,25 @@ router.put("/rab-items/:id", async (req, res, next) => {
           });
         }
       }
+      if (componentUpdate) {
+        await tx.rabItemComponent.deleteMany({ where: { rabItemId: id } });
+        for (const row of componentUpdate.create || []) {
+          await tx.rabItemComponent.create({
+            data: {
+              rabItemId: id,
+              name: row.name,
+              unit: row.unit,
+              section: row.section,
+              coefficient: row.coefficient,
+              unitPrice: row.unitPrice,
+              lineTotal: row.lineTotal,
+              grade: row.grade,
+            },
+          });
+        }
+        componentUpdate = null;
+      }
+
       const saved = await tx.rabItem.update({
         where: { id },
         data: {

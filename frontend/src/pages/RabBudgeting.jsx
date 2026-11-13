@@ -439,7 +439,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       return;
     }
 
-    const existingComps = Array.isArray(item.components)
+    const existingComps = Array.isArray(item.components) && item.components.length > 0
       ? item.components.map((c) => ({
           name: c.name,
           unit: c.unit,
@@ -450,21 +450,32 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         }))
       : [blankComponent()];
     const initialComponents = itemOhComponents(item);
-    setEditModal({
-      item,
-      pricingMode: "manual",
-      rapUnitPrice: item.rapUnitPrice ?? 0,
-      ohComponents: initialComponents,
-      isByOwner: !!item.isByOwner,
-      isStip: !!item.isStip,
-      sourceJobId: "",
-      switchQuery: "",
-      switchResults: [],
-      components: existingComps,
-      bahanQuery: "",
-      bahanResults: [],
-      bahanTargetIdx: null,
-    });
+
+        // Deteksi mode dari data yang tersimpan di item, jangan selalu manual.
+        let initialPricingMode = "manual";
+        let initialSourceJobId = "";
+        if (item.sourceJobTypeId) {
+          initialPricingMode = "ahsp";
+          initialSourceJobId = item.sourceJobTypeId;
+        } else if (existingComps.length > 0 && String(existingComps[0].name || "").trim()) {
+          initialPricingMode = "komponen";
+        }
+
+        setEditModal({
+          item,
+          pricingMode: initialPricingMode,
+          rapUnitPrice: item.rapUnitPrice ?? 0,
+          ohComponents: initialComponents,
+          isByOwner: !!item.isByOwner,
+          isStip: !!item.isStip,
+          sourceJobId: initialSourceJobId,
+          switchQuery: "",
+          switchResults: [],
+          components: existingComps,
+          bahanQuery: "",
+          bahanResults: [],
+          bahanTargetIdx: null,
+        });
   };
 
   const projectOhDefinitions = useMemo(() => {
@@ -726,7 +737,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const removeComponentRow = (idx) =>
     setEditModal((prev) => ({
       ...prev,
-      components: prev.components.filter((_, i) => i !== idx),
+      components: (prev.components || []).filter((_, i) => i !== idx),
     }));
 
   const setComponentField = (idx, field, value) =>
@@ -1079,7 +1090,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   // ==========================================================
   const handleSyncFinance = async () => {
     if (!window.confirm("Yakin ingin mengirim RAB ini ke Finance? Proses ini akan membuat daftar Procurement dan mengunci RAB.")) return;
-    
+
     const syncPromise = fetch(`${API_BASE}/projects/${projectId}/sync-finance`, {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
@@ -1095,7 +1106,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       success: 'Berhasil dikirim ke Finance! RAB sekarang terkunci.',
       error: 'Gagal mengirim RAB ke Finance.'
     }).then(() => {
-      setTimeout(() => window.location.reload(), 1500); 
+      setTimeout(() => window.location.reload(), 1500);
     }).catch(err => console.error(err));
   };
 
@@ -1680,7 +1691,18 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
             </p>
 
             <div className={styles["rab-mode-cards"]}>
-              <div className={[styles["rab-mode-card"], editModal.pricingMode === "manual" ? styles["active"] : ""].join(" ")} onClick={() => setEditModal({ ...editModal, pricingMode: "manual" })}>
+              <div
+                className={[styles["rab-mode-card"], editModal.pricingMode === "manual" ? styles["active"] : ""].join(" ")}
+                onClick={() => {
+                  const hasComponents = (editModal.components || []).some((c) => String(c.name || "").trim());
+                  const hasAhsp = Boolean(editModal.sourceJobId || editModal.item?.sourceJobTypeId);
+                  if ((editModal.pricingMode === "komponen" && hasComponents) || (editModal.pricingMode === "ahsp" && hasAhsp)) {
+                    toast.error("Mode tersimpan tidak dihapus. Ubah rincian atau sumber AHSP langsung.");
+                    return;
+                  }
+                  setEditModal({ ...editModal, pricingMode: "manual" });
+                }}
+              >
                 <div className={styles["rab-mode-title"]}>Input Manual</div>
                 <div className={styles["rab-mode-desc"]}>Ketik harga modal langsung + overhead / profit.</div>
               </div>
@@ -1738,14 +1760,14 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                 <table className={styles["rab-komp-table"]}>
                   <thead>
                     <tr>
-                      <th style={{ width: '34%' }}>Bahan / Alat / Jasa</th>
-                      <th style={{ width: '9%' }}>Satuan</th>
+                      <th style={{ width: '27%' }}>Bahan / Alat / Jasa</th>
+                      <th style={{ width: '8%' }}>Satuan</th>
                       <th style={{ width: '9%' }}>Jenis</th>
-                      <th style={{ width: '11%' }}>Koef./Qty</th>
-                      <th style={{ width: '8%' }}>Grade</th>
+                      <th style={{ width: '10%' }}>Koef./Qty</th>
+                      <th style={{ width: '7%' }}>Grade</th>
                       <th style={{ width: '15%' }}>Harga Satuan</th>
-                      <th style={{ width: '12%' }}>Subtotal</th>
-                      <th style={{ width: '6%' }}></th>
+                      <th style={{ width: '15%' }}>Subtotal</th>
+                      <th style={{ width: '8%' }}></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1860,12 +1882,10 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                   <span className={styles["rab-form-hint"]} style={{ margin: 0 }}>
                     Modal ({(editModal.components || []).length} baris):{" "}
                     <strong>{fmtRp((editModal.components || []).reduce((s, c) => s + compLineTotal(c), 0))}</strong>
-                    {" "}· Harga jual: <strong>{fmtRp(
-                      (editModal.components || []).reduce((s, c) => s + compLineTotal(c), 0) *
+                                        {" "}· Harga jual: <strong>{fmtRp(
+                                          (editModal.components || []).reduce((s, c) => s + compLineTotal(c), 0) *
                       (1 + (
-                        (Number(editModal.operationalPercent) || 0) +
-                        (Number(editModal.wastePercent) || 0) +
-                        (Number(editModal.profitPercent) || 0)
+                        (editModal.ohComponents || []).reduce((s, c) => s + (Number(c.percent) || 0), 0)
                       ) / 100)
                     )}</strong>
                   </span>

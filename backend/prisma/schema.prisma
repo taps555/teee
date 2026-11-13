@@ -555,6 +555,16 @@ model RabItemComponent {
   unitPrice   Decimal      @db.Decimal(18, 4)
   lineTotal   Decimal      @db.Decimal(18, 4)
   grade       String       @default("A")
+
+  // [DINONAKTIFKAN] Fitur distribusi & split material dibatalkan.
+  // Kolom fisik tetap ada di database agar tidak destruktif.
+  // migration: backend/prisma/migrations/20261112090000_add_component_distribution_split
+  //
+  // distributionTarget String?
+  //
+  // parentId String?
+  // parent   RabItemComponent?  @relation("ComponentSplit", fields: [parentId], references: [id], onDelete: Cascade)
+  // children RabItemComponent[] @relation("ComponentSplit")
 }
 
 model RabGroup {
