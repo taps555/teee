@@ -1802,6 +1802,19 @@ enum TaskPriority {
   URGENT
 }
 
+model TaskCategory {
+  id          String     @id @default(cuid())
+  name        String     @unique
+  color       String?
+  description String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  tasks TaskItem[]
+
+  @@map("task_categories")
+}
+
 model TaskItem {
   id          String       @id @default(cuid())
   title       String
@@ -1810,6 +1823,9 @@ model TaskItem {
   priority    TaskPriority @default(MEDIUM)
   dueDate     DateTime?
   order       Int          @default(0)
+
+  categoryId String?       @map("category_id")
+  category   TaskCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
 
   projectId String?
   project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
@@ -1829,6 +1845,7 @@ model TaskItem {
   @@index([assigneeId])
   @@index([targetRole])
   @@index([projectId])
+  @@index([categoryId])
 }
 
 // ==========================================
