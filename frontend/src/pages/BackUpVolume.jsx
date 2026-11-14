@@ -1453,7 +1453,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     return (
     <thead>
       <tr>
-        <th rowSpan={2} style={{ width: 40, textAlign: 'center', verticalAlign: 'middle' }}>
+        <th rowSpan={2} style={{ textAlign: 'center', verticalAlign: 'middle' }}>
           <input
             type="checkbox"
             onChange={() => handleToggleCheckAll(itemsInTable)}
@@ -1690,8 +1690,8 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             it.breakdowns.map((b, bi) => (
               <tr key={b.id || `${it.id}-breakdown-${bi}`} className={styles.subrow}>
                 <td></td>
-                <td></td>
-                <td className="left"></td>
+                <td className={styles.dragCell}></td>
+                <td className={styles.subrowDetailCell}></td>
                 <td></td>
                 <td></td>
                 <td colSpan={2}></td>
