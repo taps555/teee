@@ -230,7 +230,7 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
   useEffect(() => {
     if (!isOpen || editItem) return;
     setMode(selectedProjectCategory?.pricingMode === 'HSPK' ? 'hspk' : 'custom');
-  }, [isOpen, editItem?.id, workCategoryId, selectedProjectCategory?.pricingMode]);
+  }, [isOpen, editItem?.id]);
 
   // Muat daftar AHSP saat periode/kategori berubah; pencarian dikirim ke server
   // (debounce) agar tidak terbatas pada 100 item pertama yang ke-load.
