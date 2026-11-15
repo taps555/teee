@@ -915,7 +915,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       });
       if (res.ok) {
         const data = await res.json();
-        setBulkSwitchModal((prev) => ({ ...prev, switchResults: Array.isArray(data) ? data : [] }));
+        setBulkSwitchModal((prev) => ({ ...prev, switchResults: Array.isArray(data) ? data : (Array.isArray(data?.data) ? data.data : []) }));
       }
     } catch (error) {
       console.error("Gagal memuat hasil pencarian:", error);

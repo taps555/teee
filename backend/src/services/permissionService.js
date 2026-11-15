@@ -184,10 +184,12 @@ async function getUserAccess(prisma, user) {
   }
 
   const access = {};
+  const defaults = DEFAULT_TEMPLATE[user.role] || {};
   for (const module of MODULES) {
     let level = 'NONE';
     if (roleKeys.has(permissionKey(module.key, 'MANAGE'))) level = 'MANAGE';
     else if (roleKeys.has(permissionKey(module.key, 'READ'))) level = 'READ';
+    else if (!roleKeys.has(permissionKey(module.key, 'NONE')) && defaults[module.key]) level = defaults[module.key];
     // Override per user menimpa hasil template role.
     if (overridden.has(permissionKey(module.key, 'MANAGE'))) level = 'MANAGE';
     else if (overridden.has(permissionKey(module.key, 'READ'))) level = 'READ';

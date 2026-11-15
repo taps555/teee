@@ -25,6 +25,14 @@ const HEADER_ALIASES = {
 // kolom yang meski ke-detect sebagai "mengandung nama", jangan dipakai
 // (mis. kolom "Kode" berisi L.01/L.02 yang bisa salah kena alias longgar)
 const IGNORED_HEADER_LABELS = new Set(["kode", "no"]);
+const HEADER_NUMBER_ROW = new Set(["1", "2", "3", "4", "5"]);
+
+function looksLikeHeaderNumberRow(row, map) {
+  const values = [map.name, map.unit, map.price]
+    .filter((idx) => idx !== undefined)
+    .map((idx) => normalizeHeader(row[idx]));
+  return values.length > 0 && values.every((value) => HEADER_NUMBER_ROW.has(value));
+}
 
 const SPECIAL_FORMAT_SHEETS = [/biaya operasi alat berat/i]; // <-- TAMBAH INI
 function isSpecialFormatSheet(sheetName) {
@@ -75,6 +83,7 @@ function tryStructuredPriceSheet(sheet) {
       const items = [];
       for (let r = i + 1; r < rows.length; r++) {
         const row = rows[r];
+        if (looksLikeHeaderNumberRow(row, map)) continue;
         const name = String(row[map.name] || "").trim();
         const unit = String(row[map.unit] || "").trim();
         const priceRaw = row[map.price];
@@ -144,7 +153,11 @@ function parseExcelBuffer(fileBuffer) {
     }
     if (_isAhsp) {
       const result = parseAhspSheet(sheet, sheetName);
-      jobs.push(...result.jobs);
+      // Hanya pekerjaan yang benar-benar memiliki rincian koefisien yang layak
+      // menjadi master AHSP. Judul/daftar harga tidak boleh masuk sebagai job kosong.
+      jobs.push(...result.jobs.filter((job) =>
+        job.labor.length > 0 || job.material.length > 0 || job.equipment.length > 0,
+      ));
       issues.push(...result.issues);
       continue; // Jika ini AHSP, langsung lanjut ke sheet berikutnya
     }

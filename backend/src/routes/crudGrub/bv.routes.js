@@ -1123,11 +1123,21 @@ async function ensureRabGroupForBv(tx, bvItem) {
     });
     if (parent) {
       const parentGroupId = parent.linkedGroupId || await ensureRabGroupForBv(tx, parent);
-      if (parentGroupId) return parentGroupId;
+      if (parentGroupId) {
+        if (!bvItem.groupId) {
+          await tx.bvItem.update({ where: { id: bvItem.id }, data: { groupId: parentGroupId } });
+        }
+        return parentGroupId;
+      }
     }
   }
 
-  if (bvItem.linkedGroupId) return bvItem.linkedGroupId;
+  if (bvItem.linkedGroupId) {
+    if (!bvItem.groupId) {
+      await tx.bvItem.update({ where: { id: bvItem.id }, data: { groupId: bvItem.linkedGroupId } });
+    }
+    return bvItem.linkedGroupId;
+  }
 
   const lastGroup = await tx.rabGroup.findFirst({
     where: { projectId: bvItem.projectId, parentId: null },
@@ -1143,7 +1153,7 @@ async function ensureRabGroupForBv(tx, bvItem) {
   });
   await tx.bvItem.update({
     where: { id: bvItem.id },
-    data: { linkedGroupId: group.id },
+    data: { linkedGroupId: group.id, groupId: group.id },
   });
   return group.id;
 }
