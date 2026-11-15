@@ -1113,6 +1113,41 @@ router.patch(
  * 0, isHeaderOnly true) supaya anak tidak pernah kehilangan headernya.
  * Mengembalikan id RAB milik induk langsung.
  */
+async function ensureRabGroupForBv(tx, bvItem) {
+  if (bvItem.groupId) return bvItem.groupId;
+
+  if (bvItem.parentBvItemId) {
+    const parent = await tx.bvItem.findUnique({
+      where: { id: bvItem.parentBvItemId },
+      select: { id: true, groupId: true, linkedGroupId: true, parentBvItemId: true },
+    });
+    if (parent) {
+      const parentGroupId = parent.linkedGroupId || await ensureRabGroupForBv(tx, parent);
+      if (parentGroupId) return parentGroupId;
+    }
+  }
+
+  if (bvItem.linkedGroupId) return bvItem.linkedGroupId;
+
+  const lastGroup = await tx.rabGroup.findFirst({
+    where: { projectId: bvItem.projectId, parentId: null },
+    orderBy: { order: "desc" },
+    select: { order: true },
+  });
+  const group = await tx.rabGroup.create({
+    data: {
+      projectId: bvItem.projectId,
+      name: bvItem.name || "Pekerjaan BV",
+      order: lastGroup ? lastGroup.order + 1 : 0,
+    },
+  });
+  await tx.bvItem.update({
+    where: { id: bvItem.id },
+    data: { linkedGroupId: group.id },
+  });
+  return group.id;
+}
+
 async function pastikanIndukTerlink(tx, bvItem) {
   if (!bvItem.parentBvItemId) return null;
 
@@ -1120,13 +1155,15 @@ async function pastikanIndukTerlink(tx, bvItem) {
     where: { id: bvItem.parentBvItemId },
   });
   if (!parent) return null;
+  const inheritedGroupId = await ensureRabGroupForBv(tx, parent);
   if (parent.linkedRabItemId) return parent.linkedRabItemId;
 
   // naik dulu ke atas: kakek harus ada sebelum bapak dibuat
   const grandParentRabId = await pastikanIndukTerlink(tx, parent);
+  const shellGroupId = parent.groupId || inheritedGroupId || null;
 
   const last = await tx.rabItem.findFirst({
-    where: { projectId: parent.projectId, groupId: parent.groupId ?? null },
+    where: { projectId: parent.projectId, groupId: shellGroupId },
     orderBy: { order: "desc" },
     select: { order: true },
   });
@@ -1139,7 +1176,7 @@ async function pastikanIndukTerlink(tx, bvItem) {
   const shell = await tx.rabItem.create({
     data: {
       projectId: parent.projectId,
-      groupId: parent.groupId ?? null,
+      groupId: shellGroupId,
       parentId: grandParentRabId,
       name: parent.name,
       paymentUnit: parent.paymentUnit || "-",
@@ -1368,7 +1405,7 @@ router.post("/bv-items/:id/link-to-rab", verifyToken, authorizeRoles("OWNER", "A
     const finalRabSatuan = calculatedRabPrice;
 
     const result = await prisma.$transaction(async (tx) => {
-      const finalGroupId = groupId || bvItem.groupId || null;
+      const finalGroupId = groupId || bvItem.groupId || await ensureRabGroupForBv(tx, bvItem);
       let insertOrder;
       let rabParentId = null;
 
@@ -1576,12 +1613,14 @@ router.post("/bv-items-bulk/link-to-rab", verifyToken, authorizeRoles("OWNER", "
         // Lewati jika sudah pernah di-link
         if (bvItem.linkedRabItemId) continue;
 
+        const finalGroupId = bvItem.groupId || await ensureRabGroupForBv(tx, bvItem);
+
         // 3. Tentukan urutan mengikuti posisi BV di antara saudara-saudaranya
         // yang sudah ter-link (bukan selalu menempel di paling bawah).
         const insertOrder = await hitungInsertOrderDariBv(
           tx,
           bvItem,
-          bvItem.groupId || null,
+          finalGroupId,
         );
 
         // 4. Siapa "Bapaknya" di tabel RAB — kalau induknya belum ter-link
@@ -1622,7 +1661,7 @@ router.post("/bv-items-bulk/link-to-rab", verifyToken, authorizeRoles("OWNER", "
         const newRab = await tx.rabItem.create({
           data: {
             projectId: bvItem.projectId,
-            groupId: bvItem.groupId,
+            groupId: finalGroupId,
 
             // ==========================================
             // 🔥 INI KUNCI AGAR STRUKTUR TIDAK HANCUR 🔥
