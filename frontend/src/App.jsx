@@ -43,6 +43,7 @@ const ItemTrackingPage = lazy(() => import("./pages/ItemTrackingPage"));
 const RiwayatHabisPakaiPage = lazy(() => import("./pages/RiwayatHabisPakaiPage"));
 const BukuBesarPage = lazy(() => import("./pages/BukuBesarPage"));
 const WorkCategoriesPage = lazy(() => import("./pages/WorkCategoriesPage"));
+const HspkEditorPage = lazy(() => import("./pages/HspkEditorPage"));
 const TransferBankPage = lazy(() => import("./pages/TransferBankPage"));
 const LaporanLabaRugiPage = lazy(() => import("./pages/LaporanLabaRugiPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
@@ -70,7 +71,7 @@ function App() {
       'bv', 'backup-volume', 'rab', 'spk-client', 'spk-subcon', 'finance', 'pembelian-siap-pakai', 'po-material', 'po-jasa', 'kelola-jasa',
       'retur-pembelian', 'pengajuan-bayar', 'permintaan-bayar', 'pembayaran-supplier', 'invoice-supplier', 'pembayaran-jasa', 'invoice-jasa', 'pembayaran-finance', 'invoice-penjualan', 'invoice-operasional',
       'laporan-harian', 'global-schedule', 'time-schedule', 'join-opname', 'bast', 'complain',
-      'item-tracking', 'habis-pakai', 'buku-besar', 'work-categories', 'transfer-bank', 'laporan-laba', 'settings'
+      'item-tracking', 'habis-pakai', 'buku-besar', 'work-categories', 'hspk-editor', 'transfer-bank', 'laporan-laba', 'settings'
     ];
     if (validTabs.includes(tabFromPath)) {
       setActiveTab(tabFromPath);
@@ -183,6 +184,7 @@ function App() {
             {activeTab === "task-board" && <TaskBoardPage />}
             {activeTab === "upload-hspk" && <UploadHspk />}
             {activeTab === "work-categories" && <WorkCategoriesPage />}
+            {activeTab === "hspk-editor" && <HspkEditorPage />}
             {activeTab === "data-survey" && <DataSurvey initialProjectId={globalProjectId} />}
             {(activeTab === "bv" || activeTab === "backup-volume") && (
               <BackUpVolume

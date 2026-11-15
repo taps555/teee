@@ -371,10 +371,10 @@ router.get("/projects/:projectId/bv-items", verifyToken, async (req, res) => {
             workCategory: true,
             workSubCategory: true,
           },
-          orderBy: { createdAt: "asc" },
+          orderBy: [{ order: "asc" }, { createdAt: "asc" }],
         },
       },
-      orderBy: { createdAt: "asc" },
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
     });
 
     const result = items.map(withStatus);
@@ -854,6 +854,249 @@ router.delete(
   }
 });
 
+/**
+ * POST /bv-items-bulk/clone — Deep copy item BV terpilih (F-01)
+ * Menyalin data item, baris breakdowns, dan anak-anaknya secara rekursif.
+ * Status hasil clone selalu UNLINKED (tidak menunjuk linkedRabItemId asal).
+ */
+router.post(
+  "/bv-items-bulk/clone",
+  verifyToken,
+  authorizeRoles(...BV_MUTATION_ROLES),
+  guardBvApproval,
+  async (req, res) => {
+    try {
+      const { itemIds } = req.body;
+      if (!Array.isArray(itemIds) || itemIds.length === 0) {
+        return res.status(400).json({ error: "Pilih minimal 1 item BV untuk diduplikasi." });
+      }
+
+      const uniqueIds = [...new Set(itemIds)];
+      const sourceItems = await prisma.bvItem.findMany({
+        where: { id: { in: uniqueIds } },
+        include: {
+          breakdowns: true,
+          children: {
+            include: { breakdowns: true },
+            orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+          },
+        },
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+      });
+
+      if (sourceItems.length === 0) {
+        return res.status(404).json({ error: "Item BV yang dipilih tidak ditemukan." });
+      }
+
+      const clonedIds = [];
+
+      await prisma.$transaction(async (tx) => {
+        for (const item of sourceItems) {
+          // Ambil max order di scope project & parent yang sama agar clone diletakkan setelahnya
+          const maxOrderAgg = await tx.bvItem.aggregate({
+            where: {
+              projectId: item.projectId,
+              parentBvItemId: item.parentBvItemId || null,
+            },
+            _max: { order: true },
+          });
+          const nextOrder = (maxOrderAgg._max.order ?? item.order) + 1;
+
+          // Siapkan baris breakdown bersih
+          const clonedBreakdowns = (item.breakdowns || []).map((b) => ({
+            keterangan: b.keterangan,
+            panjang: b.panjang,
+            isPChecked: b.isPChecked,
+            lebar: b.lebar,
+            isLChecked: b.isLChecked,
+            tinggi: b.tinggi,
+            isTChecked: b.isTChecked,
+            luas: b.luas,
+            isLuasChecked: b.isLuasChecked,
+            keliling: b.keliling,
+            isKelChecked: b.isKelChecked,
+            diameter: b.diameter,
+            berat: b.berat,
+            isBeratChecked: b.isBeratChecked,
+            jumlahSisi: b.jumlahSisi,
+            jumlahBh: b.jumlahBh,
+            waste: b.waste,
+            subTotal: b.subTotal,
+          }));
+
+          const clonedItem = await tx.bvItem.create({
+            data: {
+              projectId: item.projectId,
+              groupId: item.groupId,
+              parentBvItemId: item.parentBvItemId,
+              isHeaderOnly: item.isHeaderOnly,
+              sourceJobTypeId: item.sourceJobTypeId,
+              name: item.name ? `${item.name} (Salinan)` : "Salinan Item BV",
+              keterangan: item.keterangan,
+              paymentUnit: item.paymentUnit,
+              disciplineLabel: item.disciplineLabel,
+              workCategoryId: item.workCategoryId,
+              workSubCategoryId: item.workSubCategoryId,
+              totalVolume: item.totalVolume,
+              ecommerceLink: item.ecommerceLink,
+              nameEcommerceLink: item.nameEcommerceLink,
+              order: nextOrder,
+              linkedRabItemId: null, // Aturan keamanan: hasil clone unlinked
+              breakdowns: { create: clonedBreakdowns },
+            },
+          });
+
+          clonedIds.push(clonedItem.id);
+
+          // Salin children (jika item adalah header yang menaungi anak)
+          if (Array.isArray(item.children) && item.children.length > 0) {
+            for (let cIdx = 0; cIdx < item.children.length; cIdx++) {
+              const child = item.children[cIdx];
+              const childBreakdowns = (child.breakdowns || []).map((b) => ({
+                keterangan: b.keterangan,
+                panjang: b.panjang,
+                isPChecked: b.isPChecked,
+                lebar: b.lebar,
+                isLChecked: b.isLChecked,
+                tinggi: b.tinggi,
+                isTChecked: b.isTChecked,
+                luas: b.luas,
+                isLuasChecked: b.isLuasChecked,
+                keliling: b.keliling,
+                isKelChecked: b.isKelChecked,
+                diameter: b.diameter,
+                berat: b.berat,
+                isBeratChecked: b.isBeratChecked,
+                jumlahSisi: b.jumlahSisi,
+                jumlahBh: b.jumlahBh,
+                waste: b.waste,
+                subTotal: b.subTotal,
+              }));
+
+              await tx.bvItem.create({
+                data: {
+                  projectId: child.projectId,
+                  groupId: child.groupId,
+                  parentBvItemId: clonedItem.id, // Relasikan ke parent klon
+                  isHeaderOnly: child.isHeaderOnly,
+                  sourceJobTypeId: child.sourceJobTypeId,
+                  name: child.name ? `${child.name} (Salinan)` : "Salinan Child BV",
+                  keterangan: child.keterangan,
+                  paymentUnit: child.paymentUnit,
+                  disciplineLabel: child.disciplineLabel,
+                  workCategoryId: child.workCategoryId,
+                  workSubCategoryId: child.workSubCategoryId,
+                  totalVolume: child.totalVolume,
+                  ecommerceLink: child.ecommerceLink,
+                  nameEcommerceLink: child.nameEcommerceLink,
+                  order: cIdx,
+                  linkedRabItemId: null,
+                  breakdowns: { create: childBreakdowns },
+                },
+              });
+            }
+          }
+        }
+      });
+
+      res.status(201).json({
+        message: `Berhasil menduplikasi ${sourceItems.length} item BV beserta relasinya.`,
+        clonedIds,
+      });
+    } catch (error) {
+      console.error("Error Clone Bulk BV:", error);
+      res.status(500).json({ error: error.message || "Gagal menduplikasi item BV." });
+    }
+  }
+);
+
+/**
+ * PATCH /projects/:projectId/bv-items/reorder — Simpan urutan drag-and-drop (F-02)
+ * Body: { items: [{ id, order, parentBvItemId?, groupId? }] }
+ *
+ * Mendukung dua jenis perpindahan:
+ *  - dalam group yang sama: hanya `order` yang berubah
+ *  - antar group: `groupId` ikut berubah, dan item RAB yang sudah ter-link
+ *    disinkronkan (groupId + order) supaya struktur BV dan RAB tetap sejalan.
+ */
+router.patch(
+  "/projects/:projectId/bv-items/reorder",
+  verifyToken,
+  authorizeRoles(...BV_MUTATION_ROLES),
+  guardBvApproval,
+  async (req, res) => {
+    try {
+      const { projectId } = req.params;
+      const { items } = req.body;
+
+      if (!Array.isArray(items) || items.length === 0) {
+        return res.status(400).json({ error: "Payload items urutan wajib berupa array." });
+      }
+
+      const ids = items.map((it) => it.id);
+      const existing = await prisma.bvItem.findMany({
+        where: { id: { in: ids }, projectId },
+        select: { id: true, groupId: true, linkedRabItemId: true },
+      });
+      const byId = new Map(existing.map((row) => [row.id, row]));
+
+      await prisma.$transaction(async (tx) => {
+        for (const it of items) {
+          const current = byId.get(it.id);
+          if (!current) continue;
+
+          const nextGroupId =
+            it.groupId !== undefined ? it.groupId || null : current.groupId ?? null;
+
+          await tx.bvItem.updateMany({
+            where: { id: it.id, projectId },
+            data: {
+              order: Number(it.order) || 0,
+              ...(it.parentBvItemId !== undefined
+                ? { parentBvItemId: it.parentBvItemId || null }
+                : {}),
+              ...(it.groupId !== undefined ? { groupId: nextGroupId } : {}),
+            },
+          });
+
+          // Sinkronkan posisi RAB bila item sudah ter-link dan pindah group.
+          if (current.linkedRabItemId && it.groupId !== undefined) {
+            await tx.rabItem.updateMany({
+              where: { id: current.linkedRabItemId, projectId },
+              data: { groupId: nextGroupId, order: Number(it.order) || 0 },
+            });
+          }
+
+          // Anak ikut pindah group bersama induknya.
+          if (it.groupId !== undefined) {
+            const children = await tx.bvItem.findMany({
+              where: { parentBvItemId: it.id, projectId },
+              select: { id: true, linkedRabItemId: true },
+            });
+            for (const child of children) {
+              await tx.bvItem.updateMany({
+                where: { id: child.id },
+                data: { groupId: nextGroupId },
+              });
+              if (child.linkedRabItemId) {
+                await tx.rabItem.updateMany({
+                  where: { id: child.linkedRabItemId, projectId },
+                  data: { groupId: nextGroupId },
+                });
+              }
+            }
+          }
+        }
+      });
+
+      res.json({ message: "Urutan baris BV berhasil disimpan." });
+    } catch (error) {
+      console.error("Error Reorder BV Items:", error);
+      res.status(500).json({ error: error.message || "Gagal menyimpan urutan baris BV." });
+    }
+  }
+);
+
 // ===========================================================================
 // HELPER STRUKTUR — dipakai endpoint link & sync (single maupun massal)
 //
@@ -870,6 +1113,51 @@ router.delete(
  * 0, isHeaderOnly true) supaya anak tidak pernah kehilangan headernya.
  * Mengembalikan id RAB milik induk langsung.
  */
+async function ensureRabGroupForBv(tx, bvItem) {
+  if (bvItem.groupId) return bvItem.groupId;
+
+  if (bvItem.parentBvItemId) {
+    const parent = await tx.bvItem.findUnique({
+      where: { id: bvItem.parentBvItemId },
+      select: { id: true, groupId: true, linkedGroupId: true, parentBvItemId: true },
+    });
+    if (parent) {
+      const parentGroupId = parent.linkedGroupId || await ensureRabGroupForBv(tx, parent);
+      if (parentGroupId) {
+        if (!bvItem.groupId) {
+          await tx.bvItem.update({ where: { id: bvItem.id }, data: { groupId: parentGroupId } });
+        }
+        return parentGroupId;
+      }
+    }
+  }
+
+  if (bvItem.linkedGroupId) {
+    if (!bvItem.groupId) {
+      await tx.bvItem.update({ where: { id: bvItem.id }, data: { groupId: bvItem.linkedGroupId } });
+    }
+    return bvItem.linkedGroupId;
+  }
+
+  const lastGroup = await tx.rabGroup.findFirst({
+    where: { projectId: bvItem.projectId, parentId: null },
+    orderBy: { order: "desc" },
+    select: { order: true },
+  });
+  const group = await tx.rabGroup.create({
+    data: {
+      projectId: bvItem.projectId,
+      name: bvItem.name || "Pekerjaan BV",
+      order: lastGroup ? lastGroup.order + 1 : 0,
+    },
+  });
+  await tx.bvItem.update({
+    where: { id: bvItem.id },
+    data: { linkedGroupId: group.id, groupId: group.id },
+  });
+  return group.id;
+}
+
 async function pastikanIndukTerlink(tx, bvItem) {
   if (!bvItem.parentBvItemId) return null;
 
@@ -877,13 +1165,15 @@ async function pastikanIndukTerlink(tx, bvItem) {
     where: { id: bvItem.parentBvItemId },
   });
   if (!parent) return null;
+  const inheritedGroupId = await ensureRabGroupForBv(tx, parent);
   if (parent.linkedRabItemId) return parent.linkedRabItemId;
 
   // naik dulu ke atas: kakek harus ada sebelum bapak dibuat
   const grandParentRabId = await pastikanIndukTerlink(tx, parent);
+  const shellGroupId = parent.groupId || inheritedGroupId || null;
 
   const last = await tx.rabItem.findFirst({
-    where: { projectId: parent.projectId, groupId: parent.groupId ?? null },
+    where: { projectId: parent.projectId, groupId: shellGroupId },
     orderBy: { order: "desc" },
     select: { order: true },
   });
@@ -896,7 +1186,7 @@ async function pastikanIndukTerlink(tx, bvItem) {
   const shell = await tx.rabItem.create({
     data: {
       projectId: parent.projectId,
-      groupId: parent.groupId ?? null,
+      groupId: shellGroupId,
       parentId: grandParentRabId,
       name: parent.name,
       paymentUnit: parent.paymentUnit || "-",
@@ -958,7 +1248,8 @@ async function rapikanAnak(tx, indukBvId) {
   const anak = await tx.bvItem.findMany({
     where: { parentBvItemId: induk.id, linkedRabItemId: { not: null } },
     select: { linkedRabItemId: true },
-    orderBy: { createdAt: "asc" },
+    // Anak mengikuti urutan drag-and-drop BV, bukan urutan pembuatan.
+    orderBy: [{ order: "asc" }, { createdAt: "asc" }],
   });
   if (anak.length === 0) return;
 
@@ -994,6 +1285,60 @@ async function rapikanAnak(tx, indukBvId) {
       data: { order: header.order + 1 + i },
     });
   }
+}
+
+/**
+ * Hitung posisi `RabItem.order` untuk sebuah BvItem yang baru akan di-link,
+ * berdasarkan urutan tampil BV (`BvItem.order`) di antara saudara-saudaranya.
+ */
+async function hitungInsertOrderDariBv(tx, bvItem, finalGroupId) {
+  const siblings = await tx.bvItem.findMany({
+    where: {
+      projectId: bvItem.projectId,
+      parentBvItemId: bvItem.parentBvItemId || null,
+      linkedRabItemId: { not: null },
+      id: { not: bvItem.id },
+    },
+    select: {
+      id: true,
+      order: true,
+      createdAt: true,
+      linkedRabItem: { select: { order: true } },
+    },
+    orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+  });
+
+  const targetOrder = Number(bvItem.order) || 0;
+  const beforeOrders = siblings
+    .filter((s) => (Number(s.order) || 0) < targetOrder)
+    .map((s) => s.linkedRabItem?.order)
+    .filter((o) => typeof o === "number");
+  const afterOrders = siblings
+    .filter((s) => (Number(s.order) || 0) > targetOrder)
+    .map((s) => s.linkedRabItem?.order)
+    .filter((o) => typeof o === "number");
+
+  let insertOrder;
+  if (beforeOrders.length > 0) insertOrder = Math.max(...beforeOrders) + 1;
+  else if (afterOrders.length > 0) insertOrder = Math.min(...afterOrders);
+  else {
+    const lastItem = await tx.rabItem.findFirst({
+      where: { projectId: bvItem.projectId, groupId: finalGroupId },
+      orderBy: { order: "desc" },
+      select: { order: true },
+    });
+    insertOrder = lastItem ? lastItem.order + 1 : 0;
+  }
+
+  await tx.rabItem.updateMany({
+    where: {
+      projectId: bvItem.projectId,
+      groupId: finalGroupId,
+      order: { gte: insertOrder },
+    },
+    data: { order: { increment: 1 } },
+  });
+  return insertOrder;
 }
 
 /** POST /bv-items/:id/sync — update volume RAB sesuai BV terbaru */
@@ -1070,7 +1415,7 @@ router.post("/bv-items/:id/link-to-rab", verifyToken, authorizeRoles("OWNER", "A
     const finalRabSatuan = calculatedRabPrice;
 
     const result = await prisma.$transaction(async (tx) => {
-      const finalGroupId = groupId || bvItem.groupId || null;
+      const finalGroupId = groupId || bvItem.groupId || await ensureRabGroupForBv(tx, bvItem);
       let insertOrder;
       let rabParentId = null;
 
@@ -1079,50 +1424,12 @@ router.post("/bv-items/:id/link-to-rab", verifyToken, authorizeRoles("OWNER", "A
       // buat cangkang header RAB untuk induk (dan leluhurnya) lebih dulu.
       if (bvItem.parentBvItemId) {
         rabParentId = await pastikanIndukTerlink(tx, bvItem);
-
-        if (rabParentId) {
-          const parentRab = await tx.rabItem.findUnique({
-            where: { id: rabParentId },
-            select: { order: true, groupId: true },
-          });
-
-          // anak menempel di akhir barisan saudara yang sudah ada
-          const maxSiblingOrder = await tx.bvItem.findMany({
-            where: {
-              parentBvItemId: bvItem.parentBvItemId,
-              linkedRabItemId: { not: null },
-            },
-            include: { linkedRabItem: { select: { order: true } } },
-          });
-          const batas = maxSiblingOrder.length
-            ? Math.max(
-                ...maxSiblingOrder
-                  .map((s) => s.linkedRabItem?.order ?? -1)
-                  .filter((o) => o >= 0),
-              )
-            : parentRab.order;
-
-          insertOrder = Math.max(batas, parentRab.order) + 1;
-
-          await tx.rabItem.updateMany({
-            where: {
-              projectId: bvItem.projectId,
-              groupId: finalGroupId,
-              order: { gte: insertOrder },
-            },
-            data: { order: { increment: 1 } },
-          });
-        }
       }
 
-      if (insertOrder === undefined) {
-        const lastItem = await tx.rabItem.findFirst({
-          where: { projectId: bvItem.projectId, groupId: finalGroupId },
-          orderBy: { order: "desc" },
-          select: { order: true },
-        });
-        insertOrder = lastItem ? lastItem.order + 1 : 0;
-      }
+      // Posisi mengikuti urutan tampil BV (BvItem.order), bukan urutan klik.
+      // Untuk anak, rapikanAnak() di akhir akan menempatkannya tepat di bawah
+      // header sesuai urutan BV, jadi nilai ini hanya titik awal yang aman.
+      insertOrder = await hitungInsertOrderDariBv(tx, bvItem, finalGroupId);
 
       // --- CREATE PARENT DI TABEL RAB ---
       // FIX: discipline dulu tidak pernah diisi (selalu null) walau project punya
@@ -1299,14 +1606,15 @@ router.post("/bv-items-bulk/link-to-rab", verifyToken, authorizeRoles("OWNER", "
       let linkedCount = 0;
       const indukTersentuh = new Set();
 
-      // 1. Ambil semua data BV yang diceklis sekaligus
+      // 1. Ambil semua data BV yang diceklis sekaligus, urut tampil BV.
       const bvItemsRaw = await tx.bvItem.findMany({
         where: { id: { in: uniqueItemIds } },
-        orderBy: { createdAt: "asc" },
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
       });
 
       // 2. Pisahkan induk dan anak; induk wajib dibuat lebih dahulu.
-      // Kita wajib membuat Induknya lebih dulu, supaya saat Anak dibuat, Induknya sudah siap di RAB.
+      // Di dalam masing-masing kelompok, urutan tetap mengikuti BvItem.order
+      // supaya hasil link sama dengan urutan yang terlihat di layar BV.
       const parents = bvItemsRaw.filter((b) => !b.parentBvItemId);
       const children = bvItemsRaw.filter((b) => !!b.parentBvItemId);
       const sortedBvItems = [...parents, ...children];
@@ -1315,15 +1623,15 @@ router.post("/bv-items-bulk/link-to-rab", verifyToken, authorizeRoles("OWNER", "
         // Lewati jika sudah pernah di-link
         if (bvItem.linkedRabItemId) continue;
 
-        // 3. Tentukan Urutan (Taruh di posisi paling bawah pada grupnya)
-        const lastItem = await tx.rabItem.findFirst({
-          where: {
-            projectId: bvItem.projectId,
-            groupId: bvItem.groupId,
-          },
-          orderBy: { order: "desc" },
-        });
-        const insertOrder = lastItem ? lastItem.order + 1 : 0;
+        const finalGroupId = bvItem.groupId || await ensureRabGroupForBv(tx, bvItem);
+
+        // 3. Tentukan urutan mengikuti posisi BV di antara saudara-saudaranya
+        // yang sudah ter-link (bukan selalu menempel di paling bawah).
+        const insertOrder = await hitungInsertOrderDariBv(
+          tx,
+          bvItem,
+          finalGroupId,
+        );
 
         // 4. Siapa "Bapaknya" di tabel RAB — kalau induknya belum ter-link
         // (tidak ikut dicentang), buatkan cangkang header dulu supaya anak
@@ -1363,7 +1671,7 @@ router.post("/bv-items-bulk/link-to-rab", verifyToken, authorizeRoles("OWNER", "
         const newRab = await tx.rabItem.create({
           data: {
             projectId: bvItem.projectId,
-            groupId: bvItem.groupId,
+            groupId: finalGroupId,
 
             // ==========================================
             // 🔥 INI KUNCI AGAR STRUKTUR TIDAK HANCUR 🔥
@@ -1463,14 +1771,14 @@ router.post("/bv-items-bulk/sync", verifyToken, authorizeRoles("OWNER", "ADMIN",
       let syncedCount = 0;
       const indukTersentuh = new Set();
 
-      // Ambil hanya item BV yang sudah pernah di-link
+      // Ambil hanya item BV yang sudah pernah di-link, urut tampil BV.
       const bvItems = await tx.bvItem.findMany({
         where: {
           id: { in: uniqueItemIds },
           linkedRabItemId: { not: null },
         },
         include: { linkedRabItem: true },
-        orderBy: { createdAt: "asc" },
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
       });
 
       for (const bvItem of bvItems) {

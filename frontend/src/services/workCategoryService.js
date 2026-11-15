@@ -47,8 +47,38 @@ export const workCategoryService = {
     }),
 
   // DELETE /api/work-categories/:id — hapus permanen kategori
-  remove: (id) =>
-    fetchAPI(`/work-categories/${id}`, {
-      method: 'DELETE',
-    }),
+  remove: (id) => fetchAPI(`/work-categories/${id}`, { method: 'DELETE' }),
+
+  // CRUD item HSPK/AHSP yang sudah diimpor sebagai JobType.
+  createJob: (data) => fetchAPI('/jobs', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  }),
+  updateJob: (id, data) => fetchAPI(`/jobs/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  }),
+  getJob: (id) => fetchAPI(`/jobs/${id}`),
+  removeJob: (id) => fetchAPI(`/jobs/${id}`, { method: 'DELETE' }),
+  getCodeOptions: (params = {}) => {
+    const clean = {};
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') clean[key] = value;
+    }
+    return fetchAPI(`/jobs/code-options?${new URLSearchParams(clean).toString()}`);
+  },
+  searchJobs: (params = {}) => {
+    const clean = {};
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') clean[key] = value;
+    }
+    return fetchAPI(`/jobs?${new URLSearchParams(clean).toString()}`);
+  },
+  searchPriceItems: (params = {}) => {
+    const clean = {};
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') clean[key] = value;
+    }
+    return fetchAPI(`/price-items?${new URLSearchParams(clean).toString()}`);
+  },
 };

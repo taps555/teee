@@ -121,6 +121,7 @@ router.get('/jobtypes', async (req, res, next) => {
     const jobTypes = await prisma.jobType.findMany({
       where: {
         period: Number(period),
+        isActive: true,
         ...(search ? { name: { contains: search, mode: 'insensitive' } } : {}),
         ...(category ? { category } : {}),
         ...categoryWhere,

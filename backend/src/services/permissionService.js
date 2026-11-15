@@ -14,6 +14,7 @@ const MODULES = [
   { key: 'spk_subcon', label: 'SPK Subcon', hint: 'Kontrak subcon' },
   { key: 'finance', label: 'Finance', hint: 'Transaksi dan laporan keuangan' },
   { key: 'purchasing', label: 'Purchasing', hint: 'Pengadaan dan permintaan' },
+  { key: 'hspk_editor', label: 'HSPK / AHSP', hint: 'Master pekerjaan dan komponen HSPK' },
   { key: 'setting', label: 'Setting', hint: 'Profil, user, dan keamanan' },
   { key: 'audit', label: 'Activity Log', hint: 'Jejak aktivitas dan arsip log' },
 ];
@@ -32,12 +33,12 @@ const SENSITIVE_ACTIONS = {
 };
 
 const DEFAULT_TEMPLATE = {
-  OWNER: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'MANAGE', spk_subcon: 'MANAGE', finance: 'MANAGE', purchasing: 'MANAGE', setting: 'MANAGE', audit: 'MANAGE' },
-  ADMIN: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'MANAGE', spk_subcon: 'MANAGE', finance: 'READ', purchasing: 'MANAGE', setting: 'READ', audit: 'READ' },
-  FINANCE: { project: 'READ', project_board: 'NONE', task_board: 'NONE', survey: 'NONE', design: 'READ', bv: 'READ', rab: 'READ', spk_client: 'READ', spk_subcon: 'READ', finance: 'MANAGE', purchasing: 'READ', setting: 'READ', audit: 'READ' },
-  PURCHASING: { project: 'READ', project_board: 'READ', task_board: 'READ', survey: 'NONE', design: 'NONE', bv: 'READ', rab: 'READ', spk_client: 'NONE', spk_subcon: 'READ', finance: 'READ', purchasing: 'MANAGE', setting: 'READ', audit: 'READ' },
-  PERENCANA: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'READ', spk_subcon: 'READ', finance: 'NONE', purchasing: 'READ', setting: 'READ', audit: 'READ' },
-  PELAKSANA: { project: 'READ', project_board: 'READ', task_board: 'READ', survey: 'READ', design: 'READ', bv: 'MANAGE', rab: 'READ', spk_client: 'READ', spk_subcon: 'READ', finance: 'NONE', purchasing: 'READ', setting: 'READ', audit: 'NONE' },
+  OWNER: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'MANAGE', spk_subcon: 'MANAGE', finance: 'MANAGE', purchasing: 'MANAGE', hspk_editor: 'MANAGE', setting: 'MANAGE', audit: 'MANAGE' },
+  ADMIN: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'MANAGE', spk_subcon: 'MANAGE', finance: 'READ', purchasing: 'MANAGE', hspk_editor: 'MANAGE', setting: 'READ', audit: 'READ' },
+    FINANCE: { project: 'READ', project_board: 'NONE', task_board: 'NONE', survey: 'NONE', design: 'READ', bv: 'READ', rab: 'READ', spk_client: 'READ', spk_subcon: 'READ', finance: 'MANAGE', purchasing: 'READ', hspk_editor: 'NONE', setting: 'READ', audit: 'READ' },
+    PURCHASING: { project: 'READ', project_board: 'READ', task_board: 'READ', survey: 'NONE', design: 'NONE', bv: 'READ', rab: 'READ', spk_client: 'NONE', spk_subcon: 'READ', finance: 'READ', purchasing: 'MANAGE', hspk_editor: 'NONE', setting: 'READ', audit: 'READ' },
+    PERENCANA: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'READ', spk_subcon: 'READ', finance: 'NONE', purchasing: 'READ', hspk_editor: 'MANAGE', setting: 'READ', audit: 'READ' },
+    PELAKSANA: { project: 'READ', project_board: 'READ', task_board: 'READ', survey: 'READ', design: 'READ', bv: 'MANAGE', rab: 'READ', spk_client: 'READ', spk_subcon: 'READ', finance: 'NONE', purchasing: 'READ', hspk_editor: 'NONE', setting: 'READ', audit: 'NONE' },
 };
 
 function permissionKey(moduleKey, level) {
@@ -183,10 +184,12 @@ async function getUserAccess(prisma, user) {
   }
 
   const access = {};
+  const defaults = DEFAULT_TEMPLATE[user.role] || {};
   for (const module of MODULES) {
     let level = 'NONE';
     if (roleKeys.has(permissionKey(module.key, 'MANAGE'))) level = 'MANAGE';
     else if (roleKeys.has(permissionKey(module.key, 'READ'))) level = 'READ';
+    else if (!roleKeys.has(permissionKey(module.key, 'NONE')) && defaults[module.key]) level = defaults[module.key];
     // Override per user menimpa hasil template role.
     if (overridden.has(permissionKey(module.key, 'MANAGE'))) level = 'MANAGE';
     else if (overridden.has(permissionKey(module.key, 'READ'))) level = 'READ';

@@ -1,6 +1,7 @@
 'use strict';
 
 const prisma = require('../lib/prisma');
+const { resolveGroupTitle } = require('./hspkCodeService');
 
 /**
  * Hitung "Jumlah Harga Satuan Pekerjaan" dari sebuah JobType dengan
@@ -20,12 +21,15 @@ async function calculateJobPrice(jobTypeId) {
 
   for (const comp of jobType.components) {
     const coefficient = Number(comp.coefficient);
-    const unitPrice = Number(comp.priceItem.price);
+    const unitPrice = comp.unitPrice != null ? Number(comp.unitPrice) : Number(comp.priceItem.price);
     const lineTotal = coefficient * unitPrice;
     
     subtotal[comp.section] += lineTotal;
     
     breakdown[comp.section].push({
+      id: comp.id,
+      priceItemId: comp.priceItemId,
+      type: comp.priceItem.type,
       name: comp.priceItem.name,
       unit: comp.priceItem.unit,
       coefficient,

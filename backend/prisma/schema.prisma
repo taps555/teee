@@ -268,6 +268,7 @@ model JobType {
   bvItems BvItem[]
 
   needsReview Boolean  @default(false) // true kalau ada baris yang gagal di-parse saat import
+  isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -290,6 +291,8 @@ model JobComponent {
   priceItem   PriceItem    @relation(fields: [priceItemId], references: [id])
   section     ResourceType // A = UPAH, B = BAHAN, C = ALAT
   coefficient Decimal      @db.Decimal(14, 6)
+  // Harga awal mengikuti PriceItem.price; dapat disesuaikan pada item HSPK.
+  unitPrice   Decimal?     @db.Decimal(18, 4)
 
   @@index([jobTypeId])
   @@index([priceItemId])
@@ -553,6 +556,16 @@ model RabItemComponent {
   unitPrice   Decimal      @db.Decimal(18, 4)
   lineTotal   Decimal      @db.Decimal(18, 4)
   grade       String       @default("A")
+
+  // [DINONAKTIFKAN] Fitur distribusi & split material dibatalkan.
+  // Kolom fisik tetap ada di database agar tidak destruktif.
+  // migration: backend/prisma/migrations/20261112090000_add_component_distribution_split
+  //
+  // distributionTarget String?
+  //
+  // parentId String?
+  // parent   RabItemComponent?  @relation("ComponentSplit", fields: [parentId], references: [id], onDelete: Cascade)
+  // children RabItemComponent[] @relation("ComponentSplit")
 }
 
 model RabGroup {
@@ -627,6 +640,9 @@ model BvItem {
   linkedGroup   RabGroup? @relation("HeaderLinkedGroup", fields: [linkedGroupId], references: [id], onDelete: SetNull)
 
   breakdowns BvBreakdown[]
+
+  // Urutan tampil hasil drag-and-drop (F-02). Default 0 supaya data lama tetap valid.
+  order Int @default(0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

@@ -60,3 +60,6 @@ services:
 networks:
   divescorp_net:
     driver: bridge
+
+volumes:
+  divescorp_pgdata:

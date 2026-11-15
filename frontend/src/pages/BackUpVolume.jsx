@@ -17,7 +17,7 @@ import {
   requiresHeaderCategoryChangeConfirmation,
 } from '../utils/workSubCategorySelection';
 import { countItemsBySubCategory, filterItemTreeBySubCategory } from '../utils/workSubCategoryFilter';
-import { Pencil, Trash2, Plus, RefreshCw, Download, Eye, ChevronDown, History } from 'lucide-react';
+import { Pencil, Trash2, Plus, RefreshCw, Download, Eye, ChevronDown, History, Copy } from 'lucide-react';
 import BvRabHistoryPanel from '../components/BvRabHistoryPanel';
 import BvRabApprovalBar from '../components/BvRabApprovalBar';
 import toast from 'react-hot-toast';
@@ -895,14 +895,24 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     setGroupPage(1);
   }, [activeFilter, activeSubCategoryId, selectedProjectId]);
 
-  const { bvItems, loading: loadingBv, refresh, deleteBvItem, deleteBulk, linkToRab, linkToRabBulk, syncBvItem, syncBulk } = useBvItems(selectedProjectId);
+  const { bvItems, loading: loadingBv, refresh, deleteBvItem, deleteBulk, linkToRab, linkToRabBulk, syncBvItem, syncBulk, cloneBulk, reorderItems, reorderGroups, cloneGroup } = useBvItems(selectedProjectId);
 
   const [groups, setGroups] = useState([]);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [checkedIds, setCheckedIds] = useState([]);
+  const [collapsedHeaderIds, setCollapsedHeaderIds] = useState(new Set());
+  const [draggedItemId, setDraggedItemId] = useState(null);
+  const [dragOverItemId, setDragOverItemId] = useState(null);
+  const [draggedGroupId, setDraggedGroupId] = useState(null);
+  const [dragOverGroupId, setDragOverGroupId] = useState(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [approvalLocked, setApprovalLocked] = useState(false);
   const [rabBusyMessage, setRabBusyMessage] = useState('');
+
+  // Approval UI belum aktif; state lock tidak boleh memblokir BV.
+  useEffect(() => {
+    if (!BV_RAB_APPROVAL_UI_ENABLED) setApprovalLocked(false);
+  }, []);
 
   // Jalankan aksi ke RAB sambil menampilkan layar proses.
   const runRabAction = async (message, action) => {
@@ -1238,6 +1248,203 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     }
   }, [loadingBv, loadingGroups]);
 
+  // F-01: duplikasi item BV terpilih (beserta breakdown & anak-anaknya)
+  const handleBulkClone = async () => {
+    if (approvalLocked) {
+      toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
+      return;
+    }
+    if (checkedIds.length === 0) return;
+    if (!window.confirm(`Duplikasi ${checkedIds.length} item terpilih beserta rincian dan turunannya?`)) return;
+
+    toast.promise(cloneBulk(checkedIds), {
+      loading: 'Menduplikasi item BV...',
+      success: 'Berhasil menduplikasi item BV!',
+      error: (err) => err?.message || 'Gagal menduplikasi item BV.',
+    }).then(() => {
+      setCheckedIds([]);
+    }).catch((err) => console.error(err));
+  };
+
+  // F-03: collapse / expand baris header (parent) pada tabel BV
+  const toggleHeaderCollapse = (id) => {
+    setCollapsedHeaderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  // F-02: simpan urutan setelah drag & drop item
+  const persistReorder = async (orderedRows) => {
+    try {
+      await reorderItems(orderedRows.map((row, index) => ({ id: row.id, order: index })));
+      toast.success('Urutan baris BV tersimpan.');
+    } catch (err) {
+      toast.error(err.message || 'Gagal menyimpan urutan.');
+      refresh();
+    }
+  };
+
+  const handleRowDragStart = (event, item) => {
+    if (approvalLocked) {
+      event.preventDefault();
+      return;
+    }
+    setDraggedItemId(item.id);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', item.id);
+  };
+
+  const handleRowDragOver = (event, item) => {
+    if (!draggedItemId || draggedItemId === item.id) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    setDragOverItemId(item.id);
+  };
+
+  const handleRowDrop = async (event, targetItem, tableRows) => {
+    event.preventDefault();
+    const sourceId = draggedItemId || event.dataTransfer.getData('text/plain');
+    setDragOverItemId(null);
+    setDraggedItemId(null);
+    if (!sourceId || sourceId === targetItem.id) return;
+
+    const fromIndex = tableRows.findIndex((row) => row.id === sourceId);
+    const toIndex = tableRows.findIndex((row) => row.id === targetItem.id);
+    if (fromIndex === -1 || toIndex === -1) return;
+
+    const nextRows = [...tableRows];
+    const [moved] = nextRows.splice(fromIndex, 1);
+    nextRows.splice(toIndex, 0, moved);
+    await persistReorder(nextRows);
+  };
+
+  const handleRowDragEnd = () => {
+    setDraggedItemId(null);
+    setDragOverItemId(null);
+  };
+
+  // ===== Drag & drop antar-group (item pindah group) =====
+  // Item yang di-drop pada group lain akan dipindah ke group tersebut, lalu
+  // urutan group tujuan disimpan. Bila item sudah ter-link ke RAB, backend
+  // ikut menyinkronkan groupId & order RAB-nya.
+  const handleRowDropToGroup = async (event, targetGroupId, targetRows) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const sourceId = draggedItemId || event.dataTransfer.getData('text/plain');
+    setDragOverItemId(null);
+    setDraggedItemId(null);
+    if (!sourceId) return;
+
+    const sourceItem = bvItems.find((row) => row.id === sourceId);
+    if (!sourceItem) return;
+
+    const currentGroupId = sourceItem.groupId || null;
+    const nextGroupId = targetGroupId === 'none' ? null : targetGroupId;
+    if (currentGroupId === nextGroupId) return;
+
+    if (sourceItem.parentBvItemId) {
+      toast.error('Sub-item mengikuti induknya. Pindahkan baris induknya.');
+      return;
+    }
+
+    const movedCount = sourceItem.children?.length || 0;
+    if (movedCount > 0 && !window.confirm(
+      `"${sourceItem.name}" memiliki ${movedCount} sub-item. Seluruh sub-item ikut pindah. Lanjutkan?`
+    )) return;
+
+    const orderedIds = [
+      ...targetRows.filter((row) => row.id !== sourceId).map((row) => row.id),
+      sourceId,
+    ];
+
+    try {
+      await reorderItems([
+        { id: sourceId, order: orderedIds.length - 1, groupId: nextGroupId },
+        ...orderedIds.slice(0, -1).map((id, index) => ({ id, order: index, groupId: nextGroupId })),
+      ]);
+      toast.success('Baris BV dipindahkan ke group baru.');
+      refresh();
+    } catch (err) {
+      toast.error(err.message || 'Gagal memindahkan baris BV.');
+      refresh();
+    }
+  };
+
+  // ===== Drag & drop group =====
+  const handleGroupDragStart = (event, group) => {
+    if (approvalLocked || group.id === 'none') {
+      event.preventDefault();
+      return;
+    }
+    setDraggedGroupId(group.id);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', `group:${group.id}`);
+  };
+
+  const handleGroupDragOver = (event, group) => {
+    if (!draggedGroupId || draggedGroupId === group.id || group.id === 'none') return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    setDragOverGroupId(group.id);
+  };
+
+  const handleGroupDrop = async (event, targetGroup, orderedGroups) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const sourceId = draggedGroupId;
+    setDragOverGroupId(null);
+    setDraggedGroupId(null);
+    if (!sourceId || sourceId === targetGroup.id) return;
+
+    const editable = orderedGroups.filter((group) => group.id !== 'none');
+    const fromIndex = editable.findIndex((group) => group.id === sourceId);
+    const toIndex = editable.findIndex((group) => group.id === targetGroup.id);
+    if (fromIndex === -1 || toIndex === -1) return;
+
+    const nextGroups = [...editable];
+    const [moved] = nextGroups.splice(fromIndex, 1);
+    nextGroups.splice(toIndex, 0, moved);
+
+    try {
+      await reorderGroups(nextGroups.map((group, index) => ({ id: group.id, order: index })));
+      setGroups((prev) => {
+        const byId = new Map(nextGroups.map((group, index) => [group.id, { ...group, order: index }]));
+        return prev.map((group) => byId.get(group.id) || group);
+      });
+      toast.success('Urutan group tersimpan.');
+    } catch (err) {
+      toast.error(err.message || 'Gagal menyimpan urutan group.');
+    }
+  };
+
+  const handleGroupDragEnd = () => {
+    setDraggedGroupId(null);
+    setDragOverGroupId(null);
+  };
+
+  // Duplikasi satu group beserta sub-group, seluruh baris BV, dan rinciannya.
+  const handleCloneGroup = async (group) => {
+    if (!group || group.id === 'none') return;
+    const totalRows = (bvByGroup[group.id] || []).length
+      + (group.children || []).reduce((sum, sg) => sum + (bvByGroup[sg.id] || []).length, 0);
+    if (!window.confirm(
+      `Duplikasi group "${group.name}" beserta ${totalRows} baris BV dan rinciannya?\n\nHasil duplikat belum ter-link ke RAB.`
+    )) return;
+
+    await runRabAction('Menduplikasi group...', async () => {
+      try {
+        await cloneGroup(group.id);
+        await fetchGroups();
+        toast.success('Group berhasil diduplikasi.');
+      } catch (err) {
+        toast.error(err.message || 'Gagal menduplikasi group.');
+      }
+    });
+  };
+
   // SESUAI REQUEST: Disesuaikan dengan struktur tableHeader yang diberikan
   const renderTableHeader = (itemsInTable = []) => {
     const tableItemIds = getAllIdsFromTable(itemsInTable);
@@ -1246,7 +1453,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     return (
     <thead>
       <tr>
-        <th rowSpan={2} style={{ width: 40, textAlign: 'center', verticalAlign: 'middle' }}>
+        <th rowSpan={2} style={{ textAlign: 'center', verticalAlign: 'middle' }}>
           <input
             type="checkbox"
             onChange={() => handleToggleCheckAll(itemsInTable)}
@@ -1290,6 +1497,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
       const no = it.isHeaderOnly ? counterObj.n++ : it.parentBvItemId ? "" : counterObj.n++;
       const isChild = !!it.parentBvItemId;
       const isChecked = checkedIds.includes(it.id);
+      const isCollapsed = collapsedHeaderIds.has(it.id);
       const hasSingleBreakdown = it.breakdowns && it.breakdowns.length === 1;
       const b0 = hasSingleBreakdown ? it.breakdowns[0] : null;
       const statusLabel = it.linkStatus === 'SUDAH_DILINK'
@@ -1323,7 +1531,18 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
 
       return (
         <React.Fragment key={it.id}>
-          <tr className={it.isHeaderOnly ? styles.headerRow : ''}>
+          <tr
+            className={[
+              it.isHeaderOnly ? styles.headerRow : '',
+              draggedItemId === it.id ? styles.rowDragging : '',
+              dragOverItemId === it.id ? styles.rowDragOver : '',
+            ].filter(Boolean).join(' ')}
+            draggable={!approvalLocked}
+            onDragStart={(e) => handleRowDragStart(e, it)}
+            onDragOver={(e) => handleRowDragOver(e, it)}
+            onDrop={(e) => handleRowDrop(e, it, items)}
+            onDragEnd={handleRowDragEnd}
+          >
             <td>
               <input
                 type="checkbox"
@@ -1332,9 +1551,31 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                 onChange={() => handleToggleCheck(it.id)}
               />
             </td>
-            <td>{no}</td>
+            <td className={styles.dragCell} title={approvalLocked ? '' : 'Tahan & geser untuk mengubah urutan'}>
+              <span aria-hidden="true">⠿ </span>{no}
+            </td>
             <td className={styles.jobDescriptionCell} style={{ paddingLeft: isChild ? 18 : 6 }}>
-              {isChild ? '-- ' : ''}{it.name}
+              {isChild ? (
+                <span className={styles.childBranchPrefix} aria-hidden="true">└─ </span>
+              ) : (
+                ''
+              )}
+              {it.isHeaderOnly && it.children && it.children.length > 0 && (
+                <button
+                  type="button"
+                  className={styles.subgroupToggleBtn}
+                  title={isCollapsed ? 'Buka rincian sub-group' : 'Ciutkan rincian sub-group'}
+                  aria-expanded={!isCollapsed}
+                  onClick={() => toggleHeaderCollapse(it.id)}
+                  onDragStart={(e) => e.stopPropagation()}
+                >
+                  {isCollapsed ? '▶' : '▼'}
+                </button>
+              )}
+              {it.name}
+              {it.isHeaderOnly && it.children && it.children.length > 0 && (
+                <span style={{ fontSize: 10, color: '#8b8577', marginLeft: 6 }}>({it.children.length} item)</span>
+              )}
             </td>
             <td>
               {categoryLabel && (
@@ -1449,8 +1690,8 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             it.breakdowns.map((b, bi) => (
               <tr key={b.id || `${it.id}-breakdown-${bi}`} className={styles.subrow}>
                 <td></td>
-                <td></td>
-                <td className="left"></td>
+                <td className={styles.dragCell}></td>
+                <td className={styles.subrowDetailCell}></td>
                 <td></td>
                 <td></td>
                 <td colSpan={2}></td>
@@ -1471,7 +1712,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             ))
           )}
 
-          {it.children && renderItemRows(it.children, counterObj)}
+          {it.children && !isCollapsed && renderItemRows(it.children, counterObj)}
         </React.Fragment>
       );
     });
@@ -1568,7 +1809,10 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     }
   };
   const sortedGroups = [...groups].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const visibleGroups = sortedGroups.filter(g => {
+  const groupsWithDetachedBv = bvByGroup.none?.length > 0
+    ? [...sortedGroups, { id: 'none', name: 'BV Tanpa Group (Terlepas dari RAB)', children: [], order: Number.MAX_SAFE_INTEGER }]
+    : sortedGroups;
+  const visibleGroups = groupsWithDetachedBv.filter(g => {
     if (activeFilter === ALL_CATEGORY_FILTER) return true;
     return bvByGroup[g.id]?.length > 0;
   });
@@ -1700,7 +1944,9 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             onChange={(e) => {
               setExpandedGroupIds(new Set());
               setSelectedProjectId(e.target.value);
-              setApprovalLocked(true);
+              // Saat UI approval dimatikan, jangan pernah mengunci BV.
+              // Kalau dikunci di sini, tidak ada komponen yang membukanya lagi.
+              setApprovalLocked(BV_RAB_APPROVAL_UI_ENABLED);
               onProjectChange?.(e.target.value || null);
             }}
           />
@@ -1780,6 +2026,9 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             <strong>{checkedIds.length}</strong> item terpilih
           </span>
           <div className={styles.bulkActions} aria-disabled={approvalLocked} style={approvalLocked ? { pointerEvents: 'none', opacity: 0.5 } : undefined}>
+            <button type="button" className={styles.btnSubtle} disabled={approvalLocked} onClick={handleBulkClone} title="Duplikasi item terpilih beserta rinciannya">
+              <Copy size={15} /> Duplikasi
+            </button>
             <button type="button" className={styles.btnDanger} disabled={approvalLocked} onClick={handleBulkDelete}>
               <Trash2 size={15} /> Hapus
             </button>
@@ -1826,12 +2075,25 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
               const isExpanded = expandedGroupIds.has(g.id);
 
               return (
-                <div key={g.id} className={`${styles.groupBlock} ${isExpanded ? styles.groupBlockExpanded : ''}`}>
+                <div
+                  key={g.id}
+                  className={[
+                    styles.groupBlock,
+                    isExpanded ? styles.groupBlockExpanded : '',
+                    draggedGroupId === g.id ? styles.groupDragging : '',
+                    dragOverGroupId === g.id ? styles.groupDragOver : '',
+                  ].filter(Boolean).join(' ')}
+                >
                   <div
                     className={styles.groupHead}
                     role="button"
                     tabIndex={0}
                     aria-expanded={isExpanded}
+                    draggable={!approvalLocked && g.id !== 'none'}
+                    onDragStart={(e) => handleGroupDragStart(e, g)}
+                    onDragOver={(e) => handleGroupDragOver(e, g)}
+                    onDrop={(e) => handleGroupDrop(e, g, visibleGroups)}
+                    onDragEnd={handleGroupDragEnd}
                     onClick={() => toggleGroup(g.id)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
@@ -1846,15 +2108,22 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                       <span>{g.name}</span>
                     </div>
                     <div className={styles.groupActions} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} aria-disabled={approvalLocked} style={approvalLocked ? { pointerEvents: 'none', opacity: 0.5 } : undefined}>
-                      <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenAddBv(g.id, null)} title="Tambah Baris">
+                      <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenAddBv(g.id === 'none' ? null : g.id, null)} title={g.id === 'none' ? 'Tambah Baris (unassigned)' : 'Tambah Baris'}>
                         <Plus size={14} /> Baris
                       </button>
-                      <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenEditGroup(g)} title="Edit">
-                        <Pencil size={14} />
-                      </button>
-                      <button type="button" className={[styles.btnSmall, styles.btnDanger].join(' ')} disabled={approvalLocked} onClick={() => handleDeleteGroup(g.id)} title="Hapus">
-                        <Trash2 size={14} />
-                      </button>
+                      {g.id !== 'none' && (
+                        <>
+                          <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenEditGroup(g)} title="Edit">
+                            <Pencil size={14} />
+                          </button>
+                          <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleCloneGroup(g)} title="Duplikasi group beserta seluruh barisnya">
+                            <Copy size={14} />
+                          </button>
+                          <button type="button" className={[styles.btnSmall, styles.btnDanger].join(' ')} disabled={approvalLocked} onClick={() => handleDeleteGroup(g.id)} title="Hapus">
+                            <Trash2 size={14} />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -1880,21 +2149,35 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                           </div>
                         </div>
                         {subGroupItems.length > 0 ? (
-                          <div className={styles.tableWrap}>
+                          <div
+                            className={styles.tableWrap}
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={(e) => handleRowDropToGroup(e, sg.id, subGroupItems)}
+                          >
                             <table className={styles.bvTable}>
                               {renderTableHeader(subGroupItems)}
                               <tbody>{renderItemRows(subGroupItems, counter)}</tbody>
                             </table>
                           </div>
                         ) : (
-                          <p className={styles.subgroupEmpty}>Belum ada baris pekerjaan di sub-group ini.</p>
+                          <p
+                            className={styles.subgroupEmpty}
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={(e) => handleRowDropToGroup(e, sg.id, [])}
+                          >
+                            Belum ada baris pekerjaan di sub-group ini. Lepas baris di sini untuk memindahkan.
+                          </p>
                         )}
                       </React.Fragment>
                     );
                   })}
 
                   {groupItems.length > 0 && (
-                    <div className={styles.tableWrap}>
+                    <div
+                      className={styles.tableWrap}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => handleRowDropToGroup(e, g.id, groupItems)}
+                    >
                       <table className={styles.bvTable}>
                         {renderTableHeader(groupItems)}
                         <tbody>{renderItemRows(groupItems, counter)}</tbody>
@@ -1902,8 +2185,12 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                     </div>
                   )}
                   {groupItems.length === 0 && (!g.children || g.children.length === 0) && (
-                    <div className={styles.groupEmpty}>
-                      <span>Belum ada baris pekerjaan di group ini.</span>
+                    <div
+                      className={styles.groupEmpty}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => handleRowDropToGroup(e, g.id, [])}
+                    >
+                      <span>Belum ada baris pekerjaan di group ini. Lepas baris di sini untuk memindahkan.</span>
                       <button type="button" className={styles.btnPrimary} onClick={() => handleOpenAddBv(g.id, null)}>
                         <Plus size={14} /> Tambah Baris
                       </button>

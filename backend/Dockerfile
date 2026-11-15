@@ -8,6 +8,10 @@ FROM base AS deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
 COPY prisma ./prisma/
+# Puppeteer dipakai hanya oleh scripts/ (PDF offline), bukan runtime server.
+# Lewati download Chromium (~150-200MB) saat build image.
+ENV PUPPETEER_SKIP_DOWNLOAD=true
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
 RUN npm ci
 
 # Stage 2: Builder

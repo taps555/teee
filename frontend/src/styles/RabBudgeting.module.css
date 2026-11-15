@@ -1027,6 +1027,27 @@
   color: var(--rab-gold-bright);
 }
 
+/* Modal komponen */
+.rab-modal:has(.rab-komp-table) {
+  width: min(1120px, calc(100vw - 40px));
+}
+.rab-modal:has(.rab-komp-table) .rab-ahsp-box {
+  overflow-x: auto;
+}
+.rab-modal:has(.rab-komp-table) .rab-komp-table {
+  min-width: 900px;
+}
+.rab-modal:has(.rab-komp-table) .rab-komp-table th,
+.rab-modal:has(.rab-komp-table) .rab-komp-table td {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.rab-modal:has(.rab-komp-table) .rab-komp-table input,
+.rab-modal:has(.rab-komp-table) .rab-komp-table select {
+  min-width: 0;
+  font-size: 13px;
+}
+
 /* =========================================================
    RESPONSIVE
 ========================================================= */
