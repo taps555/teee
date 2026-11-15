@@ -4,9 +4,51 @@ const express = require('express');
 const prisma = require('../lib/prisma');
 const { calculateJobPrice } = require('../services/calculateService');
 const { computeNextAhspReference, resolveGroupTitle } = require('../services/hspkCodeService');
-const { verifyToken } = require('../middleware/auth');
+const { verifyToken, authorizeRoles } = require('../middleware/auth');
+const { writeActivityLog } = require('../services/activityLogService');
 
 const router = express.Router();
+const HSPK_WRITE_ROLES = ['OWNER', 'ADMIN', 'PERENCANA'];
+const HSPK_DELETE_ROLES = ['OWNER', 'ADMIN'];
+
+function hasValidComponent(component) {
+  const coefficient = Number(component?.coefficient);
+  const unitPrice = component?.unitPrice == null ? 0 : Number(component.unitPrice);
+  return Boolean(
+    component?.priceItemId
+    && ['BAHAN', 'UPAH', 'ALAT'].includes(component?.section)
+    && Number.isFinite(coefficient)
+    && coefficient > 0
+    && Number.isFinite(unitPrice)
+    && unitPrice >= 0
+  );
+}
+
+async function validateComponents(components) {
+  if (!Array.isArray(components)) throw new TypeError('Komponen HSPK wajib berupa array.');
+  const seen = new Set();
+  for (const component of components) {
+    if (!hasValidComponent(component)) throw new TypeError('Komponen HSPK tidak valid. Koefisien harus lebih besar dari 0 dan harga tidak negatif.');
+    const key = `${component.section}:${component.priceItemId}`;
+    if (seen.has(key)) throw new TypeError(`Komponen HSPK ganda: ${key}.`);
+    seen.add(key);
+  }
+  const priceIds = [...new Set(components.map((component) => component.priceItemId))];
+  const rows = await prisma.priceItem.findMany({ where: { id: { in: priceIds } }, select: { id: true, type: true, unit: true, name: true } });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  for (const component of components) {
+    const price = byId.get(component.priceItemId);
+    if (!price) throw new TypeError(`Master komponen tidak ditemukan: ${component.priceItemId}.`);
+    if (price.type !== component.section) throw new TypeError(`Jenis master ${price.name} tidak cocok dengan section ${component.section}.`);
+  }
+}
+
+function audit(req, statusCode, responseBody) {
+  return writeActivityLog(prisma, req, { statusCode, responseBody }).catch((error) => {
+    console.error('HSPK audit log gagal:', error.message);
+    return null;
+  });
+}
 
 /** GET /api/jobs?period=2026&q=beton&category=...&workCategoryId=... */
 router.get('/jobs', async (req, res) => {
@@ -45,9 +87,10 @@ router.get('/jobs', async (req, res) => {
   // menghitung jumlah halaman; tanpa pagination semua ribuan baris ter-load.
   const size = Math.min(Math.max(parseInt(pageSize, 10) || 30, 1), 200);
   const pageNum = Math.max(parseInt(page, 10) || 1, 1);
-  const total = await prisma.jobType.count({ where });
+  const activeWhere = { ...where, isActive: true };
+  const total = await prisma.jobType.count({ where: activeWhere });
   const jobs = await prisma.jobType.findMany({
-    where,
+    where: activeWhere,
     orderBy: [{ category: 'asc' }, { name: 'asc' }],
     skip: (pageNum - 1) * size,
     take: size,
@@ -188,7 +231,7 @@ router.get('/price-items', async (req, res) => {
 
 
 /** POST /jobs — tambah item HSPK dari web */
-router.post('/jobs', verifyToken, async (req, res) => {
+router.post('/jobs', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES), async (req, res) => {
   try {
     const { name, paymentUnit, category, reference, period, grade, workCategoryId, components = [] } = req.body;
     const parsedPeriod = Number(period);
@@ -206,19 +249,17 @@ router.post('/jobs', verifyToken, async (req, res) => {
     if (!resolvedWorkCategoryId) return res.status(400).json({ error: 'Kategori pekerjaan wajib dipilih.' });
     const categoryRow = await prisma.workCategory.findUnique({ where: { id: resolvedWorkCategoryId }, select: { id: true, isActive: true } });
     if (!categoryRow?.isActive) return res.status(400).json({ error: 'Kategori pekerjaan tidak aktif atau tidak ditemukan.' });
-    if (!Array.isArray(components)) return res.status(400).json({ error: 'Komponen HSPK wajib berupa array.' });
-    for (const component of components) {
-      const coefficient = Number(component?.coefficient);
-      if (!component?.priceItemId || !['BAHAN', 'UPAH', 'ALAT'].includes(component?.section) || !Number.isFinite(coefficient) || coefficient < 0) {
-        return res.status(400).json({ error: 'Komponen HSPK tidak valid.' });
-      }
-    }
+    await validateComponents(components);
+    const priceIds = [...new Set(components.map((component) => component.priceItemId))];
     const created = await prisma.jobType.create({
       data: { name: name.trim(), paymentUnit: paymentUnit.trim(), category: category || null, reference: reference || null, period: parsedPeriod, grade: grade || null, workCategoryId: resolvedWorkCategoryId, discipline: null,        components: { create: components.map((component) => ({ priceItemId: component.priceItemId, section: component.section, coefficient: Number(component.coefficient), unitPrice: component.unitPrice != null ? Number(component.unitPrice) : undefined })) } },
       include: { components: { include: { priceItem: true } } },
     });
-    res.status(201).json({ message: 'Item HSPK berhasil ditambahkan.', data: created });
+    const response = { message: 'Item HSPK berhasil ditambahkan.', data: created };
+    await audit(req, 201, response);
+    res.status(201).json(response);
   } catch (error) {
+    if (error instanceof TypeError) return res.status(400).json({ error: error.message });
     if (error.code === 'P2002') return res.status(409).json({ error: 'Item HSPK dengan identitas yang sama sudah ada.' });
     console.error('Error Create Job:', error);
     res.status(500).json({ error: 'Terjadi kesalahan saat menambah item HSPK.' });
@@ -226,10 +267,10 @@ router.post('/jobs', verifyToken, async (req, res) => {
 });
 
 /** PUT /jobs/:id — Update Pekerjaan dan Replace Komponennya */
-router.put('/jobs/:id', verifyToken, async (req, res) => {
+router.put('/jobs/:id', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES), async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, paymentUnit, category, reference, period, components } = req.body;
+    const { name, paymentUnit, category, reference, period, grade, workCategoryId, components } = req.body;
     if (!String(name || '').trim() || !String(paymentUnit || '').trim()) {
       return res.status(400).json({ error: 'Nama pekerjaan dan satuan wajib diisi.' });
     }
@@ -237,18 +278,7 @@ router.put('/jobs/:id', verifyToken, async (req, res) => {
     if (!Number.isInteger(parsedPeriod) || parsedPeriod < 2000 || parsedPeriod > 2100) {
       return res.status(400).json({ error: 'Periode harus berupa tahun yang valid.' });
     }
-    if (!Array.isArray(components)) {
-      return res.status(400).json({ error: 'Komponen HSPK wajib berupa array.' });
-    }
-    for (const component of components) {
-      const coefficient = Number(component?.coefficient);
-      if (!component?.priceItemId || !['BAHAN', 'UPAH', 'ALAT'].includes(component?.section)) {
-        return res.status(400).json({ error: 'Setiap komponen wajib memiliki master item dan jenis yang valid.' });
-      }
-      if (!Number.isFinite(coefficient) || coefficient < 0) {
-        return res.status(400).json({ error: 'Koefisien komponen harus berupa angka tidak negatif.' });
-      }
-    }
+    await validateComponents(components);
     const existingJob = await prisma.jobType.findUnique({ where: { id } });
     if (!existingJob) return res.status(404).json({ error: 'Jenis pekerjaan tidak ditemukan.' });
 
@@ -262,6 +292,8 @@ router.put('/jobs/:id', verifyToken, async (req, res) => {
         category,
         reference,
         period: parsedPeriod,
+        grade: grade || null,
+        ...(workCategoryId !== undefined ? { workCategoryId: workCategoryId || null } : {}),
         components: {
           deleteMany: {}, // Hapus komponen lama
           create: components?.map(comp => ({ // Insert ulang berdasarkan form
@@ -274,8 +306,11 @@ router.put('/jobs/:id', verifyToken, async (req, res) => {
       }
     });
 
-    res.json({ message: 'Pekerjaan berhasil diperbarui', data: updatedJob });
+    const response = { message: 'Pekerjaan berhasil diperbarui', data: updatedJob };
+    await audit(req, 200, response);
+    res.json(response);
   } catch (error) {
+    if (error instanceof TypeError) return res.status(400).json({ error: error.message });
     if (error.code === 'P2002') {
       return res.status(400).json({ error: 'Konflik! Kombinasi nama, satuan, dan tahun bentrok dengan pekerjaan lain.' });
     }
@@ -289,24 +324,17 @@ router.put('/jobs/:id', verifyToken, async (req, res) => {
 // ==========================================
 
 /** DELETE /jobs/:id — Hapus Jenis Pekerjaan beserta komponennya */
-router.delete('/jobs/:id', verifyToken, async (req, res) => {
+router.delete('/jobs/:id', verifyToken, authorizeRoles(...HSPK_DELETE_ROLES), async (req, res) => {
   try {
     const { id } = req.params;
-
-    // Karena skema Prisma kamu menggunakan relasi onDelete: Cascade pada JobComponent,
-    // menghapus JobType otomatis akan membersihkan isi JobComponent tanpa sisa.
-    await prisma.jobType.delete({
-      where: { id }
-    });
-
-    res.json({ message: 'Pekerjaan beserta rinciannya berhasil dihapus.' });
+    const existing = await prisma.jobType.findUnique({ where: { id }, include: { _count: { select: { bvItems: true } } } });
+    if (!existing) return res.status(404).json({ error: 'Gagal menonaktifkan: Pekerjaan tidak ditemukan.' });
+    const updated = await prisma.jobType.update({ where: { id }, data: { isActive: false } });
+    await audit(req, 200, updated);
+    return res.json({ message: 'Pekerjaan dinonaktifkan. Data BV/RAB lama tetap aman.', data: updated });
   } catch (error) {
-    // P2025: Record to delete does not exist
-    if (error.code === 'P2025') {
-      return res.status(404).json({ error: 'Gagal menghapus: Pekerjaan tidak ditemukan.' });
-    }
-    console.error('Error Delete Job:', error);
-    res.status(500).json({ error: 'Terjadi kesalahan pada server saat menghapus data.' });
+    console.error('Error Archive Job:', error);
+    return res.status(500).json({ error: 'Terjadi kesalahan saat menonaktifkan data.' });
   }
 });
 

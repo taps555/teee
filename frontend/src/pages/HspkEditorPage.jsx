@@ -213,6 +213,8 @@ function HspkEditorPage() {
         category: detail.category,
         reference: detail.reference,
         period: Number(detail.period),
+        grade: detail.grade || null,
+        workCategoryId: categoryId || null,
         components: detail.components.map(({ priceItemId, section, coefficient, unitPrice }) => ({
           priceItemId,
           section,
