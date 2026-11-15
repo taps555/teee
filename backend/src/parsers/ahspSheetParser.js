@@ -59,6 +59,16 @@ function extractPaymentUnit(name) {
   return m ? m[2] : null;
 }
 
+const PAYMENT_UNIT = /^(m'|m1|m2|m3|m|kg|ls|unit|buah|titik|oh|batang|zak|lembar|liter|ton|set|bh|psg|ttk|lbr|blek|pack|ha|tgl|btg)$/i;
+
+function extractPaymentUnitFromRow(row, nameIndex) {
+  for (let index = nameIndex + 1; index < row.length; index += 1) {
+    const value = cellStr(row[index]);
+    if (PAYMENT_UNIT.test(value)) return value;
+  }
+  return null;
+}
+
 function toNumber(cell) {
   if (cell === "" || cell == null) return null;
   const cleaned = String(cell).replace(/[^\d.-]/g, "");
@@ -177,7 +187,9 @@ function parseAhspSheet(sheet, sheetName) {
 
       currentJob = {
         name: namaPekerjaan || `${sheetName} (perlu ditinjau)`,
-        paymentUnit: extractPaymentUnit(namaPekerjaan),
+        paymentUnit:
+          extractPaymentUnit(namaPekerjaan) ||
+          extractPaymentUnitFromRow(row, idx + 1),
         category: sheetName,
         reference: kodePekerjaan !== "" ? kodePekerjaan : null,
         overhead: 0.1,
@@ -336,12 +348,16 @@ function parseAhspSheet(sheet, sheetName) {
  */
 function looksLikeAhspSheet(sheet) {
   const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
-  for (let i = 0; i < Math.min(rows.length, 60); i++) {
+  let sawJob = false;
+  for (let i = 0; i < Math.min(rows.length, 200); i++) {
     const row = rows[i];
-    if (isJobHeaderRow(row)) return true;
+    if (isJobHeaderRow(row)) sawJob = true;
     if (sectionFromRow(row)) return true;
+    if (detectItemHeaderMap(row)) return true;
   }
-  return false;
+  // Daftar harga pekerjaan dapat memiliki nomor bertingkat, tetapi tidak
+  // memiliki section/component AHSP. Jangan salah memasukkannya sebagai job.
+  return sawJob && rows.some((row) => /tenaga kerja|bahan|peralatan/i.test(row.map(cellStr).join(" ")));
 }
 
 module.exports = { parseAhspSheet, looksLikeAhspSheet };
