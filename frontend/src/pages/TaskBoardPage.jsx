@@ -266,6 +266,18 @@ const TaskBoardPage = () => {
     }
   };
 
+  // Delete Master Category
+  const handleDeleteCategory = async (catId) => {
+    try {
+      await taskService.deleteCategory(catId);
+      setCategories((prev) => prev.filter((c) => c.id !== catId));
+      fetchTasks();
+      toast.success('Kategori berhasil dihapus!');
+    } catch (err) {
+      toast.error(err?.message || 'Gagal menghapus kategori');
+    }
+  };
+
   return (
     <div className="flex flex-col h-full bg-[#0c0b09] overflow-hidden">
       <Header />
@@ -494,6 +506,7 @@ const TaskBoardPage = () => {
         categories={categories}
         currentUserId={currentUserId}
         defaultStatus={modalDefaultStatus}
+        onDeleteCategory={handleDeleteCategory}
       />
     </div>
   );

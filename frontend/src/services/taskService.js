@@ -89,4 +89,14 @@ export const taskService = {
     const res = await fetchAPI('/tasks/categories');
     return res?.data || [];
   },
+
+  /**
+   * Menghapus master kategori tugas
+   */
+  async deleteCategory(id) {
+    const res = await fetchAPI(`/tasks/categories/${id}`, {
+      method: 'DELETE',
+    });
+    return res;
+  },
 };

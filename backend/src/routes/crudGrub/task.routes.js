@@ -118,6 +118,36 @@ router.get("/tasks/categories", verifyToken, async (req, res) => {
 });
 
 /**
+ * DELETE /api/tasks/categories/:id
+ * Menghapus kategori tugas dari master
+ */
+router.delete("/tasks/categories/:id", verifyToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const existing = await prisma.taskCategory.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: "Kategori tidak ditemukan." });
+    }
+
+    // Lepaskan referensi categoryId pada tugas-tugas yang menggunakannya
+    await prisma.taskItem.updateMany({
+      where: { categoryId: id },
+      data: { categoryId: null },
+    });
+
+    await prisma.taskCategory.delete({
+      where: { id },
+    });
+
+    res.json({ message: "Kategori berhasil dihapus!" });
+  } catch (error) {
+    console.error("Delete Task Category Error:", error);
+    res.status(500).json({ error: "Gagal menghapus kategori." });
+  }
+});
+
+/**
  * GET /api/tasks
  * Mengambil semua task dengan filter fleksibel (scope=my, projectId, priority, status, search, categoryId)
  */

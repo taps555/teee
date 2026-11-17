@@ -35,6 +35,7 @@ const TaskModal = ({
   categories = [],
   currentUserId = null,
   defaultStatus = 'TODO',
+  onDeleteCategory = null,
 }) => {
   const [formData, setFormData] = useState({
     title: '',
@@ -286,7 +287,7 @@ const TaskModal = ({
                 )}
               </div>
 
-              <div className="relative">
+              <div className="relative flex items-center">
                 <input
                   type="text"
                   value={categoryInput}
@@ -296,20 +297,36 @@ const TaskModal = ({
                   }}
                   onFocus={() => setIsCategoryDropdownOpen(true)}
                   placeholder="Pilih atau ketik kategori baru..."
-                  className="w-full bg-[#0d0c0a] border border-[#333] rounded-xl pl-3 pr-8 py-2.5 text-white placeholder-[#555] focus:outline-none focus:border-[#d4af37] focus:ring-1 focus:ring-[#d4af37] transition-all text-sm"
+                  className="w-full bg-[#0d0c0a] border border-[#333] rounded-xl pl-3 pr-16 py-2.5 text-white placeholder-[#555] focus:outline-none focus:border-[#d4af37] focus:ring-1 focus:ring-[#d4af37] transition-all text-sm"
                 />
-                <button
-                  type="button"
-                  onClick={() => setIsCategoryDropdownOpen((prev) => !prev)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#777] hover:text-white transition-colors"
-                >
-                  <ChevronDown
-                    size={16}
-                    className={`transition-transform duration-200 ${
-                      isCategoryDropdownOpen ? 'rotate-180 text-[#d4af37]' : ''
-                    }`}
-                  />
-                </button>
+                <div className="absolute right-2.5 flex items-center gap-1">
+                  {categoryInput && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCategoryInput('');
+                        setFormData((prev) => ({ ...prev, categoryId: 'none' }));
+                      }}
+                      title="Hapus Kategori Pekerjaan"
+                      className="p-1 rounded-md text-[#888] hover:text-red-400 hover:bg-white/10 transition-colors"
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsCategoryDropdownOpen((prev) => !prev)}
+                    className="p-1 rounded-md text-[#777] hover:text-white transition-colors"
+                  >
+                    <ChevronDown
+                      size={16}
+                      className={`transition-transform duration-200 ${
+                        isCategoryDropdownOpen ? 'rotate-180 text-[#d4af37]' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
 
               {/* Suggestions / Dropdown Pilihan Bebas */}
@@ -346,15 +363,14 @@ const TaskModal = ({
                         const isSelected =
                           categoryInput.trim().toLowerCase() === c.name.toLowerCase();
                         return (
-                          <button
+                          <div
                             key={c.id}
-                            type="button"
                             onClick={() => {
                               setCategoryInput(c.name);
                               setFormData((prev) => ({ ...prev, categoryId: c.id }));
                               setIsCategoryDropdownOpen(false);
                             }}
-                            className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between hover:bg-white/5 transition-colors ${
+                            className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between hover:bg-white/5 transition-colors cursor-pointer group/cat ${
                               isSelected ? 'bg-white/10 text-white font-semibold' : 'text-[#ccc]'
                             }`}
                           >
@@ -365,8 +381,29 @@ const TaskModal = ({
                               />
                               <span className="truncate">{c.name}</span>
                             </div>
-                            {isSelected && <Check size={14} className="text-[#d4af37] shrink-0" />}
-                          </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isSelected && <Check size={14} className="text-[#d4af37]" />}
+                              {onDeleteCategory && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (window.confirm(`Hapus kategori "${c.name}" dari daftar master?`)) {
+                                      onDeleteCategory(c.id);
+                                      if (categoryInput.toLowerCase() === c.name.toLowerCase()) {
+                                        setCategoryInput('');
+                                        setFormData((prev) => ({ ...prev, categoryId: 'none' }));
+                                      }
+                                    }
+                                  }}
+                                  title={`Hapus kategori "${c.name}" dari master`}
+                                  className="p-1 rounded text-[#666] hover:text-red-400 hover:bg-white/10 transition-colors opacity-0 group-hover/cat:opacity-100"
+                                >
+                                  <X size={13} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
                         );
                       })}
 
