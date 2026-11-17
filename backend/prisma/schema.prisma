@@ -1793,6 +1793,7 @@ model InvoiceOperasional {
 enum TaskStatus {
   TODO
   IN_PROGRESS
+  FOLLOW_UP
   DONE
 }
 

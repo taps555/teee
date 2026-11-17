@@ -1,5 +1,19 @@
-import React, { useState, useEffect } from 'react';
-import { X, Calendar, Clock, AlignLeft, Type, FolderKanban, User, Flag, Users, Tag } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  X,
+  Calendar,
+  Clock,
+  AlignLeft,
+  Type,
+  FolderKanban,
+  User,
+  Flag,
+  Users,
+  Tag,
+  ChevronDown,
+  Check,
+  Plus,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const ROLE_OPTIONS = [
@@ -21,6 +35,7 @@ const TaskModal = ({
   categories = [],
   currentUserId = null,
   defaultStatus = 'TODO',
+  onDeleteCategory = null,
 }) => {
   const [formData, setFormData] = useState({
     title: '',
@@ -33,7 +48,22 @@ const TaskModal = ({
     dueDate: '',
     dueTime: '',
   });
+  const [categoryInput, setCategoryInput] = useState('');
+  const [isCategoryDropdownOpen, setIsCategoryDropdownOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const categoryRef = useRef(null);
+
+  // Click-outside listener to close category dropdown
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (categoryRef.current && !categoryRef.current.contains(e.target)) {
+        setIsCategoryDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
@@ -53,6 +83,10 @@ const TaskModal = ({
           selection = `USER:${task.assigneeId}`;
         }
 
+        const existingCategoryName =
+          task.category?.name || categories.find((c) => c.id === task.categoryId)?.name || '';
+        setCategoryInput(existingCategoryName);
+
         setFormData({
           title: task.title || '',
           description: task.description || '',
@@ -65,6 +99,7 @@ const TaskModal = ({
           dueTime: dTime,
         });
       } else {
+        setCategoryInput('');
         setFormData({
           title: '',
           description: '',
@@ -77,8 +112,9 @@ const TaskModal = ({
           dueTime: '',
         });
       }
+      setIsCategoryDropdownOpen(false);
     }
-  }, [isOpen, task, currentUserId, defaultStatus]);
+  }, [isOpen, task, categories, currentUserId, defaultStatus]);
 
   if (!isOpen) return null;
 
@@ -110,6 +146,16 @@ const TaskModal = ({
       finalTargetRole = null;
     }
 
+    const trimmedCategory = categoryInput.trim();
+    const matchedCategory = categories.find(
+      (c) => c.name.toLowerCase() === trimmedCategory.toLowerCase()
+    );
+    const resolvedCatId = matchedCategory
+      ? matchedCategory.id
+      : formData.categoryId !== 'none'
+      ? formData.categoryId
+      : null;
+
     try {
       setIsSubmitting(true);
       await onSave({
@@ -119,7 +165,8 @@ const TaskModal = ({
         status: formData.status,
         priority: formData.priority,
         projectId: formData.projectId === 'none' ? null : formData.projectId,
-        categoryId: formData.categoryId === 'none' ? null : formData.categoryId,
+        categoryId: resolvedCatId,
+        categoryName: trimmedCategory || null,
         assigneeId: finalAssigneeId,
         targetRole: finalTargetRole,
         dueDate: finalDueDate,
@@ -220,23 +267,171 @@ const TaskModal = ({
 
           {/* Kolom Kategori & Prioritas (2 Kolom) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Kategori Tugas */}
-            <div>
-              <label className="flex items-center gap-2 text-xs font-semibold text-[#a89c85] uppercase tracking-wider mb-1.5">
-                <Tag size={14} className="text-[#d4af37]" /> Kategori Tugas
-              </label>
-              <select
-                value={formData.categoryId}
-                onChange={(e) => setFormData({ ...formData, categoryId: e.target.value })}
-                className="w-full bg-[#0d0c0a] border border-[#333] rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-[#d4af37] focus:ring-1 focus:ring-[#d4af37] transition-all text-sm truncate"
-              >
-                <option value="none">Tanpa Kategori</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+            {/* Kategori Tugas (Creatable Combobox / Free Input) */}
+            <div className="relative" ref={categoryRef}>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="flex items-center gap-2 text-xs font-semibold text-[#a89c85] uppercase tracking-wider">
+                  <Tag size={14} className="text-[#d4af37]" /> Kategori Pekerjaan
+                </label>
+                {categoryInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategoryInput('');
+                      setFormData((prev) => ({ ...prev, categoryId: 'none' }));
+                    }}
+                    className="text-[10px] text-[#888] hover:text-[#d4af37] transition-colors"
+                  >
+                    Kosongkan
+                  </button>
+                )}
+              </div>
+
+              <div className="relative flex items-center">
+                <input
+                  type="text"
+                  value={categoryInput}
+                  onChange={(e) => {
+                    setCategoryInput(e.target.value);
+                    setIsCategoryDropdownOpen(true);
+                  }}
+                  onFocus={() => setIsCategoryDropdownOpen(true)}
+                  placeholder="Pilih atau ketik kategori baru..."
+                  className="w-full bg-[#0d0c0a] border border-[#333] rounded-xl pl-3 pr-16 py-2.5 text-white placeholder-[#555] focus:outline-none focus:border-[#d4af37] focus:ring-1 focus:ring-[#d4af37] transition-all text-sm"
+                />
+                <div className="absolute right-2.5 flex items-center gap-1">
+                  {categoryInput && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCategoryInput('');
+                        setFormData((prev) => ({ ...prev, categoryId: 'none' }));
+                      }}
+                      title="Hapus Kategori Pekerjaan"
+                      className="p-1 rounded-md text-[#888] hover:text-red-400 hover:bg-white/10 transition-colors"
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsCategoryDropdownOpen((prev) => !prev)}
+                    className="p-1 rounded-md text-[#777] hover:text-white transition-colors"
+                  >
+                    <ChevronDown
+                      size={16}
+                      className={`transition-transform duration-200 ${
+                        isCategoryDropdownOpen ? 'rotate-180 text-[#d4af37]' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* Suggestions / Dropdown Pilihan Bebas */}
+              {isCategoryDropdownOpen && (
+                <div className="absolute left-0 right-0 mt-1 max-h-56 overflow-y-auto bg-[#181714] border border-[#38342a] rounded-xl shadow-2xl z-50 py-1 divide-y divide-[#26241e]">
+                  {/* Opsi Buat Kategori Baru jika ada teks input yang belum sama persis */}
+                  {categoryInput.trim() &&
+                    !categories.some(
+                      (c) => c.name.toLowerCase() === categoryInput.trim().toLowerCase()
+                    ) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCategoryDropdownOpen(false);
+                        }}
+                        className="w-full text-left px-3 py-2 text-xs flex items-center gap-2 text-[#d4af37] hover:bg-[#d4af37]/10 transition-colors font-medium"
+                      >
+                        <Plus size={14} className="shrink-0 text-[#d4af37]" />
+                        <span className="truncate">
+                          Gunakan kategori baru: <strong className="text-white font-semibold">"{categoryInput.trim()}"</strong>
+                        </span>
+                      </button>
+                    )}
+
+                  {/* List Kategori Terdaftar */}
+                  <div className="py-1">
+                    {categories
+                      .filter((c) =>
+                        categoryInput.trim()
+                          ? c.name.toLowerCase().includes(categoryInput.trim().toLowerCase())
+                          : true
+                      )
+                      .map((c) => {
+                        const isSelected =
+                          categoryInput.trim().toLowerCase() === c.name.toLowerCase();
+                        return (
+                          <div
+                            key={c.id}
+                            onClick={() => {
+                              setCategoryInput(c.name);
+                              setFormData((prev) => ({ ...prev, categoryId: c.id }));
+                              setIsCategoryDropdownOpen(false);
+                            }}
+                            className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between hover:bg-white/5 transition-colors cursor-pointer group/cat ${
+                              isSelected ? 'bg-white/10 text-white font-semibold' : 'text-[#ccc]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 truncate">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: c.color || '#d4af37' }}
+                              />
+                              <span className="truncate">{c.name}</span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isSelected && <Check size={14} className="text-[#d4af37]" />}
+                              {onDeleteCategory && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (window.confirm(`Hapus kategori "${c.name}" dari daftar master?`)) {
+                                      onDeleteCategory(c.id);
+                                      if (categoryInput.toLowerCase() === c.name.toLowerCase()) {
+                                        setCategoryInput('');
+                                        setFormData((prev) => ({ ...prev, categoryId: 'none' }));
+                                      }
+                                    }
+                                  }}
+                                  title={`Hapus kategori "${c.name}" dari master`}
+                                  className="p-1 rounded text-[#666] hover:text-red-400 hover:bg-white/10 transition-colors opacity-0 group-hover/cat:opacity-100"
+                                >
+                                  <X size={13} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                    {categories.filter((c) =>
+                      categoryInput.trim()
+                        ? c.name.toLowerCase().includes(categoryInput.trim().toLowerCase())
+                        : true
+                    ).length === 0 && !categoryInput.trim() && (
+                      <p className="px-3 py-2 text-xs text-[#666]">Belum ada kategori tersimpan.</p>
+                    )}
+                  </div>
+
+                  {/* Opsi Tanpa Kategori */}
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategoryInput('');
+                        setFormData((prev) => ({ ...prev, categoryId: 'none' }));
+                        setIsCategoryDropdownOpen(false);
+                      }}
+                      className="w-full text-left px-3 py-1.5 text-xs text-[#888] hover:text-white hover:bg-white/5 transition-colors"
+                    >
+                      Tanpa Kategori
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Prioritas */}
@@ -269,6 +464,7 @@ const TaskModal = ({
             >
               <option value="TODO">Belum Dikerjakan</option>
               <option value="IN_PROGRESS">Sedang Dikerjakan</option>
+              <option value="FOLLOW_UP">Follow Up</option>
               <option value="DONE">Selesai</option>
             </select>
           </div>
