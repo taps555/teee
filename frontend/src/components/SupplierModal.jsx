@@ -72,6 +72,11 @@ const SupplierModal = ({ onClose, onSuccess, isInline, masterMode = 'supplier' }
   const [itemLimit, setItemLimit] = useState(10);
   const [itemPage, setItemPage] = useState(1);
 
+  // -- IMPORT EXCEL --
+  const [importingSupplier, setImportingSupplier] = useState(false);
+  const [importingItem, setImportingItem] = useState(false);
+  const [importResult, setImportResult] = useState(null);
+
   const [loading, setLoading] = useState(false);
 
   // -- JASA MODE (Unchanged) --
@@ -190,7 +195,7 @@ const SupplierModal = ({ onClose, onSuccess, isInline, masterMode = 'supplier' }
       };
 
       if (editingItem) {
-        await poService.updateSupplierItem(editingItem.id, payload);
+        await poService.updateSupplierItem(editingItem.id, { ...payload, supplierId: itemForm.supplierId || undefined });
         toast.success('Item diupdate');
       } else {
         await poService.createSupplierItem(payload);
@@ -216,6 +221,69 @@ const SupplierModal = ({ onClose, onSuccess, isInline, masterMode = 'supplier' }
       fetchSupplierItems();
     } catch(err) {
       toast.error(err?.message || "Gagal menghapus item");
+    }
+  };
+
+  // -- IMPORT EXCEL --
+  const downloadBlob = (blob, filename) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const showImportResult = (result, label) => {
+    setImportResult({ ...result, label });
+    toast.success(`${result.created} ${label} berhasil ditambahkan${result.skippedCount ? `, ${result.skippedCount} dilewati` : ''}`);
+  };
+
+  const handleImportSupplierFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportingSupplier(true);
+    try {
+      const result = await poService.importSuppliersExcel(file);
+      showImportResult(result, 'supplier');
+      fetchSuppliers();
+    } catch (err) {
+      toast.error(err?.message || 'Gagal import supplier');
+    } finally {
+      setImportingSupplier(false);
+    }
+  };
+
+  const handleImportItemFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!itemForm.supplierId && !itemSupplierFilter) {
+      toast.error('Pilih supplier terlebih dahulu');
+      return;
+    }
+    const supplierId = itemForm.supplierId || itemSupplierFilter;
+    setImportingItem(true);
+    try {
+      const result = await poService.importSupplierItemsExcel(supplierId, file);
+      showImportResult(result, 'item');
+      fetchSupplierItems();
+    } catch (err) {
+      toast.error(err?.message || 'Gagal import item');
+    } finally {
+      setImportingItem(false);
+    }
+  };
+
+  const handleDownloadTemplate = async (kind) => {
+    try {
+      const blob = kind === 'supplier'
+        ? await poService.downloadSupplierImportTemplate()
+        : await poService.downloadItemImportTemplate();
+      downloadBlob(blob, kind === 'supplier' ? 'Template_Import_Supplier.xlsx' : 'Template_Import_Item_Supplier.xlsx');
+    } catch (err) {
+      toast.error(err?.message || 'Gagal download template');
     }
   };
 
@@ -640,6 +708,28 @@ const SupplierModal = ({ onClose, onSuccess, isInline, masterMode = 'supplier' }
                     </select>
                   </div>
                   
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadTemplate('supplier')}
+                    style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'transparent', border: '1px solid #525252', color: '#e5e5e5', padding: '8px 16px', borderRadius: '8px', cursor: 'pointer', fontSize: '0.85rem' }}
+                  >
+                    Download Template
+                  </button>
+                  <button
+                    type="button"
+                    disabled={importingSupplier}
+                    onClick={() => document.getElementById('supplier-import-input')?.click()}
+                    style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'rgba(212,175,55,0.1)', border: '1px solid #d4af37', color: '#d4af37', padding: '8px 16px', borderRadius: '8px', cursor: importingSupplier ? 'wait' : 'pointer', fontSize: '0.85rem', fontWeight: 'bold', opacity: importingSupplier ? 0.6 : 1 }}
+                  >
+                    {importingSupplier ? 'Mengimpor...' : 'Import Excel'}
+                  </button>
+                  <input
+                    id="supplier-import-input"
+                    type="file"
+                    accept=".xlsx,.xls"
+                    style={{ display: 'none' }}
+                    onChange={handleImportSupplierFile}
+                  />
                   <button 
                     type="button"
                     onClick={() => {
@@ -794,6 +884,29 @@ const SupplierModal = ({ onClose, onSuccess, isInline, masterMode = 'supplier' }
                     </select>
                   </div>
                   
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadTemplate('item')}
+                    style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'transparent', border: '1px solid #525252', color: '#e5e5e5', padding: '8px 16px', borderRadius: '8px', cursor: 'pointer', fontSize: '0.85rem' }}
+                  >
+                    Download Template
+                  </button>
+                  <button
+                    type="button"
+                    disabled={importingItem || !itemSupplierFilter}
+                    title={!itemSupplierFilter ? 'Pilih supplier di filter terlebih dahulu' : 'Import item untuk supplier terpilih'}
+                    onClick={() => document.getElementById('item-import-input')?.click()}
+                    style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'rgba(212,175,55,0.1)', border: '1px solid #d4af37', color: '#d4af37', padding: '8px 16px', borderRadius: '8px', cursor: (importingItem || !itemSupplierFilter) ? 'not-allowed' : 'pointer', fontSize: '0.85rem', fontWeight: 'bold', opacity: (importingItem || !itemSupplierFilter) ? 0.5 : 1 }}
+                  >
+                    {importingItem ? 'Mengimpor...' : 'Import Excel'}
+                  </button>
+                  <input
+                    id="item-import-input"
+                    type="file"
+                    accept=".xlsx,.xls"
+                    style={{ display: 'none' }}
+                    onChange={handleImportItemFile}
+                  />
                   <button 
                     type="button"
                     onClick={() => {
@@ -899,6 +1012,50 @@ const SupplierModal = ({ onClose, onSuccess, isInline, masterMode = 'supplier' }
 
       {showSupplierForm && renderSupplierForm()}
       {showItemForm && renderItemForm()}
+
+      {importResult && (
+        <div className={styles.modalOverlay} style={{ zIndex: 1200, background: 'rgba(0,0,0,0.7)' }}>
+          <div className={styles.modalContent} style={{ maxWidth: '600px', width: '90%' }}>
+            <div className={styles.modalHeader}>
+              <h2 className={styles.modalTitle}>
+                <Package size={18} style={{ color: '#d4af37' }} /> Hasil Import {importResult.label === 'supplier' ? 'Supplier' : 'Item'}
+              </h2>
+              <button className={styles.closeBtn} onClick={() => setImportResult(null)}><X size={20} /></button>
+            </div>
+            <div className={styles.modalBody}>
+              <p style={{ marginBottom: '12px' }}>
+                <strong style={{ color: '#4ade80' }}>{importResult.created}</strong> data berhasil ditambahkan
+                {importResult.skippedCount ? <> , <strong style={{ color: '#f59e0b' }}>{importResult.skippedCount}</strong> dilewati</> : ''}.
+              </p>
+              {importResult.skipped?.length > 0 && (
+                <div style={{ maxHeight: '300px', overflowY: 'auto', border: '1px solid #404040', borderRadius: '8px' }}>
+                  <table style={{ width: '100%', fontSize: '0.85rem' }}>
+                    <thead style={{ position: 'sticky', top: 0, background: '#27272a' }}>
+                      <tr>
+                        <th style={{ textAlign: 'left', padding: '8px' }}>Baris</th>
+                        <th style={{ textAlign: 'left', padding: '8px' }}>Nama</th>
+                        <th style={{ textAlign: 'left', padding: '8px' }}>Alasan Dilewati</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {importResult.skipped.map((s, i) => (
+                        <tr key={i} style={{ borderTop: '1px solid #404040' }}>
+                          <td style={{ padding: '6px 8px' }}>{s.row}</td>
+                          <td style={{ padding: '6px 8px' }}>{s.name || s.itemName}</td>
+                          <td style={{ padding: '6px 8px', color: '#f59e0b' }}>{s.reason}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+            <div className={styles.modalFooter}>
+              <button className={styles.cancelBtn} onClick={() => setImportResult(null)}>Tutup</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {selectedDetailSupplier && (
         <div className={styles.modalOverlay} style={{ zIndex: 1200, background: 'rgba(0,0,0,0.8)' }}>
