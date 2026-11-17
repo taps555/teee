@@ -6,6 +6,7 @@ import {
   Filter,
   CheckCircle2,
   Clock,
+  PhoneCall,
   CircleDashed,
   FolderKanban,
   UserCheck,
@@ -26,6 +27,7 @@ import Header from '../components/Header';
 const COLUMNS = [
   { id: 'TODO', title: 'Belum Dikerjakan', icon: CircleDashed, badgeColor: 'bg-zinc-500/15 text-zinc-300 border-zinc-500/30' },
   { id: 'IN_PROGRESS', title: 'Sedang Dikerjakan', icon: Clock, badgeColor: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+  { id: 'FOLLOW_UP', title: 'Follow Up', icon: PhoneCall, badgeColor: 'bg-purple-500/15 text-purple-300 border-purple-500/30' },
   { id: 'DONE', title: 'Selesai', icon: CheckCircle2, badgeColor: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
 ];
 
@@ -104,7 +106,7 @@ const TaskBoardPage = () => {
 
   // Group tasks into columns
   const columnTasks = useMemo(() => {
-    const map = { TODO: [], IN_PROGRESS: [], DONE: [] };
+    const map = { TODO: [], IN_PROGRESS: [], FOLLOW_UP: [], DONE: [] };
     tasks.forEach((t) => {
       if (map[t.status]) {
         map[t.status].push(t);
@@ -248,6 +250,8 @@ const TaskBoardPage = () => {
         toast.success('Tugas baru berhasil dibuat!');
       }
     }
+    // Refresh master kategori jika ada kategori baru yang ditambahkan
+    loadCategories();
   };
 
   // Delete Task
@@ -393,10 +397,10 @@ const TaskBoardPage = () => {
         </div>
       </div>
 
-      {/* KANBAN BOARD CONTAINER (3 KOLOM STANDAR) */}
+      {/* KANBAN BOARD CONTAINER (4 KOLOM) */}
       <div className="flex-1 overflow-x-auto p-5 md:p-7">
         <DragDropContext onDragEnd={onDragEnd}>
-          <div className="flex gap-5 h-full items-start min-w-[850px]">
+          <div className="flex gap-5 h-full items-start min-w-[1100px]">
             {COLUMNS.map((column) => {
               const colTasks = columnTasks[column.id] || [];
               const Icon = column.icon;

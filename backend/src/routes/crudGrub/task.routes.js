@@ -13,6 +13,54 @@ const VALID_ROLES = [
   "ADMIN",
 ];
 
+const VALID_TASK_STATUSES = ["TODO", "IN_PROGRESS", "FOLLOW_UP", "DONE"];
+
+const CATEGORY_PALETTE = [
+  "#3b82f6",
+  "#8b5cf6",
+  "#10b981",
+  "#f59e0b",
+  "#06b6d4",
+  "#ec4899",
+  "#d4af37",
+  "#f43f5e",
+  "#a855f7",
+  "#14b8a6",
+  "#6366f1",
+];
+
+/**
+ * Resolves categoryId either from an explicit categoryId or a free-form categoryName.
+ * If categoryName is passed and doesn't exist yet, it automatically creates a new TaskCategory.
+ */
+async function resolveCategoryId(categoryId, categoryName) {
+  if (categoryName !== undefined && categoryName !== null) {
+    const trimmed = typeof categoryName === "string" ? categoryName.trim() : "";
+    if (!trimmed || trimmed.toLowerCase() === "none" || trimmed.toLowerCase() === "tanpa kategori") {
+      return null;
+    }
+    const existing = await prisma.taskCategory.findFirst({
+      where: { name: { equals: trimmed, mode: "insensitive" } },
+    });
+    if (existing) {
+      return existing.id;
+    }
+    const color = CATEGORY_PALETTE[Math.floor(Math.random() * CATEGORY_PALETTE.length)];
+    const created = await prisma.taskCategory.create({
+      data: {
+        name: trimmed,
+        color,
+      },
+    });
+    return created.id;
+  }
+
+  if (categoryId && categoryId !== "none") {
+    return categoryId;
+  }
+  return null;
+}
+
 const DEFAULT_TASK_CATEGORIES = [
   { name: "Perencanaan", color: "#3b82f6", description: "Perencanaan dan penjadwalan" },
   { name: "Desain", color: "#8b5cf6", description: "Desain arsitektur, 3D & render" },
@@ -135,7 +183,7 @@ router.get("/tasks", verifyToken, async (req, res) => {
     }
 
     // Filter Status Kolom
-    if (status && ["TODO", "IN_PROGRESS", "DONE"].includes(status)) {
+    if (status && VALID_TASK_STATUSES.includes(status)) {
       where.status = status;
     }
 
@@ -198,6 +246,7 @@ router.post("/tasks", verifyToken, async (req, res) => {
       assigneeId,
       targetRole,
       categoryId,
+      categoryName,
     } = req.body;
 
     if (!title || !title.trim()) {
@@ -205,8 +254,9 @@ router.post("/tasks", verifyToken, async (req, res) => {
     }
 
     const currentUserId = req.user.userId;
-    const taskStatus = status && ["TODO", "IN_PROGRESS", "DONE"].includes(status) ? status : "TODO";
+    const taskStatus = status && VALID_TASK_STATUSES.includes(status) ? status : "TODO";
     const taskPriority = priority && ["LOW", "MEDIUM", "HIGH", "URGENT"].includes(priority) ? priority : "MEDIUM";
+    const finalCategoryId = await resolveCategoryId(categoryId, categoryName);
 
     let finalAssigneeId = null;
     let finalTargetRole = null;
@@ -236,7 +286,7 @@ router.post("/tasks", verifyToken, async (req, res) => {
         priority: taskPriority,
         dueDate: dueDate ? new Date(dueDate) : null,
         projectId: projectId && projectId !== "none" ? projectId : null,
-        categoryId: categoryId && categoryId !== "none" ? categoryId : null,
+        categoryId: finalCategoryId,
         creatorId: currentUserId,
         assigneeId: finalAssigneeId,
         targetRole: finalTargetRole,
@@ -278,6 +328,7 @@ router.put("/tasks/:id", verifyToken, async (req, res) => {
       assigneeId,
       targetRole,
       categoryId,
+      categoryName,
     } = req.body;
 
     const existingTask = await prisma.taskItem.findUnique({ where: { id } });
@@ -310,16 +361,23 @@ router.put("/tasks/:id", verifyToken, async (req, res) => {
       }
     }
 
+    let finalCategoryId = existingTask.categoryId;
+    let shouldUpdateCategory = false;
+    if (categoryId !== undefined || categoryName !== undefined) {
+      finalCategoryId = await resolveCategoryId(categoryId, categoryName);
+      shouldUpdateCategory = true;
+    }
+
     const updatedTask = await prisma.taskItem.update({
       where: { id },
       data: {
         ...(title !== undefined && { title: title.trim() }),
         ...(description !== undefined && { description: description ? description.trim() : null }),
-        ...(status && { status }),
+        ...(status && VALID_TASK_STATUSES.includes(status) && { status }),
         ...(priority && { priority }),
         ...(dueDate !== undefined && { dueDate: dueDate ? new Date(dueDate) : null }),
         ...(projectId !== undefined && { projectId: projectId && projectId !== "none" ? projectId : null }),
-        ...(categoryId !== undefined && { categoryId: categoryId && categoryId !== "none" ? categoryId : null }),
+        ...(shouldUpdateCategory && { categoryId: finalCategoryId }),
         assigneeId: finalAssigneeId,
         targetRole: finalTargetRole,
       },
@@ -364,7 +422,7 @@ router.patch("/tasks/:id/move", verifyToken, async (req, res) => {
     }
 
     const dataToUpdate = {};
-    if (status && ["TODO", "IN_PROGRESS", "DONE"].includes(status)) {
+    if (status && VALID_TASK_STATUSES.includes(status)) {
       dataToUpdate.status = status;
     }
     if (typeof order === "number") {

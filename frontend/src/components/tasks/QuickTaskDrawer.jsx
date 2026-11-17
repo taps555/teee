@@ -224,6 +224,12 @@ const QuickTaskDrawer = ({ isOpen, onClose, onNavigateToBoard }) => {
                       </span>
                     )}
 
+                    {t.status === 'FOLLOW_UP' && (
+                      <span className="bg-purple-500/15 text-purple-300 border border-purple-500/30 px-1.5 py-0.5 rounded font-medium">
+                        Follow Up
+                      </span>
+                    )}
+
                     {dateText && (
                       <span
                         className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium ${
