@@ -195,7 +195,7 @@ const SupplierModal = ({ onClose, onSuccess, isInline, masterMode = 'supplier' }
       };
 
       if (editingItem) {
-        await poService.updateSupplierItem(editingItem.id, payload);
+        await poService.updateSupplierItem(editingItem.id, { ...payload, supplierId: itemForm.supplierId || undefined });
         toast.success('Item diupdate');
       } else {
         await poService.createSupplierItem(payload);

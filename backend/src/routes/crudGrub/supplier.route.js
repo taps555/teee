@@ -598,7 +598,7 @@ router.post("/supplier-items/bulk", async (req, res) => {
 router.put("/supplier-items/:id", async (req, res) => {
   try {
     const { id } = req.params;
-    const { itemName, unit, kategori, price, promoPrice } = req.body;
+    const { itemName, unit, kategori, price, promoPrice, supplierId } = req.body;
 
     const current = await prisma.supplierItem.findUnique({
       where: { id },
@@ -606,6 +606,15 @@ router.put("/supplier-items/:id", async (req, res) => {
     });
     if (!current) {
       return res.status(404).json({ error: "Item supplier tidak ditemukan" });
+    }
+
+    if (supplierId !== undefined) {
+      const supplier = await prisma.supplier.findUnique({
+        where: { id: supplierId },
+      });
+      if (!supplier) {
+        return res.status(404).json({ error: "Supplier tidak ditemukan" });
+      }
     }
 
     const hasPriceInPayload = price !== undefined;
@@ -619,6 +628,7 @@ router.put("/supplier-items/:id", async (req, res) => {
       const saved = await tx.supplierItem.update({
         where: { id },
         data: {
+          ...(supplierId !== undefined ? { supplierId } : {}),
           ...(itemName !== undefined ? { itemName } : {}),
           ...(unit !== undefined ? { unit } : {}),
           ...(kategori !== undefined ? { kategori: kategori || null } : {}),
