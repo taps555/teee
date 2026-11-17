@@ -707,7 +707,11 @@ router.patch("/supplier-items/:id/price", async (req, res) => {
 router.delete("/supplier-items/:id", async (req, res) => {
   try {
     const { id } = req.params;
-    await prisma.supplierItem.delete({ where: { id } });
+    await prisma.$transaction([
+      prisma.supplierPriceHistory.deleteMany({ where: { supplierItemId: id } }),
+      prisma.ahspItemMapping.deleteMany({ where: { supplierItemId: id } }),
+      prisma.supplierItem.delete({ where: { id } }),
+    ]);
     res.json({ message: "Item supplier berhasil dihapus" });
   } catch (error) {
     console.error("Delete Supplier Item Error:", error);
