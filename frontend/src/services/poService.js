@@ -95,6 +95,49 @@ export const poService = {
     });
   },
 
+  downloadSupplierImportTemplate: async () => {
+    const res = await fetch(`${API_BASE_URL}/supplier/import-template`, {
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) throw new Error('Gagal download template');
+    return res.blob();
+  },
+
+  importSuppliersExcel: async (file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch(`${API_BASE_URL}/supplier/import-bulk`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: fd,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal import supplier');
+    return data;
+  },
+
+  downloadItemImportTemplate: async () => {
+    const res = await fetch(`${API_BASE_URL}/supplier-item/import-template`, {
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) throw new Error('Gagal download template');
+    return res.blob();
+  },
+
+  importSupplierItemsExcel: async (supplierId, file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('supplierId', supplierId);
+    const res = await fetch(`${API_BASE_URL}/supplier-item/import-bulk`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: fd,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal import item');
+    return data;
+  },
+
   updateSupplier: (id, supplierData) => {
     return fetchAPI(`/suppliers/${id}`, {
       method: 'PUT',
