@@ -63,11 +63,14 @@ router.use(
   ["/projects/:projectId/rab-items", "/rab-items"],
   verifyToken,
   attachSellingAccess,
-  protectSelling,
   (req, res, next) => {
     if (req.path.includes("/progress")) return next();
     if (req.method === "GET") return redactSellingResponse(req, res, next);
-    redactSellingResponse(req, res, () => protectRapWrite(req, res, next));
+    redactSellingResponse(req, res, () => {
+      if (req.user?.role === "OWNER") return protectRapWrite(req, res, next);
+      if (req.user?.role === "ADMIN" || req.user?.role === "PERENCANA") return protectSelling(req, res, next);
+      next();
+    });
   },
 );
 
