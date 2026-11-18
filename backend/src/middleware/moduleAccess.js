@@ -47,7 +47,10 @@ async function canSeeSellingPrice(user) {
 async function attachSellingAccess(req, res, next) {
   try {
     if (!req.user) return next();
-    req.user.canSeeSelling = await canSeeSellingPrice({ id: req.user.id, role: req.user.role });
+    req.user.canSeeSelling =
+      req.user.role === 'OWNER' || req.user.role === 'ADMIN'
+        ? true
+        : await canSeeSellingPrice({ id: req.user.id, role: req.user.role });
     return next();
   } catch (error) {
     console.error('attachSellingAccess error:', error.message);

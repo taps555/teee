@@ -180,30 +180,15 @@ router.delete('/users/:id', verifyToken, async (req, res) => {
       }
     }
 
-    // Tugas ikut terhapus (relasi cascade) -> selalu dicegah.
-    const tugas = await prisma.taskItem.count({ where: { OR: [{ creatorId: id }, { assigneeId: id }] } });
-    if (tugas > 0) {
-      return res.status(409).json({ error: 'User ini pembuat/penerima tugas. Nonaktifkan saja, jangan hapus.' });
-    }
-    // Riwayat PO & aktivitas tidak hilang saat user dihapus (relasi diset null),
-    // jadi hanya dicegah untuk role non-Owner agar pembersihan akun Owner tetap bisa.
-    if (!isOwnerTarget) {
-      const [po, inv] = await Promise.all([
-        prisma.purchaseOrder.count({ where: { OR: [{ createdById: id }, { approvedById: id }] } }),
-        prisma.activityLog.count({ where: { userId: id } }),
-      ]);
-      if (po > 0 || inv > 0) {
-        return res.status(409).json({ error: 'User masih punya riwayat (PO/aktivitas). Nonaktifkan saja, jangan hapus.' });
-      }
-    }
-
+    // Hard delete tanpa halangan riwayat. Relasi audit (PO/pengajuan/invoice/aktivitas)
+    // di-set null agar jejak historis tetap ada, tugas ikut cascade, membership dibersihkan.
     const deleteOps = [
       prisma.projectMember.deleteMany({ where: { userId: id } }),
-      prisma.user.delete({ where: { id } }),
     ];
     if (prisma.userPermissionOverride) {
       deleteOps.unshift(prisma.userPermissionOverride.deleteMany({ where: { userId: id } }));
     }
+    deleteOps.push(prisma.user.delete({ where: { id } }));
     await prisma.$transaction(deleteOps);
     await logSecurity(req, { module: 'USER', action: 'DELETE_USER', entityType: 'USER', entityId: id, entityName: target.name, summary: `${isOwnerTarget ? 'Menghapus akun Owner' : 'Menghapus user'} ${target.name} (${target.role})`, changes: {} });
     res.json({ message: `User ${target.name} berhasil dihapus.` });
