@@ -1,0 +1,206 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Search, Plus, Pencil, Trash2 } from 'lucide-react';
+import { toast } from 'react-hot-toast';
+import { priceItemService } from '../services/priceItemService';
+import { workCategoryService } from '../services/workCategoryService';
+import './hspk-master.css';
+
+const currentRole = () => {
+  try {
+    const raw = localStorage.getItem('user');
+    return raw ? (JSON.parse(raw)?.role || JSON.parse(raw)?.user?.role || '') : '';
+  } catch { return ''; }
+};
+
+const TABS = [
+  { id: 'BAHAN', label: 'Bahan' },
+  { id: 'ALAT', label: 'Alat' },
+  { id: 'UPAH', label: 'Jasa (Upah)' },
+  { id: '', label: 'All Item' },
+];
+
+const fmtRp = (v) => Number(v || 0).toLocaleString('id-ID');
+
+const emptyForm = { name: '', unit: '', price: '', period: String(new Date().getFullYear()), grade: 'A', workCategoryId: '' };
+
+export default function HspkMasterTab() {
+  const role = currentRole();
+  const canWrite = ['OWNER', 'ADMIN', 'PERENCANA'].includes(role);
+  const canDelete = ['OWNER', 'ADMIN'].includes(role);
+
+  const [tab, setTab] = useState('BAHAN');
+  const [rows, setRows] = useState([]);
+  const [pagination, setPagination] = useState({ total: 0, page: 1, pageSize: 50 });
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [period, setPeriod] = useState('');
+  const [grade, setGrade] = useState('');
+  const [categories, setCategories] = useState([]);
+  const [showForm, setShowForm] = useState(false);
+  const [editId, setEditId] = useState('');
+  const [form, setForm] = useState(emptyForm);
+  const [saving, setSaving] = useState(false);
+  const scopeRef = useRef('');
+
+  const load = useCallback(async (pageNum = 1) => {
+    const scope = JSON.stringify({ tab, search, period, grade, pageNum });
+    scopeRef.current = scope;
+    setLoading(true);
+    try {
+      const res = await priceItemService.list({
+        type: tab || undefined,
+        q: search || undefined,
+        period: period || undefined,
+        grade: grade || undefined,
+        page: pageNum,
+        pageSize: 50,
+      });
+      if (scopeRef.current !== scope) return;
+      const data = Array.isArray(res?.data) ? res.data : [];
+      setRows(data);
+      if (res?.pagination) setPagination(res.pagination);
+    } catch (e) {
+      toast.error(e.message || 'Gagal memuat data master.');
+    } finally {
+      if (scopeRef.current === scope) setLoading(false);
+    }
+  }, [tab, search, period, grade]);
+
+  useEffect(() => { load(1); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    workCategoryService.getAll().then((all) => setCategories((all || []).filter((c) => c.isActive))).catch(() => {});
+  }, []);
+
+  const openCreate = () => { setEditId(''); setForm({ ...emptyForm, period: period || String(new Date().getFullYear()) }); setShowForm(true); };
+  const openEdit = (row) => {
+    setEditId(row.id);
+    setForm({
+      name: row.name, unit: row.unit, price: String(Number(row.price)),
+      period: String(row.period), grade: row.grade || 'A', workCategoryId: row.workCategoryId || '',
+    });
+    setShowForm(true);
+  };
+
+  const submit = async (event) => {
+    event.preventDefault();
+    const price = Number(String(form.price).replace(/[^0-9.]/g, ''));
+    if (!form.name.trim()) return toast.error('Nama item wajib diisi.');
+    if (!form.unit.trim()) return toast.error('Satuan wajib diisi.');
+    if (!Number.isFinite(price) || price < 0) return toast.error('Harga harus angka >= 0.');
+    const payload = {
+      type: tab || 'BAHAN',
+      name: form.name.trim(), unit: form.unit.trim(), price,
+      period: Number(form.period), grade: form.grade || null,
+      workCategoryId: form.workCategoryId || null,
+    };
+    setSaving(true);
+    try {
+      if (editId) {
+        const res = await priceItemService.update(editId, payload);
+        toast.success(res?.message || 'Item master diperbarui.');
+      } else {
+        const res = await priceItemService.create(payload);
+        toast.success(res?.message || 'Item master ditambahkan.');
+      }
+      setShowForm(false);
+      load(pagination.page);
+    } catch (e) {
+      toast.error(e.message || 'Gagal menyimpan item master.');
+    } finally { setSaving(false); }
+  };
+
+  const remove = async (row) => {
+    if (!window.confirm(`Hapus item "${row.name}" dari master?`)) return;
+    try {
+      const res = await priceItemService.remove(row.id);
+      toast.success(res?.message || 'Item master dihapus.');
+      load(pagination.page);
+    } catch (e) { toast.error(e.message || 'Gagal menghapus item master.'); }
+  };
+
+  const totalPages = Math.max(Math.ceil(pagination.total / pagination.pageSize), 1);
+
+  return (
+    <div className="hspk-master">
+      <div className="hspk-master-tabs">
+        {TABS.map((t) => (
+          <button key={t.id || 'all'} className={tab === t.id ? 'active' : ''} onClick={() => { setTab(t.id); setSearch(''); }} type="button">
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="hspk-master-toolbar">
+        <label className="hspk-search"><Search size={15} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Cari nama item..." /></label>
+        <input value={period} onChange={(e) => setPeriod(e.target.value)} placeholder="Periode" />
+        <select value={grade} onChange={(e) => setGrade(e.target.value)}>
+          <option value="">Semua grade</option><option value="A">A</option><option value="B">B</option><option value="C">C</option><option value="D">D</option>
+        </select>
+        <button className="hspk-master-search-btn" onClick={() => load(1)} type="button">Cari</button>
+        {canWrite && <button className="hspk-primary" onClick={openCreate} type="button"><Plus size={15} /> Tambah Item</button>}
+      </div>
+
+      <div className="hspk-master-tablewrap">
+        <table className="hspk-master-table">
+          <thead>
+            <tr><th>Nama Item</th><th>Tipe</th><th>Satuan</th><th>Grade</th><th>Periode</th><th>Harga</th>{canWrite && <th></th>}</tr>
+          </thead>
+          <tbody>
+            {loading ? <tr><td colSpan={7} className="hspk-empty">Memuat...</td></tr>
+              : rows.length === 0 ? <tr><td colSpan={7} className="hspk-empty">Belum ada item pada filter ini.</td></tr>
+              : rows.map((row) => (
+                <tr key={row.id}>
+                  <td>{row.name}</td>
+                  <td>{row.type}</td>
+                  <td>{row.unit}</td>
+                  <td>{row.grade || '-'}</td>
+                  <td>{row.period}</td>
+                  <td>{fmtRp(row.price)}</td>
+                  {canWrite && (
+                    <td className="hspk-master-actions">
+                      <button title="Edit" onClick={() => openEdit(row)} type="button"><Pencil size={14} /></button>
+                      {canDelete && <button title="Hapus" className="danger" onClick={() => remove(row)} type="button"><Trash2 size={14} /></button>}
+                    </td>
+                  )}
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="hspk-pagination">
+        <button disabled={pagination.page <= 1} onClick={() => load(pagination.page - 1)} type="button">Sebelumnya</button>
+        <span>Halaman {pagination.page} dari {totalPages} ({pagination.total} item)</span>
+        <button disabled={pagination.page >= totalPages} onClick={() => load(pagination.page + 1)} type="button">Berikutnya</button>
+      </div>
+
+      {showForm && (
+        <div className="hspk-modal-overlay" onClick={() => setShowForm(false)}>
+          <form className="hspk-modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+            <h3>{editId ? 'Edit item master' : 'Tambah item master'}</h3>
+            <label>Tipe<label className="hspk-master-typetag">{tab || 'BAHAN (All Item)'}</label></label>
+            <label>Nama<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
+            <label>Satuan<input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} required /></label>
+            <label>Harga<input value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required /></label>
+            <label>Periode<input value={form.period} onChange={(e) => setForm({ ...form, period: e.target.value })} /></label>
+            <label>Grade
+              <select value={form.grade} onChange={(e) => setForm({ ...form, grade: e.target.value })}>
+                <option value="A">A</option><option value="B">B</option><option value="C">C</option><option value="D">D</option>
+              </select>
+            </label>
+            <label>Kategori pekerjaan
+              <select value={form.workCategoryId} onChange={(e) => setForm({ ...form, workCategoryId: e.target.value })}>
+                <option value="">Tanpa kategori</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.code} - {c.name}</option>)}
+              </select>
+            </label>
+            <div className="hspk-modal-actions">
+              <button type="button" onClick={() => setShowForm(false)}>Batal</button>
+              <button className="hspk-primary" type="submit" disabled={saving}>{saving ? 'Menyimpan...' : 'Simpan'}</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
