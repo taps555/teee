@@ -30,6 +30,7 @@ const SENSITIVE_ACTIONS = {
   spk_subcon: ['SpkSubcon.Create', 'SpkSubcon.Approve'],
   setting: ['Setting.ManageUser', 'Setting.ManageRole', 'Setting.Security'],
   audit: ['Audit.View', 'Audit.Archive'],
+  hspk_editor: ['Hspk.SaveFromRab'],
 };
 
 const DEFAULT_TEMPLATE = {
@@ -130,9 +131,30 @@ async function seedPermissions(prisma) {
       rows.push({ key: permissionKey(module.key, level), module: module.key, action: level });
     }
   }
+  // Aksi sensitif (mis. Hspk.SaveFromRab) ikut terdaftar sebagai permission.
+  for (const [module, actions] of Object.entries(SENSITIVE_ACTIONS)) {
+    for (const action of actions) {
+      rows.push({ key: action, module, action });
+    }
+  }
   await prisma.$transaction(rows.map((row) => prisma.permission.upsert({
     where: { key: row.key }, create: row, update: {},
   })));
+
+  // RolePermission default untuk aksi sensitif baru: sesuai DEFAULT_ACTION_ROLES.
+  // Permission role lama tidak tersentuh (aturan Owner tetap).
+  for (const [actionKey, roleList] of Object.entries(DEFAULT_ACTION_ROLES)) {
+    const permission = await prisma.permission.findUnique({ where: { key: actionKey } });
+    if (!permission) continue;
+    for (const role of ROLE_ORDER) {
+      const allowed = roleList.includes(role) || role === 'OWNER';
+      await prisma.rolePermission.upsert({
+        where: { role_permissionId: { role, permissionId: permission.id } },
+        create: { role, permissionId: permission.id, allowed },
+        update: {},
+      });
+    }
+  }
 
   // Seed hanya membuat permission role yang belum ada.
   // Jangan menimpa RolePermission existing: itu akan membatalkan pengaturan Owner.
@@ -199,8 +221,36 @@ async function getUserAccess(prisma, user) {
   return access;
 }
 
-function canManageRole(actorRole, targetRole) {
-  if (actorRole === 'OWNER') return true;
+/**
+ * Cek izin aksi sensitif (mis. Hspk.SaveFromRab).
+ * OWNER selalu boleh. Role lain: RolePermission table (key = aksi),
+ * fallback ke DEFAULT_ACTION_ROLES bila belum di-seed.
+ */
+const DEFAULT_ACTION_ROLES = {
+  'Hspk.SaveFromRab': ['OWNER', 'ADMIN', 'PERENCANA'],
+};
+
+async function canUseAction(db, user, actionKey) {
+  if (!user) return false;
+  if (user.role === 'OWNER') return true;
+  try {
+    const permission = await db.permission.findUnique({ where: { key: actionKey } });
+    if (permission) {
+      const roleRow = await db.rolePermission.findFirst({
+        where: { role: user.role, permissionId: permission.id, allowed: true },
+      });
+      if (roleRow) return true;
+      const overrideRow = await db.userPermissionOverride.findFirst({
+        where: { userId: user.id, permissionId: permission.id, allowed: true },
+      });
+      if (overrideRow) return true;
+      return false;
+    }
+  } catch { /* DB belum punya permission ter-seed: fallback */ }
+  return (DEFAULT_ACTION_ROLES[actionKey] || []).includes(user.role);
+}
+
+function canManageRole(actorRole, targetRole) {  if (actorRole === 'OWNER') return true;
   if (actorRole !== 'ADMIN') return false;
   return !['OWNER', 'ADMIN'].includes(targetRole);
 }
@@ -219,4 +269,6 @@ module.exports = {
   canManageRole,
   assertRole,
   getUserAccess,
+  canUseAction,
+  DEFAULT_ACTION_ROLES,
 };

@@ -15,6 +15,12 @@ export const priceItemService = {
   list: (params = {}) =>
     fetchAPI(`/price-items?${new URLSearchParams(cleanParams(params)).toString()}`),
 
+  get: (id) =>
+    fetchAPI(`/price-items/${id}`),
+
+  createFromRab: (payload) =>
+    fetchAPI('/jobs/from-rab', { method: 'POST', body: JSON.stringify(payload) }),
+
   create: (payload) =>
     fetchAPI('/price-items', { method: 'POST', body: JSON.stringify(payload) }),
 

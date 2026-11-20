@@ -219,6 +219,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const [ohEditDrafts, setOhEditDrafts] = useState({});
   const [masterSyncModal, setMasterSyncModal] = useState(null);
   const [ohDrafts, setOhDrafts] = useState({});
+  const [saveAsJobModal, setSaveAsJobModal] = useState(null);
   const [ovhNewComponent, setOvhNewComponent] = useState({ name: "", percent: "" });
 
   // State untuk Hapus Massal & Checkbox
@@ -658,6 +659,51 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
   const handleDiscardAllOhDrafts = () => setOhDrafts({});
 
+  // Simpan baris pekerjaan RAB menjadi satuan pekerjaan (JobType master).
+  const canSaveAsJob = ["OWNER", "ADMIN", "PERENCANA"].includes(user?.role || "");
+  const openSaveAsJob = () => {
+    if (!editModal?.item) return;
+    setSaveAsJobModal({
+      name: editModal.item.name || "",
+      paymentUnit: editModal.item.paymentUnit || "",
+      reference: "",
+      grade: editModal.item.grade || project?.grade || "A",
+      saving: false,
+      error: "",
+    });
+  };
+  const submitSaveAsJob = async () => {
+    const form = saveAsJobModal;
+    if (!form) return;
+    const rows = (editModal.components || [])
+      .filter((c) => c.name.trim() && Number(c.coefficient) > 0)
+      .map((c) => ({
+        name: c.name.trim(),
+        section: ["BAHAN", "UPAH", "ALAT"].includes(c.section) ? c.section : "BAHAN",
+        coefficient: Number(c.coefficient),
+        unitPrice: Number(String(c.unitPrice).replace(/[^0-9]/g, "")) || 0,
+        ...(c.priceItemId ? { priceItemId: c.priceItemId } : {}),
+      }));
+    if (!form.name.trim()) return setSaveAsJobModal({ ...form, error: "Nama satuan pekerjaan wajib diisi." });
+    if (rows.some((r) => !r.priceItemId)) return setSaveAsJobModal({ ...form, error: "Semua komponen harus tersambung ke master bahan/jasa. Simpan rincian dulu (tombol Simpan Perubahan) sebelum menjadikan satuan pekerjaan." });
+    setSaveAsJobModal({ ...form, saving: true, error: "" });
+    try {
+      const res = await priceItemService.createFromRab({
+        name: form.name.trim(),
+        paymentUnit: form.paymentUnit,
+        reference: form.reference || undefined,
+        grade: form.grade,
+        period: project?.hspkPeriod || new Date().getFullYear(),
+        workCategoryId: activeWorkCategoryId || undefined,
+        components: rows,
+      });
+      toast.success(res?.message || "Satuan pekerjaan tersimpan.");
+      setSaveAsJobModal(null);
+    } catch (e) {
+      setSaveAsJobModal((prev) => ({ ...prev, saving: false, error: e.message || "Gagal menyimpan satuan pekerjaan." }));
+    }
+  };
+
   // Popup "Simpan ke master?": kirim ulang save dengan syncToMaster=true/false.
   const resolveMasterSync = async (syncToMaster) => {
     const ctx = masterSyncModal;
@@ -934,9 +980,10 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         const diffs = [];
         for (const row of linkedRows) {
           try {
-            const res = await priceItemService.list({ type: row.section, q: row.name, grade: row.grade });
-            const candidates = Array.isArray(res?.data) ? res.data : [];
-            const master = candidates.find((m) => m.id === row.priceItemId) || candidates.find((m) => m.name === row.name && m.unit === row.unit);
+            // Ambil master by id langsung: nama di baris bisa saja sudah
+            // diubah user, jadi pencarian by nama tertentu miss.
+            const res = await priceItemService.get(row.priceItemId);
+            const master = res?.data;
             if (master && (master.name !== row.name || master.unit !== row.unit || Number(master.price) !== row.unitPrice)) {
               diffs.push({ row, master });
             }
@@ -1642,10 +1689,62 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       )}
 
       {/* ================= DETAIL OH BREAKDOWN ================= */}
+      {saveAsJobModal && (
+        <div className={styles["rab-modal-overlay-top"]} onClick={() => !saveAsJobModal.saving && setSaveAsJobModal(null)}>
+          <div className={styles["rab-modal"]} style={{ width: "min(520px, 100%)" }} onClick={(e) => e.stopPropagation()}>
+            <h3>Simpan sebagai Satuan Pekerjaan</h3>
+            <p className={styles["rab-form-hint"]}>
+              Baris pekerjaan ini beserta rincian bahan/alat/jasanya akan tersimpan di master HSPK.
+              Nanti bisa dipanggil lewat "Tarik Master AHSP" tanpa input ulang.
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Nama satuan pekerjaan
+                <input
+                  className={styles["rab-form-input"]}
+                  value={saveAsJobModal.name}
+                  onChange={(e) => setSaveAsJobModal((p) => ({ ...p, name: e.target.value }))}
+                  placeholder="cth: Pasang keramik 60x60 lantai"
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Satuan
+                <input
+                  className={styles["rab-form-input"]}
+                  value={saveAsJobModal.paymentUnit}
+                  onChange={(e) => setSaveAsJobModal((p) => ({ ...p, paymentUnit: e.target.value }))}
+                  placeholder="cth: m2"
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Kode/Reference (opsional)
+                <input
+                  className={styles["rab-form-input"]}
+                  value={saveAsJobModal.reference}
+                  onChange={(e) => setSaveAsJobModal((p) => ({ ...p, reference: e.target.value }))}
+                  placeholder="kosongkan untuk auto"
+                />
+              </label>
+              {saveAsJobModal.error && (
+                <div style={{ padding: "8px 10px", border: "1px solid #c0392b", borderRadius: 6, color: "#e74c3c", fontSize: 12 }}>
+                  {saveAsJobModal.error}
+                </div>
+              )}
+            </div>
+            <div className={styles["rab-modal-actions"]} style={{ marginTop: 18 }}>
+              <button className={styles["rab-btn"]} type="button" disabled={saveAsJobModal.saving} onClick={() => setSaveAsJobModal(null)}>Batal</button>
+              <button className={[styles["rab-btn"], styles["rab-btn-primary"]].join(" ")} type="button" disabled={saveAsJobModal.saving} onClick={submitSaveAsJob}>
+                {saveAsJobModal.saving ? "Menyimpan..." : "Simpan ke Master HSPK"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {masterSyncModal && (() => {
         const fmt = (v) => Number(v || 0).toLocaleString("id-ID");
         return (
-          <div className={styles["rab-modal-overlay"]} onClick={() => setMasterSyncModal(null)}>
+          <div className={styles["rab-modal-overlay-top"]} onClick={() => setMasterSyncModal(null)}>
             <div className={styles["rab-modal"]} onClick={(e) => e.stopPropagation()}>
               <h3>Simpan ke master bahan dan jasa?</h3>
               <table className={styles["rab-oh-detail-table"]}>
@@ -2057,6 +2156,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
 
             <div className={styles["rab-modal-actions"]} style={{ marginTop: '24px' }}>
               <button className={styles["rab-btn"]} onClick={() => setEditModal(null)} type="button">Batal</button>
+              {canSaveAsJob && editModal.pricingMode === "komponen" && (
+                <button className={styles["rab-btn"]} onClick={openSaveAsJob} type="button" title="Simpan baris pekerjaan ini ke master HSPK agar bisa dipakai lagi nanti">Simpan sebagai Satuan Pekerjaan</button>
+              )}
               <button className={[styles["rab-btn"], styles["rab-btn-primary"]].join(" ")} onClick={handleSaveEdit} type="button">Simpan Perubahan</button>
             </div>
           </div>

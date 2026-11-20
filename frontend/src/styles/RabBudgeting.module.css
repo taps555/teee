@@ -818,6 +818,18 @@
   padding: 20px;
   background: rgba(0, 0, 0, 0.78);
 }
+/* Popup di-atas modal lain (contoh: popup Simpan ke Master muncul
+   saat modal Ubah Baris Pekerjaan masih terbuka). */
+.rab-modal-overlay-top {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.82);
+}
 .rab-modal {
   width: min(900px, 100%);
   max-height: 90vh;
