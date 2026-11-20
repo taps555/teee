@@ -218,6 +218,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const [ohDetailItem, setOhDetailItem] = useState(null);
   const [ohEditDrafts, setOhEditDrafts] = useState({});
   const [masterSyncModal, setMasterSyncModal] = useState(null);
+  const [ohDrafts, setOhDrafts] = useState({});
   const [ovhNewComponent, setOvhNewComponent] = useState({ name: "", percent: "" });
 
   // State untuk Hapus Massal & Checkbox
@@ -298,7 +299,12 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const totalOperational = sumOhComponent("operationalPercent");
   const totalWasteBudget = sumOhComponent("wastePercent");
   const totalProfit = sumOhComponent("profitPercent");
-  const totalOh = totalOperational + totalWasteBudget + totalProfit;
+  // Total OVH harus sama dengan backend: RAB - RAP (mencakup komponen
+  // OPERATIONAL, WASTE, PROFIT, dan CUSTOM sekaligus).
+  const totalOh = visibleAllItems.reduce(
+    (sum, item) => sum + (Number(item.rabTotalPrice || 0) - Number(item.rapTotalPrice || 0)),
+    0,
+  );
   const showRabBreakdown = budgetMode === "rab" && isSuperAdmin;
 
   const filledItemCount = visibleAllItems.filter((it) => {
@@ -629,6 +635,28 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       .then(() => toast.success("Perubahan OVH tersimpan."))
       .catch((e) => { console.error(e); toast.error("Gagal menyimpan OVH."); throw e; });
   };
+
+  // Tombol global di atas tabel: simpan semua draft OVH sekaligus.
+  const draftCount = Object.keys(ohDrafts).length;
+  const handleSaveAllOhDrafts = async () => {
+    if (draftCount === 0) return;
+    const entries = Object.entries(ohDrafts);
+    const results = await Promise.allSettled(
+      entries.map(([itemId, draftMap]) => {
+        const item = visibleAllItems.find((it) => it.id === itemId);
+        if (!item) return Promise.resolve();
+        return Promise.resolve(handleSaveOhDraft(item, draftMap));
+      }),
+    );
+    const failed = results.filter((r) => r.status === "rejected").length;
+    if (failed === 0) {
+      setOhDrafts({});
+      toast.success(`${entries.length} item OVH tersimpan.`);
+    } else {
+      toast.error(`${failed} item gagal disimpan. Draft tetap ada, cek kembali.`);
+    }
+  };
+  const handleDiscardAllOhDrafts = () => setOhDrafts({});
 
   // Popup "Simpan ke master?": kirim ulang save dengan syncToMaster=true/false.
   const resolveMasterSync = async (syncToMaster) => {
@@ -1474,7 +1502,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
               )}
 
               {/* Ringkasan Billing: tampilkan alokasi OH saat mode RAB Selling. */}
-              <div className={styles["rab-stats-grid"]}>
+              <div className={[styles["rab-stats-grid"], showRabBreakdown ? styles["rab-selling-stats"] : ""].filter(Boolean).join(" ")}>
                 <div className={styles["rab-plate"]}>
                   <div className={styles["rab-stat-header"]}><ClipboardList size={18} className={styles["rab-stat-icon"]} /><span className={styles["rab-stat-label"]}>Total RAP</span></div>
                   <div className={[styles["rab-stat-value"], styles["gold"]].join(" ")}>{fmtRp(totalRap)}</div>
@@ -1502,7 +1530,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                       <div className={styles["rab-stat-value"]}>{fmtRp(totalOh)}</div>
                       <div className={styles["rab-stat-desc"]}>Operasional + waste + laba</div>
                     </div>
-                    <div className={styles["rab-plate"]}>
+                    <div className={[styles["rab-plate"], styles["rab-stat-hero"]].join(" ")}>
                       <div className={styles["rab-stat-header"]}><Wallet size={18} className={styles["rab-stat-icon"]} /><span className={styles["rab-stat-label"]}>Total RAB Billing</span></div>
                       <div className={[styles["rab-stat-value"], styles["gold"]].join(" ")}>{fmtRp(totalRab)}</div>
                       <div className={styles["rab-stat-desc"]}>RAP + Total OVH</div>
@@ -1533,7 +1561,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                 <span className={styles["rab-legend-item"]}><span className={[styles["rab-dot"], styles["blue"]].join(" ")} /> Komponen</span>
                 <span className={styles["rab-legend-item"]}><span className={[styles["rab-dot"], styles["purple"]].join(" ")} /> By Owner</span>
                 <span className={styles["rab-legend-item"]}><span className={[styles["rab-dot"], styles["red"]].join(" ")} /> Stip</span>
-                <span className={styles["rab-legend-item"]} title="Border kiri emas = baris belum punya harga / belum diisi">ℹ Belum diisi</span>
+                <span className={styles["rab-legend-item"]} title="Border kiri emas = baris belum punya harga / belum diisi">Belum diisi</span>
               </div>
 
               <div className={[styles["rab-plate"], styles["rab-search-plate"]].join(" ")}>
@@ -1543,6 +1571,18 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                 </div>
               </div>
 
+              {draftCount > 0 && budgetMode === "rab" && isSuperAdmin && (
+                <div className={styles["rab-draft-bar"]}>
+                  <span className={styles["rab-draft-msg"]}>
+                    <span className={styles["rab-draft-badge"]}>{draftCount}</span>
+                    perubahan OVH belum disimpan
+                  </span>
+                  <div className={styles["rab-draft-bar-actions"]}>
+                    <button className={styles["rab-btn"]} type="button" onClick={handleDiscardAllOhDrafts}>Buang</button>
+                    <button className={[styles["rab-btn"], styles["rab-btn-primary"]].join(" ")} type="button" onClick={handleSaveAllOhDrafts}>Simpan Semua OVH</button>
+                  </div>
+                </div>
+              )}
               <div className={[styles["rab-plate"], styles["rab-tree-plate"]].join(" ")}>
                 {loadingGroups ? (
                   <p className={styles["rab-state-message"]}>Memuat data RAB...</p>
@@ -1561,6 +1601,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                       onUpdateOverhead={canEditOverhead ? handleUpdateOverhead : null}
                       onUpdateOhComponent={canEditOverhead ? handleUpdateOhComponent : null}
                       onSaveOhDraft={canEditOverhead ? handleSaveOhDraft : null}
+                      ohDrafts={ohDrafts}
+                      setOhDrafts={setOhDrafts}
                       ohDefinitions={projectOhDefinitions}
                       onShowOhDetail={(it, num) => setOhDetailItem({ item: it, itemNumber: num })}
                       canEditRap={canEditRap}
@@ -2173,6 +2215,8 @@ function RabGroupNode({
   onUpdateOverhead,
   onUpdateOhComponent,
   onSaveOhDraft,
+  ohDrafts,
+  setOhDrafts,
   ohDefinitions,
   onShowOhDetail,
   canEditRap,
@@ -2217,6 +2261,8 @@ function RabGroupNode({
           onUpdateOverhead={onUpdateOverhead}
           onUpdateOhComponent={onUpdateOhComponent}
           onSaveOhDraft={onSaveOhDraft}
+          ohDrafts={ohDrafts}
+          setOhDrafts={setOhDrafts}
           ohDefinitions={ohDefinitions}
           onShowOhDetail={onShowOhDetail}
           canEditRap={canEditRap}
@@ -2241,6 +2287,8 @@ function RabGroupNode({
           onUpdateOverhead={onUpdateOverhead}
           onUpdateOhComponent={onUpdateOhComponent}
           onSaveOhDraft={onSaveOhDraft}
+          ohDrafts={ohDrafts}
+          setOhDrafts={setOhDrafts}
           ohDefinitions={ohDefinitions}
           onShowOhDetail={onShowOhDetail}
           canEditRap={canEditRap}
@@ -2255,8 +2303,7 @@ function RabGroupNode({
   );
 }
 
-function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, onUpdateOhComponent, onSaveOhDraft, ohDefinitions, onShowOhDetail, canEditRap, canEditOverhead, budgetMode, isSuperAdmin, selectedItemIds, onToggleSelect, visibleAllItems, onToggleAll }) {
-  const [ohDrafts, setOhDrafts] = useState({});
+function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, onUpdateOhComponent, onSaveOhDraft, ohDrafts, setOhDrafts, ohDefinitions, onShowOhDetail, canEditRap, canEditOverhead, budgetMode, isSuperAdmin, selectedItemIds, onToggleSelect, visibleAllItems, onToggleAll }) {
   const parents = (items || []).filter((it) => !it.parentId);
   const childrenByParent = useMemo(() => {
     const map = new Map();
@@ -2292,9 +2339,11 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
 
   const renderRow = (item, idx, isParent = false, hasChildren = false) => {
       const source = getItemSource(item);
-      const rowClass = [
-        selectedItemIds.includes(item.id) ? styles["rab-row-selected"] : "",
-        isParent ? styles["rab-parent-row"] : styles["rab-child-row"],
+                const rowHasDraft = Boolean(ohDrafts[item.id] && Object.keys(ohDrafts[item.id]).length);
+                const rowClass = [
+                  selectedItemIds.includes(item.id) ? styles["rab-row-selected"] : "",
+                  rowHasDraft ? styles["rab-row-draft"] : "",
+                  isParent ? styles["rab-parent-row"] : styles["rab-child-row"],
         !item.isByOwner && !item.isStip && Number(item.rapUnitPrice || 0) <= 0 && !hasChildren ? styles["rab-unfilled"] : "",
       ].filter(Boolean).join(" ");
 
@@ -2413,43 +2462,11 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
                 }, 0);
                 const draftRabUnit = Number(item.rapUnitPrice || 0) * (1 + draftPct / 100);
                 const currentRabUnit = Number(item.rabUnitPrice || 0);
+                if (draftRabUnit === currentRabUnit) return null;
                 return (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginTop: "6px", alignItems: "flex-start" }}>
-                    <span style={{ fontSize: "11px", color: "#555" }}>
-                      Preview RAB: {fmtRp(draftRabUnit)}
-                      {draftRabUnit !== currentRabUnit ? ` (dari ${fmtRp(currentRabUnit)})` : ""}
-                    </span>
-                    <div style={{ display: "flex", gap: "4px" }}>
-                      <button
-                        className={[styles["rab-btn"], styles["rab-btn-small"], styles["rab-btn-primary"]].join(" ")}
-                        type="button"
-                        title="Simpan perubahan OVH item ini"
-                        onClick={() => {
-                          Promise.resolve(onSaveOhDraft(item, ohDrafts[item.id]))
-                            .then(() => setOhDrafts((prev) => {
-                              const next = { ...prev };
-                              delete next[item.id];
-                              return next;
-                            }))
-                            .catch(() => {});
-                        }}
-                      >
-                        Simpan
-                      </button>
-                      <button
-                        className={styles["rab-btn-small"]}
-                        type="button"
-                        title="Buang perubahan"
-                        onClick={() => setOhDrafts((prev) => {
-                          const next = { ...prev };
-                          delete next[item.id];
-                          return next;
-                        })}
-                      >
-                        Batal
-                      </button>
-                    </div>
-                  </div>
+                  <span className={styles["rab-oh-preview"]}>
+                    Preview RAB: {fmtRp(draftRabUnit)}
+                  </span>
                 );
               })()}
             </td>
