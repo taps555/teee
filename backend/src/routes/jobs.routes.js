@@ -6,6 +6,8 @@ const { calculateJobPrice } = require('../services/calculateService');
 const { computeNextAhspReference, resolveGroupTitle } = require('../services/hspkCodeService');
 const { verifyToken, authorizeRoles } = require('../middleware/auth');
 const { writeActivityLog } = require('../services/activityLogService');
+const { propagatePriceToActiveRab, findMasterMatch } = require('../services/priceItemPropagationService');
+
 
 const router = express.Router();
 const HSPK_WRITE_ROLES = ['OWNER', 'ADMIN', 'PERENCANA'];
@@ -225,6 +227,172 @@ router.get('/price-items', async (req, res) => {
     take: size,
   });
   res.json({ data: items, pagination: { total, page: pageNum, pageSize: size } });
+});
+
+/** Validasi payload master bahan/jasa/alat */
+function parsePriceItemPayload(body) {
+  const type = String(body.type || '').toUpperCase();
+  if (!['BAHAN', 'ALAT', 'UPAH'].includes(type)) throw new TypeError('Type harus BAHAN, ALAT, atau UPAH.');
+  const name = String(body.name || '').trim();
+  if (!name) throw new TypeError('Nama item wajib diisi.');
+  if (name.length > 160) throw new TypeError('Nama item maksimal 160 karakter.');
+  const unit = String(body.unit || '').trim();
+  if (!unit) throw new TypeError('Satuan wajib diisi.');
+  const price = Number(body.price);
+  if (!Number.isFinite(price) || price < 0) throw new TypeError('Harga harus angka >= 0.');
+  const period = Number(body.period);
+  if (!Number.isInteger(period) || period < 2000 || period > 2100) throw new TypeError('Periode harus tahun yang valid.');
+  const grade = body.grade ? String(body.grade) : null;
+  const discipline = body.discipline ? String(body.discipline) : null;
+  const workCategoryId = body.workCategoryId ? String(body.workCategoryId) : null;
+  return { type, name, unit, price, period, grade, discipline, workCategoryId };
+}
+
+/** POST /price-items — tambah item master bahan/jasa/alat */
+router.post('/price-items', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES), async (req, res) => {
+  try {
+    const data = parsePriceItemPayload(req.body);
+    const created = await prisma.priceItem.create({ data });
+    await audit(req, 201, { message: 'PRICE_ITEM_CREATE', data: created });
+    res.status(201).json({ message: 'Item master berhasil ditambahkan.', data: created });
+  } catch (error) {
+    if (error instanceof TypeError) return res.status(400).json({ error: error.message });
+    if (error.code === 'P2002') return res.status(409).json({ error: 'Item master dengan identitas yang sama sudah ada.' });
+    console.error('Error Create PriceItem:', error);
+    res.status(500).json({ error: 'Terjadi kesalahan saat menambah item master.' });
+  }
+});
+
+/** GET /price-items/:id — ambil satu item master by id */
+router.get('/price-items/:id', async (req, res) => {
+  try {
+    const item = await prisma.priceItem.findUnique({ where: { id: req.params.id } });
+    if (!item) return res.status(404).json({ error: 'Item master tidak ditemukan.' });
+    res.json({ data: item });
+  } catch (error) {
+    console.error('Error Get PriceItem:', error);
+    res.status(500).json({ error: 'Terjadi kesalahan saat mengambil item master.' });
+  }
+});
+
+/**
+ * POST /jobs/from-rab — simpan baris pekerjaan RAB sebagai satuan pekerjaan
+ * (JobType master HSPK baru). Gate: aksi sensitif Hspk.SaveFromRab.
+ * Dedupe: nama sama (case-insensitive) dalam kategori+periode sama => 409
+ * dengan data existing; nama mirip dikembalikan sebagai suggestions.
+ */
+router.post('/jobs/from-rab', verifyToken, async (req, res) => {
+  try {
+    const { canUseAction } = require('../services/permissionService');
+    const allowed = await canUseAction(prisma, { id: req.user.userId || req.user.id, role: req.user.role }, 'Hspk.SaveFromRab');
+    if (!allowed) return res.status(403).json({ error: 'Role Anda tidak punya izin menyimpan satuan pekerjaan.' });
+
+    const { name, paymentUnit, workCategoryId, period, grade, reference, components = [] } = req.body;
+    const trimmedName = String(name || '').trim();
+    if (!trimmedName) return res.status(400).json({ error: 'Nama satuan pekerjaan wajib diisi.' });
+    if (!String(paymentUnit || '').trim()) return res.status(400).json({ error: 'Satuan wajib diisi.' });
+    if (!Array.isArray(components) || components.length === 0) return res.status(400).json({ error: 'Komponen minimal satu baris.' });
+    const parsedPeriod = Number(period);
+    if (!Number.isInteger(parsedPeriod) || parsedPeriod < 2000 || parsedPeriod > 2100) return res.status(400).json({ error: 'Periode harus tahun yang valid.' });
+    let resolvedCategory = workCategoryId;
+    if (!resolvedCategory) {
+      const fallbackCat = await prisma.workCategory.findFirst({ where: { isActive: true }, orderBy: { sortOrder: 'asc' }, select: { id: true } });
+      resolvedCategory = fallbackCat?.id;
+    }
+    if (!resolvedCategory) return res.status(400).json({ error: 'Kategori pekerjaan wajib dipilih.' });
+
+    // Dedupe: exact (nama sama, kategori sama, periode sama).
+    const exact = await prisma.jobType.findFirst({
+      where: {
+        name: { equals: trimmedName, mode: 'insensitive' },
+        workCategoryId: resolvedCategory,
+        period: parsedPeriod,
+      },
+      select: { id: true, name: true, reference: true, period: true },
+    });
+    if (exact) {
+      return res.status(409).json({
+        error: `Satuan pekerjaan "${exact.name}" sudah ada (kode ${exact.reference || '-'}, periode ${exact.period}).`,
+        conflict: true,
+        existing: exact,
+      });
+    }
+
+    // Komponen wajib valid & link ke master PriceItem.
+    await validateComponents(components);
+
+    const created = await prisma.jobType.create({
+      data: {
+        name: trimmedName,
+        paymentUnit: String(paymentUnit).trim(),
+        category: req.body.category || null,
+        reference: reference ? String(reference).trim() : null,
+        period: parsedPeriod,
+        grade: grade || null,
+        workCategoryId: resolvedCategory,
+        discipline: null,
+        components: { create: components.map((component) => ({
+          priceItemId: component.priceItemId,
+          section: component.section,
+          coefficient: Number(component.coefficient),
+          unitPrice: component.unitPrice != null ? Number(component.unitPrice) : undefined,
+        })) },
+      },
+      include: { components: { include: { priceItem: true } } },
+    });
+    const response = { message: 'Satuan pekerjaan baru berhasil disimpan ke master HSPK.', data: created };
+    await audit(req, 201, response);
+    res.status(201).json(response);
+  } catch (error) {
+    if (error instanceof TypeError) return res.status(400).json({ error: error.message });
+    console.error('Error Create Job From RAB:', error);
+    res.status(500).json({ error: 'Terjadi kesalahan saat menyimpan satuan pekerjaan.' });
+  }
+});
+
+/** PUT /price-items/:id — ubah item master; harga baru menjalar ke RAB aktif */
+router.put('/price-items/:id', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const data = parsePriceItemPayload(req.body);
+    const existing = await prisma.priceItem.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: 'Item master tidak ditemukan.' });
+    const updated = await prisma.priceItem.update({ where: { id }, data });
+    const propagation = await propagatePriceToActiveRab(prisma, id);
+    await audit(req, 200, { message: 'PRICE_ITEM_UPDATE', data: updated, propagation });
+    res.json({
+      message: `Item master diperbarui. ${propagation.touchedItems} item RAB aktif ikut ter-update${propagation.skippedLocked ? `, ${propagation.skippedLocked} komponen dilewati (project locked)` : ''}.`,
+      data: updated,
+      propagation,
+    });
+  } catch (error) {
+    if (error instanceof TypeError) return res.status(400).json({ error: error.message });
+    if (error.code === 'P2002') return res.status(409).json({ error: 'Item master dengan identitas yang sama sudah ada.' });
+    console.error('Error Update PriceItem:', error);
+    res.status(500).json({ error: 'Terjadi kesalahan saat mengubah item master.' });
+  }
+});
+
+/** DELETE /price-items/:id — hapus item master (ditolak kalau masih dipakai) */
+router.delete('/price-items/:id', verifyToken, authorizeRoles(...HSPK_DELETE_ROLES), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const [jobUsage, rabUsage] = await Promise.all([
+      prisma.jobComponent.count({ where: { priceItemId: id } }),
+      prisma.rabItemComponent.count({ where: { priceItemId: id } }),
+    ]);
+    if (jobUsage > 0 || rabUsage > 0) {
+      return res.status(409).json({
+        error: `Item masih dipakai di ${jobUsage} komponen HSPK dan ${rabUsage} komponen RAB. Lepas pemakaiannya dulu sebelum menghapus.`,
+      });
+    }
+    const deleted = await prisma.priceItem.delete({ where: { id } });
+    await audit(req, 200, { message: 'PRICE_ITEM_DELETE', data: deleted });
+    res.json({ message: 'Item master dihapus.', data: deleted });
+  } catch (error) {
+    console.error('Error Delete PriceItem:', error);
+    res.status(500).json({ error: 'Terjadi kesalahan saat menghapus item master.' });
+  }
 });
 
 

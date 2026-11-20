@@ -25,6 +25,7 @@ import { useRabGroups } from "../hooks/useRabGroups";
 import { useRabItems } from "../hooks/useRabItems";
 import toast from "react-hot-toast";
 import { workCategoryService } from "../services/workCategoryService";
+import { priceItemService } from "../services/priceItemService";
 import {
   buildRabSwitchClassification,
   getWorkClassificationLabel,
@@ -216,6 +217,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const [editModal, setEditModal] = useState(null);
   const [ohDetailItem, setOhDetailItem] = useState(null);
   const [ohEditDrafts, setOhEditDrafts] = useState({});
+  const [masterSyncModal, setMasterSyncModal] = useState(null);
+  const [ohDrafts, setOhDrafts] = useState({});
+  const [saveAsJobModal, setSaveAsJobModal] = useState(null);
   const [ovhNewComponent, setOvhNewComponent] = useState({ name: "", percent: "" });
 
   // State untuk Hapus Massal & Checkbox
@@ -296,7 +300,12 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const totalOperational = sumOhComponent("operationalPercent");
   const totalWasteBudget = sumOhComponent("wastePercent");
   const totalProfit = sumOhComponent("profitPercent");
-  const totalOh = totalOperational + totalWasteBudget + totalProfit;
+  // Total OVH harus sama dengan backend: RAB - RAP (mencakup komponen
+  // OPERATIONAL, WASTE, PROFIT, dan CUSTOM sekaligus).
+  const totalOh = visibleAllItems.reduce(
+    (sum, item) => sum + (Number(item.rabTotalPrice || 0) - Number(item.rapTotalPrice || 0)),
+    0,
+  );
   const showRabBreakdown = budgetMode === "rab" && isSuperAdmin;
 
   const filledItemCount = visibleAllItems.filter((it) => {
@@ -448,6 +457,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           coefficient: String(c.coefficient),
           unitPrice: String(c.unitPrice),
           grade: c.grade || "A",
+          priceItemId: c.priceItemId || null,
         }))
       : [blankComponent()];
     const initialComponents = itemOhComponents(item);
@@ -589,8 +599,132 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     ).catch((e) => console.error(e));
   };
 
-  const handleUpdateOverhead = async (item, newValue) => {
-    if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
+  // Draft inline OVH di RAB Billing: nilai ditahan di tabel, baru dikirim
+  // saat user klik Simpan (lihat RabItemsTable / ohDrafts).
+  const handleSaveOhDraft = async (item, draftMap) => {
+    if (approvalLocked) {
+      toast.error("BV/RAB sedang dikunci oleh approval.");
+      return Promise.reject(new Error("locked"));
+    }
+    const entries = Object.entries(draftMap || {});
+    if (entries.length === 0) return undefined;
+    let ohComponents;
+    try {
+      ohComponents = itemOhComponents(item).map((component) => {
+        const raw = draftMap[component.id];
+        if (raw === undefined || raw === null || raw === "") return component;
+        const value = Number(raw);
+        if (!Number.isFinite(value) || value < 0 || value > 1000) {
+          throw new TypeError(`Persen ${component.name} harus angka 0-1000.`);
+        }
+        return { ...component, percent: value };
+      });
+    } catch (e) {
+      toast.error(e.message);
+      return Promise.reject(e);
+    }
+    const subtotal = (kind) => ohComponents.filter((c) => c.kind === kind).reduce((sum, c) => sum + Number(c.percent || 0), 0);
+    const payload = {
+      operationalPercent: subtotal("OPERATIONAL"),
+      wastePercent: subtotal("WASTE"),
+      profitPercent: subtotal("PROFIT"),
+      overheadPercent: ohComponents.reduce((sum, c) => sum + Number(c.percent || 0), 0),
+      ohComponents,
+    };
+    return updateRabItem(item.id, payload)
+      .then(() => refreshGroups())
+      .then(() => toast.success("Perubahan OVH tersimpan."))
+      .catch((e) => { console.error(e); toast.error("Gagal menyimpan OVH."); throw e; });
+  };
+
+  // Tombol global di atas tabel: simpan semua draft OVH sekaligus.
+  const draftCount = Object.keys(ohDrafts).length;
+  const handleSaveAllOhDrafts = async () => {
+    if (draftCount === 0) return;
+    const entries = Object.entries(ohDrafts);
+    const results = await Promise.allSettled(
+      entries.map(([itemId, draftMap]) => {
+        const item = visibleAllItems.find((it) => it.id === itemId);
+        if (!item) return Promise.resolve();
+        return Promise.resolve(handleSaveOhDraft(item, draftMap));
+      }),
+    );
+    const failed = results.filter((r) => r.status === "rejected").length;
+    if (failed === 0) {
+      setOhDrafts({});
+      toast.success(`${entries.length} item OVH tersimpan.`);
+    } else {
+      toast.error(`${failed} item gagal disimpan. Draft tetap ada, cek kembali.`);
+    }
+  };
+  const handleDiscardAllOhDrafts = () => setOhDrafts({});
+
+  // Simpan baris pekerjaan RAB menjadi satuan pekerjaan (JobType master).
+  const canSaveAsJob = ["OWNER", "ADMIN", "PERENCANA"].includes(user?.role || "");
+  const openSaveAsJob = () => {
+    if (!editModal?.item) return;
+    setSaveAsJobModal({
+      name: editModal.item.name || "",
+      paymentUnit: editModal.item.paymentUnit || "",
+      reference: "",
+      grade: editModal.item.grade || project?.grade || "A",
+      saving: false,
+      error: "",
+    });
+  };
+  const submitSaveAsJob = async () => {
+    const form = saveAsJobModal;
+    if (!form) return;
+    const rows = (editModal.components || [])
+      .filter((c) => c.name.trim() && Number(c.coefficient) > 0)
+      .map((c) => ({
+        name: c.name.trim(),
+        section: ["BAHAN", "UPAH", "ALAT"].includes(c.section) ? c.section : "BAHAN",
+        coefficient: Number(c.coefficient),
+        unitPrice: Number(String(c.unitPrice).replace(/[^0-9]/g, "")) || 0,
+        ...(c.priceItemId ? { priceItemId: c.priceItemId } : {}),
+      }));
+    if (!form.name.trim()) return setSaveAsJobModal({ ...form, error: "Nama satuan pekerjaan wajib diisi." });
+    if (rows.some((r) => !r.priceItemId)) return setSaveAsJobModal({ ...form, error: "Semua komponen harus tersambung ke master bahan/jasa. Simpan rincian dulu (tombol Simpan Perubahan) sebelum menjadikan satuan pekerjaan." });
+    setSaveAsJobModal({ ...form, saving: true, error: "" });
+    try {
+      const res = await priceItemService.createFromRab({
+        name: form.name.trim(),
+        paymentUnit: form.paymentUnit,
+        reference: form.reference || undefined,
+        grade: form.grade,
+        period: project?.hspkPeriod || new Date().getFullYear(),
+        workCategoryId: activeWorkCategoryId || undefined,
+        components: rows,
+      });
+      toast.success(res?.message || "Satuan pekerjaan tersimpan.");
+      setSaveAsJobModal(null);
+    } catch (e) {
+      setSaveAsJobModal((prev) => ({ ...prev, saving: false, error: e.message || "Gagal menyimpan satuan pekerjaan." }));
+    }
+  };
+
+  // Popup "Simpan ke master?": kirim ulang save dengan syncToMaster=true/false.
+  const resolveMasterSync = async (syncToMaster) => {
+    const ctx = masterSyncModal;
+    if (!ctx) return;
+    setMasterSyncModal(null);
+    const compPromise = updateRabItem(ctx.item.id, {
+      components: ctx.rows,
+      ...ctx.breakdownPayload,
+      isByOwner: ctx.isByOwner,
+      isStip: ctx.isStip,
+      grade: ctx.gradeToSave,
+      syncToMaster,
+    }).then(() => refreshGroups());
+    toast.promise(compPromise, {
+      loading: syncToMaster ? "Menyimpan rincian + master..." : "Menyimpan rincian bahan & alat...",
+      success: syncToMaster ? "Rincian tersimpan, master bahan/jasa ikut diperbarui!" : "Rincian bahan & alat tersimpan!",
+      error: "Gagal menyimpan rincian bahan & alat.",
+    }).then(() => setEditModal(null)).catch((err) => console.error(err));
+  };
+
+  const handleUpdateOverhead = async (item, newValue) => {    if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
     const totalOh = Number(newValue);
     if (!Number.isFinite(totalOh) || totalOh < 0) {
       return toast.error("Overhead tidak valid.");
@@ -727,6 +861,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         section: priceItem.type === "ALAT" ? "ALAT" : priceItem.type === "UPAH" ? "UPAH" : "BAHAN",
         unitPrice: String(Math.round(Number(priceItem.price) || 0)),
         grade: rows[idx].grade || priceItem.grade || "A",
+        priceItemId: priceItem.id,
       };
       return { ...prev, components: rows, bahanResults: [], bahanQuery: "" };
     });
@@ -830,10 +965,34 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           coefficient: Number(c.coefficient),
           unitPrice: Number(String(c.unitPrice).replace(/[^0-9]/g, "")) || 0,
           grade: ["A", "B", "C", "D"].includes(c.grade) ? c.grade : "A",
+          ...(c.priceItemId ? { priceItemId: c.priceItemId } : {}),
         }));
 
       if (rows.length === 0) {
         return toast.error("Isi minimal satu baris bahan/alat.");
+      }
+
+      // Popup "Simpan ke master?": deteksi komponen ber-link master yang
+      // datanya berubah (nama/harga/satuan). Tanpa link = auto master
+      // di backend (rule Tambah Baris), tanpa popup.
+      const linkedRows = rows.filter((c) => c.priceItemId);
+      if (linkedRows.length > 0) {
+        const diffs = [];
+        for (const row of linkedRows) {
+          try {
+            // Ambil master by id langsung: nama di baris bisa saja sudah
+            // diubah user, jadi pencarian by nama tertentu miss.
+            const res = await priceItemService.get(row.priceItemId);
+            const master = res?.data;
+            if (master && (master.name !== row.name || master.unit !== row.unit || Number(master.price) !== row.unitPrice)) {
+              diffs.push({ row, master });
+            }
+          } catch { /* master check gagal: lanjut save biasa */ }
+        }
+        if (diffs.length > 0) {
+          setMasterSyncModal({ rows, breakdownPayload, item, isByOwner, isStip, gradeToSave, diffs });
+          return;
+        }
       }
 
       const compPromise = updateRabItem(item.id, {
@@ -1390,7 +1549,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
               )}
 
               {/* Ringkasan Billing: tampilkan alokasi OH saat mode RAB Selling. */}
-              <div className={styles["rab-stats-grid"]}>
+              <div className={[styles["rab-stats-grid"], showRabBreakdown ? styles["rab-selling-stats"] : ""].filter(Boolean).join(" ")}>
                 <div className={styles["rab-plate"]}>
                   <div className={styles["rab-stat-header"]}><ClipboardList size={18} className={styles["rab-stat-icon"]} /><span className={styles["rab-stat-label"]}>Total RAP</span></div>
                   <div className={[styles["rab-stat-value"], styles["gold"]].join(" ")}>{fmtRp(totalRap)}</div>
@@ -1418,7 +1577,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                       <div className={styles["rab-stat-value"]}>{fmtRp(totalOh)}</div>
                       <div className={styles["rab-stat-desc"]}>Operasional + waste + laba</div>
                     </div>
-                    <div className={styles["rab-plate"]}>
+                    <div className={[styles["rab-plate"], styles["rab-stat-hero"]].join(" ")}>
                       <div className={styles["rab-stat-header"]}><Wallet size={18} className={styles["rab-stat-icon"]} /><span className={styles["rab-stat-label"]}>Total RAB Billing</span></div>
                       <div className={[styles["rab-stat-value"], styles["gold"]].join(" ")}>{fmtRp(totalRab)}</div>
                       <div className={styles["rab-stat-desc"]}>RAP + Total OVH</div>
@@ -1449,7 +1608,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                 <span className={styles["rab-legend-item"]}><span className={[styles["rab-dot"], styles["blue"]].join(" ")} /> Komponen</span>
                 <span className={styles["rab-legend-item"]}><span className={[styles["rab-dot"], styles["purple"]].join(" ")} /> By Owner</span>
                 <span className={styles["rab-legend-item"]}><span className={[styles["rab-dot"], styles["red"]].join(" ")} /> Stip</span>
-                <span className={styles["rab-legend-item"]} title="Border kiri emas = baris belum punya harga / belum diisi">ℹ Belum diisi</span>
+                <span className={styles["rab-legend-item"]} title="Border kiri emas = baris belum punya harga / belum diisi">Belum diisi</span>
               </div>
 
               <div className={[styles["rab-plate"], styles["rab-search-plate"]].join(" ")}>
@@ -1459,6 +1618,18 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                 </div>
               </div>
 
+              {draftCount > 0 && budgetMode === "rab" && isSuperAdmin && (
+                <div className={styles["rab-draft-bar"]}>
+                  <span className={styles["rab-draft-msg"]}>
+                    <span className={styles["rab-draft-badge"]}>{draftCount}</span>
+                    perubahan OVH belum disimpan
+                  </span>
+                  <div className={styles["rab-draft-bar-actions"]}>
+                    <button className={styles["rab-btn"]} type="button" onClick={handleDiscardAllOhDrafts}>Buang</button>
+                    <button className={[styles["rab-btn"], styles["rab-btn-primary"]].join(" ")} type="button" onClick={handleSaveAllOhDrafts}>Simpan Semua OVH</button>
+                  </div>
+                </div>
+              )}
               <div className={[styles["rab-plate"], styles["rab-tree-plate"]].join(" ")}>
                 {loadingGroups ? (
                   <p className={styles["rab-state-message"]}>Memuat data RAB...</p>
@@ -1476,6 +1647,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                       onDeleteItem={canEditRap ? deleteItem : null}
                       onUpdateOverhead={canEditOverhead ? handleUpdateOverhead : null}
                       onUpdateOhComponent={canEditOverhead ? handleUpdateOhComponent : null}
+                      onSaveOhDraft={canEditOverhead ? handleSaveOhDraft : null}
+                      ohDrafts={ohDrafts}
+                      setOhDrafts={setOhDrafts}
                       ohDefinitions={projectOhDefinitions}
                       onShowOhDetail={(it, num) => setOhDetailItem({ item: it, itemNumber: num })}
                       canEditRap={canEditRap}
@@ -1515,6 +1689,92 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       )}
 
       {/* ================= DETAIL OH BREAKDOWN ================= */}
+      {saveAsJobModal && (
+        <div className={styles["rab-modal-overlay-top"]} onClick={() => !saveAsJobModal.saving && setSaveAsJobModal(null)}>
+          <div className={styles["rab-modal"]} style={{ width: "min(520px, 100%)" }} onClick={(e) => e.stopPropagation()}>
+            <h3>Simpan sebagai Satuan Pekerjaan</h3>
+            <p className={styles["rab-form-hint"]}>
+              Baris pekerjaan ini beserta rincian bahan/alat/jasanya akan tersimpan di master HSPK.
+              Nanti bisa dipanggil lewat "Tarik Master AHSP" tanpa input ulang.
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Nama satuan pekerjaan
+                <input
+                  className={styles["rab-form-input"]}
+                  value={saveAsJobModal.name}
+                  onChange={(e) => setSaveAsJobModal((p) => ({ ...p, name: e.target.value }))}
+                  placeholder="cth: Pasang keramik 60x60 lantai"
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Satuan
+                <input
+                  className={styles["rab-form-input"]}
+                  value={saveAsJobModal.paymentUnit}
+                  onChange={(e) => setSaveAsJobModal((p) => ({ ...p, paymentUnit: e.target.value }))}
+                  placeholder="cth: m2"
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Kode/Reference (opsional)
+                <input
+                  className={styles["rab-form-input"]}
+                  value={saveAsJobModal.reference}
+                  onChange={(e) => setSaveAsJobModal((p) => ({ ...p, reference: e.target.value }))}
+                  placeholder="kosongkan untuk auto"
+                />
+              </label>
+              {saveAsJobModal.error && (
+                <div style={{ padding: "8px 10px", border: "1px solid #c0392b", borderRadius: 6, color: "#e74c3c", fontSize: 12 }}>
+                  {saveAsJobModal.error}
+                </div>
+              )}
+            </div>
+            <div className={styles["rab-modal-actions"]} style={{ marginTop: 18 }}>
+              <button className={styles["rab-btn"]} type="button" disabled={saveAsJobModal.saving} onClick={() => setSaveAsJobModal(null)}>Batal</button>
+              <button className={[styles["rab-btn"], styles["rab-btn-primary"]].join(" ")} type="button" disabled={saveAsJobModal.saving} onClick={submitSaveAsJob}>
+                {saveAsJobModal.saving ? "Menyimpan..." : "Simpan ke Master HSPK"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {masterSyncModal && (() => {
+        const fmt = (v) => Number(v || 0).toLocaleString("id-ID");
+        return (
+          <div className={styles["rab-modal-overlay-top"]} onClick={() => setMasterSyncModal(null)}>
+            <div className={styles["rab-modal"]} onClick={(e) => e.stopPropagation()}>
+              <h3>Simpan ke master bahan dan jasa?</h3>
+              <table className={styles["rab-oh-detail-table"]}>
+                <thead>
+                  <tr><th>Item</th><th>Master (sebelum)</th><th>RAB (baru)</th></tr>
+                </thead>
+                <tbody>
+                  {masterSyncModal.diffs.map(({ row, master }) => (
+                    <tr key={row.priceItemId}>
+                      <td><b>{master.name}</b><small> ({row.section}, {master.unit})</small></td>
+                      <td>{master.name !== row.name ? `${master.name} · ` : ""}{fmt(master.price)}</td>
+                      <td><b>{row.name}</b> · {fmt(row.unitPrice)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className={styles["rab-form-hint"]}>
+                Ya = master bahan/jasa diperbarui dan HSPK yang memakainya ikut harga baru.
+                Tidak = perubahan hanya berlaku untuk item RAB ini.
+              </p>
+              <div className={styles["rab-modal-actions"]}>
+                <button className={styles["rab-btn"]} type="button" onClick={() => setMasterSyncModal(null)}>Batal</button>
+                <button className={styles["rab-btn"]} type="button" onClick={() => resolveMasterSync(false)}>Hanya RAB ini</button>
+                <button className={[styles["rab-btn"], styles["rab-btn-primary"]].join(" ")} type="button" onClick={() => resolveMasterSync(true)}>Simpan ke Master</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {ohDetailItem && (() => {
         const it = ohDetailItem.item;
         const rapUnit = Number(it.rapUnitPrice || 0);
@@ -1896,6 +2156,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
 
             <div className={styles["rab-modal-actions"]} style={{ marginTop: '24px' }}>
               <button className={styles["rab-btn"]} onClick={() => setEditModal(null)} type="button">Batal</button>
+              {canSaveAsJob && editModal.pricingMode === "komponen" && (
+                <button className={styles["rab-btn"]} onClick={openSaveAsJob} type="button" title="Simpan baris pekerjaan ini ke master HSPK agar bisa dipakai lagi nanti">Simpan sebagai Satuan Pekerjaan</button>
+              )}
               <button className={[styles["rab-btn"], styles["rab-btn-primary"]].join(" ")} onClick={handleSaveEdit} type="button">Simpan Perubahan</button>
             </div>
           </div>
@@ -2053,6 +2316,9 @@ function RabGroupNode({
   onDeleteItem,
   onUpdateOverhead,
   onUpdateOhComponent,
+  onSaveOhDraft,
+  ohDrafts,
+  setOhDrafts,
   ohDefinitions,
   onShowOhDetail,
   canEditRap,
@@ -2096,6 +2362,9 @@ function RabGroupNode({
           onDelete={onDeleteItem}
           onUpdateOverhead={onUpdateOverhead}
           onUpdateOhComponent={onUpdateOhComponent}
+          onSaveOhDraft={onSaveOhDraft}
+          ohDrafts={ohDrafts}
+          setOhDrafts={setOhDrafts}
           ohDefinitions={ohDefinitions}
           onShowOhDetail={onShowOhDetail}
           canEditRap={canEditRap}
@@ -2119,6 +2388,9 @@ function RabGroupNode({
           onDeleteItem={onDeleteItem}
           onUpdateOverhead={onUpdateOverhead}
           onUpdateOhComponent={onUpdateOhComponent}
+          onSaveOhDraft={onSaveOhDraft}
+          ohDrafts={ohDrafts}
+          setOhDrafts={setOhDrafts}
           ohDefinitions={ohDefinitions}
           onShowOhDetail={onShowOhDetail}
           canEditRap={canEditRap}
@@ -2133,7 +2405,7 @@ function RabGroupNode({
   );
 }
 
-function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, onUpdateOhComponent, ohDefinitions, onShowOhDetail, canEditRap, canEditOverhead, budgetMode, isSuperAdmin, selectedItemIds, onToggleSelect, visibleAllItems, onToggleAll }) {
+function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, onUpdateOhComponent, onSaveOhDraft, ohDrafts, setOhDrafts, ohDefinitions, onShowOhDetail, canEditRap, canEditOverhead, budgetMode, isSuperAdmin, selectedItemIds, onToggleSelect, visibleAllItems, onToggleAll }) {
   const parents = (items || []).filter((it) => !it.parentId);
   const childrenByParent = useMemo(() => {
     const map = new Map();
@@ -2169,9 +2441,11 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
 
   const renderRow = (item, idx, isParent = false, hasChildren = false) => {
       const source = getItemSource(item);
-      const rowClass = [
-        selectedItemIds.includes(item.id) ? styles["rab-row-selected"] : "",
-        isParent ? styles["rab-parent-row"] : styles["rab-child-row"],
+                const rowHasDraft = Boolean(ohDrafts[item.id] && Object.keys(ohDrafts[item.id]).length);
+                const rowClass = [
+                  selectedItemIds.includes(item.id) ? styles["rab-row-selected"] : "",
+                  rowHasDraft ? styles["rab-row-draft"] : "",
+                  isParent ? styles["rab-parent-row"] : styles["rab-child-row"],
         !item.isByOwner && !item.isStip && Number(item.rapUnitPrice || 0) <= 0 && !hasChildren ? styles["rab-unfilled"] : "",
       ].filter(Boolean).join(" ");
 
@@ -2239,28 +2513,31 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
           <>
             {dynamicOhComponents.map((component) => {
               const current = rowOhComponents(item).find((c) => c.id === component.id);
+              const itemDraft = ohDrafts[item.id] || {};
+              const draftValue = itemDraft[component.id];
+              const savedPercent = Number(current?.percent || 0);
               return (
                 <td key={component.id} className={[styles["rab-mono"], styles["rab-oh-cell"]].join(" ")}>
                   {!hasChildren && (
-                    canEditOverhead && onUpdateOhComponent ? (
+                    canEditOverhead && onSaveOhDraft ? (
                       <input
                         className={styles["rab-oh-inline-input"]}
                         type="number"
                         min="0"
                         max="1000"
                         step="0.01"
-                        defaultValue={Number(current?.percent || 0)}
-                        key={`${item.id}-${component.id}-${current?.percent || 0}`}
+                        value={draftValue !== undefined ? draftValue : savedPercent}
+                        key={`${item.id}-${component.id}-${savedPercent}`}
                         aria-label={`${component.name} (%) untuk ${item.name}`}
-                        title={`${component.name} (%) — Enter atau pindah fokus untuk menyimpan`}
-                        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-                        onBlur={(e) => {
-                          const next = Number(e.target.value);
-                          if (!Number.isFinite(next) || next < 0) return;
-                          onUpdateOhComponent(item, component.id, next);
+                        title={`${component.name} (%) — perubahan ditahan, klik Simpan di kolom OVH untuk menyimpan`}
+                        onChange={(e) => {
+                          setOhDrafts((prev) => ({
+                            ...prev,
+                            [item.id]: { ...(prev[item.id] || {}), [component.id]: e.target.value },
+                          }));
                         }}
                       />
-                    ) : `${Number(current?.percent || 0).toFixed(2)}%`
+                    ) : `${savedPercent.toFixed(2)}%`
                   )}
                 </td>
               );
@@ -2279,6 +2556,21 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
                   </button>
                 </div>
               )}
+              {!hasChildren && canEditOverhead && onSaveOhDraft && ohDrafts[item.id] && (() => {
+                const draftPct = rowOhComponents(item).reduce((sum, component) => {
+                  const raw = ohDrafts[item.id]?.[component.id];
+                  const value = raw !== undefined && raw !== "" && raw !== null ? Number(raw) : Number(component.percent || 0);
+                  return sum + (Number.isFinite(value) ? value : 0);
+                }, 0);
+                const draftRabUnit = Number(item.rapUnitPrice || 0) * (1 + draftPct / 100);
+                const currentRabUnit = Number(item.rabUnitPrice || 0);
+                if (draftRabUnit === currentRabUnit) return null;
+                return (
+                  <span className={styles["rab-oh-preview"]}>
+                    Preview RAB: {fmtRp(draftRabUnit)}
+                  </span>
+                );
+              })()}
             </td>
           </>
         )}

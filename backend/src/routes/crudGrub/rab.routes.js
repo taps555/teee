@@ -11,6 +11,7 @@ const { normalizeAhspOverhead } = require("../../services/ahspPricingService");
 const { recordChange } = require("../../services/bvRabAuditService");
 const { assertProjectEditable } = require("../../services/bvRabApprovalService");
 const { resolveOhBreakdown, calculateRabOh, normalizeOhDefinitions, alignOhComponents, DEFAULT_OH_DEFINITIONS } = require("../../services/rabOhService");
+const { findMasterMatch, propagatePriceToActiveRab } = require("../../services/priceItemPropagationService");
 
 const redactSellingResponse = (req, res, next) => {
   if (req.user?.role === "OWNER") return next();
@@ -124,6 +125,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
       ohComponents,
       ohDefinitions,
       components,
+      syncToMaster,
       groupId,
       isByOwner,
       isStip,
@@ -206,6 +208,33 @@ router.put("/rab-items/:id", async (req, res, next) => {
     // 1. TENTUKAN HARGA SATUAN RAP (MODAL)
     if (Array.isArray(components)) {
       let baseTotal = 0;
+      // Link komponen ke master PriceItem (rule "Tambah Baris"):
+      // - priceItemId dari FE (dipilih dari search master) dipakai apa adanya.
+      // - Tanpa priceItemId: cocokkan by type+name+unit (scope grade/kategori).
+      //   Ketemu -> link. Tidak ketemu -> buat master baru dari input.
+      const period = await prisma.project.findUnique({ where: { id: existing.projectId }, select: { hspkPeriod: true } }).then((p) => p?.hspkPeriod);
+      const resolvedPriceIds = new Map();
+      for (const c of components) {
+        if (c.priceItemId) { resolvedPriceIds.set(c, c.priceItemId); continue; }
+        const match = await findMasterMatch(prisma, {
+          type: c.section, name: c.name, unit: c.unit,
+          period, grade: c.grade, workCategoryId: existing.workCategoryId,
+        });
+        if (match) { resolvedPriceIds.set(c, match.id); continue; }
+        const created = await prisma.priceItem.create({
+          data: {
+            type: c.section,
+            name: String(c.name).trim(),
+            unit: String(c.unit).trim(),
+            price: Number(c.unitPrice),
+            period: Number(period) || new Date().getFullYear(),
+            grade: ["A", "B", "C", "D"].includes(c.grade) ? c.grade : "A",
+            workCategoryId: existing.workCategoryId || null,
+            discipline: existing.discipline || null,
+          },
+        });
+        resolvedPriceIds.set(c, created.id);
+      }
       const rows = components.map((c) => {
         const lineTotal = Number(c.coefficient) * Number(c.unitPrice);
         baseTotal += lineTotal;
@@ -217,6 +246,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
           unitPrice: c.unitPrice,
           lineTotal,
           grade: ["A", "B", "C", "D"].includes(c.grade) ? c.grade : "A",
+          priceItemId: resolvedPriceIds.get(c) || null,
         };
       });
 
@@ -301,6 +331,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
               unitPrice: row.unitPrice,
               lineTotal: row.lineTotal,
               grade: row.grade,
+              priceItemId: row.priceItemId || null,
             },
           });
         }
@@ -339,7 +370,28 @@ router.put("/rab-items/:id", async (req, res, next) => {
       return saved;
     });
 
-    res.json({ message: "Item RAB berhasil diperbarui", data: updated });
+    // Popup "Simpan ke master?": dorong harga/nama komponen ke PriceItem
+    // yang di-link, lalu propagasikan ke RAB aktif lain (tanpa approval baru).
+    let masterSynced = 0;
+    if (syncToMaster && Array.isArray(components)) {
+      for (const c of components) {
+        if (!c.priceItemId) continue;
+        const target = await prisma.priceItem.findUnique({ where: { id: c.priceItemId } });
+        if (!target) continue;
+        const nextName = String(c.name || target.name).trim() || target.name;
+        const nextPrice = Number(c.unitPrice);
+        const nextUnit = String(c.unit || target.unit).trim() || target.unit;
+        if (nextName === target.name && nextPrice === Number(target.price) && nextUnit === target.unit) continue;
+        await prisma.priceItem.update({
+          where: { id: c.priceItemId },
+          data: { name: nextName, unit: nextUnit, price: Number.isFinite(nextPrice) ? nextPrice : Number(target.price) },
+        });
+        await propagatePriceToActiveRab(prisma, c.priceItemId);
+        masterSynced += 1;
+      }
+    }
+
+    res.json({ message: "Item RAB berhasil diperbarui", data: updated, masterSynced });
   } catch (error) {
     console.error("Error Update RabItem:", error);
     res

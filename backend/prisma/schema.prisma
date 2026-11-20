@@ -237,6 +237,7 @@ model PriceItem {
   updatedAt      DateTime      @updatedAt
 
   usages JobComponent[]
+  rabUsages RabItemComponent[]
 
   // satu nama+satuan+tipe hanya boleh punya 1 harga per periode
   @@unique([type, name, unit, period, discipline, grade], name: "uniq_price_item")
@@ -551,11 +552,18 @@ model RabItemComponent {
 
   name        String
   unit        String
-  section     ResourceType
+  section     ResourceType // A = UPAH, B = BAHAN, C = ALAT
   coefficient Decimal      @db.Decimal(14, 6)
   unitPrice   Decimal      @db.Decimal(18, 4)
   lineTotal   Decimal      @db.Decimal(18, 4)
   grade       String       @default("A")
+
+  // Link opsional ke master PriceItem: kalau terisi, perubahan harga master
+  // otomatis menjalar ke RAB aktif lewat service propagasi.
+  priceItemId String?
+  priceItem   PriceItem? @relation(fields: [priceItemId], references: [id], onDelete: SetNull)
+
+  @@index([priceItemId])
 
   // [DINONAKTIFKAN] Fitur distribusi & split material dibatalkan.
   // Kolom fisik tetap ada di database agar tidak destruktif.
