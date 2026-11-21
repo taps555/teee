@@ -225,6 +225,7 @@ router.get('/price-items', async (req, res) => {
     orderBy: { name: 'asc' },
     skip: (pageNum - 1) * size,
     take: size,
+    include: { workCategory: { select: { id: true, code: true, name: true } } },
   });
   res.json({ data: items, pagination: { total, page: pageNum, pageSize: size } });
 });

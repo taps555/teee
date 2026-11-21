@@ -1116,6 +1116,75 @@
   color: var(--rab-gold-bright);
 }
 
+/* Hasil pencarian master AHSP (Tarik Master AHSP / Suntik Massal) */
+.rab-job-results {
+  margin-top: 10px;
+  max-height: 230px;
+  overflow-y: auto;
+  background: #100f0d;
+  border: 1px solid #39342b;
+  border-radius: 6px;
+}
+.rab-job-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--rab-border-soft);
+  color: var(--rab-text);
+  font-family: "Manrope", sans-serif;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.rab-job-result:last-child { border-bottom: 0; }
+.rab-job-result:hover { background: rgba(201, 162, 75, 0.1); }
+.rab-job-result-selected {
+  background: rgba(201, 162, 75, 0.16);
+  box-shadow: inset 3px 0 0 0 var(--rab-gold-bright, #d4af37);
+}
+.rab-job-code {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11.5px;
+  color: var(--rab-gold-dim);
+  min-width: 84px;
+  white-space: nowrap;
+}
+.rab-job-result-selected .rab-job-code { color: var(--rab-gold-bright, #d4af37); }
+.rab-job-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.rab-job-info b {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rab-job-info small {
+  color: #a89c85;
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rab-job-flag {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid #7d6733;
+  color: #e8c874;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
 /* Modal komponen */
 .rab-modal:has(.rab-komp-table) {
   width: min(1120px, calc(100vw - 40px));

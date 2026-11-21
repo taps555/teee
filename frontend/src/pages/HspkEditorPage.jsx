@@ -28,6 +28,8 @@ function HspkEditorPage() {
   const [masterQuery, setMasterQuery] = useState('');
   const [masterPage, setMasterPage] = useState(1);
   const [masterPagination, setMasterPagination] = useState({ total: 0, pageSize: 50 });
+  // Kategori tujuan saat MEMINDAHKAN item HSPK ke kategori lain (edit mode).
+  const [moveCategoryId, setMoveCategoryId] = useState('');
   const [master, setMaster] = useState([]);
   const [codeCategories, setCodeCategories] = useState([]);
   const [codeOptions, setCodeOptions] = useState([]);
@@ -90,6 +92,7 @@ function HspkEditorPage() {
         }))),
       };
       setDetail(result);
+      setMoveCategoryId('');
     } catch (error) {
       toast.error(error.message || 'Gagal memuat detail HSPK.');
     } finally {
@@ -224,7 +227,10 @@ function HspkEditorPage() {
         reference: detail.reference,
         period: Number(detail.period),
         grade: detail.grade || null,
-        workCategoryId: categoryId || null,
+        // Edit mode: kategori bisa DIPINDAHKAN lewat dropdown "Pindah ke
+        // kategori" — default tetap kategori item saat ini (HSPK global:
+        // penempatan kategori hanya label, bukan pembatas pemakaian).
+        workCategoryId: (moveCategoryId || detail.workCategoryId || categoryId) || null,
         components: detail.components.map(({ priceItemId, section, coefficient, unitPrice }) => ({
           priceItemId,
           section,
@@ -293,6 +299,21 @@ function HspkEditorPage() {
                   <input value={detail.category || ""} readOnly />
                 )}
               </label>
+              {!createMode && (
+                <label>
+                  Pindah ke kategori
+                  <select
+                    value={moveCategoryId}
+                    onChange={(event) => setMoveCategoryId(event.target.value)}
+                  >
+                    <option value="">— tetap di kategori ini —</option>
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>{c.code} — {c.name}</option>
+                    ))}
+                  </select>
+                  <small>Item tetap bisa dipakai semua kategori (HSPK global); pindah hanya mengubah letaknya di daftar sheet.</small>
+                </label>
+              )}
               <label className="hspk-code-group-field">
                 Jenis pekerjaan
                 {createMode ? (

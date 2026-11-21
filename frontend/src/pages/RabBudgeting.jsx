@@ -710,7 +710,10 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         reference: form.reference || undefined,
         grade: form.grade,
         period: project?.hspkPeriod || new Date().getFullYear(),
-        workCategoryId: activeWorkCategoryId || undefined,
+        // Kategori mengikuti kategori baris RAB yang disimpan (bukan tab
+        // aktif) — kalau item di kategori Interior, master tersimpan di
+        // Interior, bukan nempel default ke kategori pertama.
+        workCategoryId: (editModal?.item?.workCategoryId || activeWorkCategoryId) || undefined,
         components: rows,
       });
       toast.success(res?.message || "Satuan pekerjaan tersimpan.");
@@ -792,12 +795,10 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       const grade = itemWorkCategoryId
         ? (categoryConfig?.grade || item.grade || selectedFilterCategory?.grade || null)
         : (item.grade || project?.grade || null);
+      // HSPK GLOBAL: master satuan pekerjaan dipakai lintas semua kategori
+      // (struktur/arsitek/MEP/interior saling bisa narik) — pencarian hanya
+      // per keyword + grade + periode, tanpa scope kategori.
       const params = new URLSearchParams({ q: query.trim() });
-      if (itemWorkCategoryId) {
-        params.set("workCategoryId", itemWorkCategoryId);
-      } else if (discipline && discipline !== ALL_CATEGORY_FILTER) {
-        params.set("discipline", discipline);
-      }
       if (grade) params.set("grade", grade);
       if (project?.hspkPeriod) params.set("period", project.hspkPeriod);
 
@@ -823,7 +824,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       return setEditModal((prev) => ({ ...prev, bahanResults: [] }));
     }
     try {
-      // Scope master resource mengikuti item AHSP: kategori, grade, periode.
+      // HSPK GLOBAL: master bahan/alat/jasa dicari lintas semua kategori —
+      // sama seperti penarikan HSPK. Yang tetap difilter: grade & periode.
       const item = editModal.item || {};
       const itemWorkCategoryId = item.workCategoryId || activeWorkCategoryId;
       const categoryConfig = itemWorkCategoryId
@@ -832,8 +834,6 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       const period = project?.hspkPeriod;
       const grade = item.grade || categoryConfig?.grade || project?.grade || "";
       const scope = new URLSearchParams({ q: query.trim() });
-      if (itemWorkCategoryId) scope.set("workCategoryId", itemWorkCategoryId);
-      if (item.discipline || activeDiscipline) scope.set("discipline", item.discipline || activeDiscipline);
       if (grade) scope.set("grade", grade);
       if (period) scope.set("period", period);
       const queryString = scope.toString();
@@ -1095,12 +1095,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         ? (project?.workCategories || []).find((entry) => entry.workCategoryId === bulkWorkCategoryId)
         : null;
       const grade = categoryConfig?.grade || null;
+      // HSPK GLOBAL: bulk switch juga mencari lintas semua kategori.
       const params = new URLSearchParams({ q: query.trim() });
-      if (bulkWorkCategoryId) {
-        params.set("workCategoryId", bulkWorkCategoryId);
-      } else if (activeDiscipline && activeDiscipline !== ALL_CATEGORY_FILTER) {
-        params.set("discipline", activeDiscipline);
-      }
       if (grade) params.set("grade", grade);
       if (project?.hspkPeriod) params.set("period", project.hspkPeriod);
 
@@ -2027,21 +2023,36 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                   <input className={styles["rab-form-input"]} placeholder="Ketik nama pekerjaan dari AHSP..." value={editModal.switchQuery} onChange={(e) => searchSwitchJobs(e.target.value)} />
                 </label>
                 {editModal.switchResults.length > 0 && (
-                  <label className={styles["rab-form-label"]} style={{ marginTop: '12px' }}>
-                    Pilih Hasil Pencarian:
-                    <select className={styles["rab-form-input"]} size={4} value={editModal.sourceJobId || ""} onChange={(e) => setEditModal({ ...editModal, sourceJobId: e.target.value })}>
-                      <option value="" disabled>-- Klik salah satu Master AHSP di bawah ini --</option>
-                      {editModal.switchResults.map((job) => (
-                        <option key={job.id} value={job.id}>{job.reference ? `${job.reference} — ` : ""}{job.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                {editModal.sourceJobId && (
-                  <div className={styles["rab-ahsp-hint"]}>
-                    AHSP terpilih: {editModal.switchResults.find(j => j.id === editModal.sourceJobId)?.name || editModal.sourceJobId}
+                  <div className={styles["rab-job-results"]}>
+                    {editModal.switchResults.map((job) => (
+                      <button
+                        key={job.id}
+                        type="button"
+                        className={[styles["rab-job-result"], editModal.sourceJobId === job.id ? styles["rab-job-result-selected"] : ""].join(" ")}
+                        onClick={() => setEditModal((prev) => ({ ...prev, sourceJobId: job.id }))}
+                        title={job.name}
+                      >
+                        <span className={styles["rab-job-code"]}>{job.reference || '—'}</span>
+                        <span className={styles["rab-job-info"]}>
+                          <b>{job.name}</b>
+                          <small>
+                            {job.workCategory?.code || job.discipline || 'TANPA KATEGORI'} · {job.paymentUnit || '-'} · Grade {job.grade || '-'} · {job.period}
+                          </small>
+                        </span>
+                        {job.needsReview && <span className={styles["rab-job-flag"]}>perlu dicek</span>}
+                      </button>
+                    ))}
                   </div>
                 )}
+                {editModal.sourceJobId && (() => {
+                  const picked = editModal.switchResults.find(j => j.id === editModal.sourceJobId);
+                  return picked ? (
+                    <div className={styles["rab-ahsp-hint"]}>
+                      AHSP terpilih: <b>{picked.reference || ''} {picked.name}</b>
+                      <small> — {picked.workCategory?.name || picked.discipline || 'tanpa kategori'} · {picked.paymentUnit} · grade {picked.grade || '-'} · periode {picked.period}</small>
+                    </div>
+                  ) : null;
+                })()}
               </div>
             )}
 
@@ -2185,7 +2196,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                       >
                         <span>{p.name}</span>
                         <span style={{ opacity: 0.7 }}>
-                          {p.type === "UPAH" ? "Jasa" : p.type === "ALAT" ? "Alat" : "Bahan"} · {p.unit} · {fmtRp(p.price)}
+                          {p.workCategory?.code || 'GLOBAL'} · {p.type === "UPAH" ? "Jasa" : p.type === "ALAT" ? "Alat" : "Bahan"} · {p.unit} · {fmtRp(p.price)}
                         </span>
                       </button>
                     ))}
@@ -2269,12 +2280,26 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                 <input className={styles["rab-form-input"]} placeholder="Ketik nama pekerjaan..." value={bulkSwitchModal.switchQuery} onChange={(e) => searchBulkSwitchJobs(e.target.value)} />
               </label>
               {bulkSwitchModal.switchResults.length > 0 && (
-                <select className={styles["rab-form-input"]} size={4} style={{ marginTop: '12px' }} value={bulkSwitchModal.sourceJobId || ""} onChange={(e) => setBulkSwitchModal({ ...bulkSwitchModal, sourceJobId: e.target.value })}>
-                  <option value="" disabled>-- Pilih Master AHSP --</option>
+                <div className={styles["rab-job-results"]} style={{ marginTop: '12px' }}>
                   {bulkSwitchModal.switchResults.map((job) => (
-                    <option key={job.id} value={job.id}>{job.reference ? `${job.reference} — ` : ""}{job.name}</option>
+                    <button
+                      key={job.id}
+                      type="button"
+                      className={[styles["rab-job-result"], bulkSwitchModal.sourceJobId === job.id ? styles["rab-job-result-selected"] : ""].join(" ")}
+                      onClick={() => setBulkSwitchModal((prev) => ({ ...prev, sourceJobId: job.id }))}
+                      title={job.name}
+                    >
+                      <span className={styles["rab-job-code"]}>{job.reference || '—'}</span>
+                      <span className={styles["rab-job-info"]}>
+                        <b>{job.name}</b>
+                        <small>
+                          {job.workCategory?.code || job.discipline || 'TANPA KATEGORI'} · {job.paymentUnit || '-'} · Grade {job.grade || '-'} · {job.period}
+                        </small>
+                      </span>
+                      {job.needsReview && <span className={styles["rab-job-flag"]}>perlu dicek</span>}
+                    </button>
                   ))}
-                </select>
+                </div>
               )}
             </div>
             <div className={styles["rab-oh-grid"]} style={{ marginTop: '16px' }}>
