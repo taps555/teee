@@ -1070,6 +1070,24 @@
   vertical-align: middle;
   border-bottom: 1px solid var(--rab-border-soft);
 }
+.rab-komp-dragcell {
+  width: 3%;
+  text-align: center;
+  padding: 0 2px !important;
+}
+.rab-komp-dragcell span {
+  cursor: grab;
+  color: var(--rab-gold-dim);
+  font-size: 13px;
+  user-select: none;
+  display: inline-block;
+  padding: 2px 4px;
+}
+.rab-komp-dragcell span:hover { color: var(--rab-gold-bright, #d4af37); }
+.rab-komp-row-dragging { opacity: 0.4; }
+.rab-komp-row-over td {
+  border-top: 2px dashed #d4af37 !important;
+}
 .rab-komp-results {
   margin-top: 6px;
   max-height: 190px;
