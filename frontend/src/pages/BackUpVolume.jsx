@@ -840,6 +840,14 @@ function filterBvByCategory(items, category) {
   }, []);
 }
 
+// Identitas kategori pekerjaan sebuah baris (workCategoryId baru atau
+// disciplineLabel lawas) — dipakai untuk validasi pindah antar baris/group.
+function getRowCategory(item) {
+  if (item?.workCategoryId) return `wc:${item.workCategoryId}`;
+  if (item?.disciplineLabel) return `dl:${String(item.disciplineLabel).toUpperCase()}`;
+  return null;
+}
+
 export default function BackUpVolume({ initialProjectId = null, onProjectChange, onGoToRab }) {
   const { projects, loading: loadingProjects } = useProjects();
   const [selectedProjectId, setSelectedProjectId] = useState(initialProjectId || '');
@@ -898,6 +906,19 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   const { bvItems, loading: loadingBv, refresh, deleteBvItem, deleteBulk, linkToRab, linkToRabBulk, syncBvItem, syncBulk, cloneBulk, reorderItems, reorderGroups, cloneGroup } = useBvItems(selectedProjectId);
 
   const [groups, setGroups] = useState([]);
+  // Flat semua group (root + sub-group nested) — tree dari API tidak bisa
+  // di-find() langsung untuk sub-group, jadi disiapkan versi rata di sini.
+  const flatGroups = React.useMemo(() => {
+    const acc = [];
+    const walk = (list) => {
+      (list || []).forEach((grp) => {
+        acc.push(grp);
+        if (grp.children?.length) walk(grp.children);
+      });
+    };
+    walk(groups);
+    return acc;
+  }, [groups]);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [checkedIds, setCheckedIds] = useState([]);
   const [collapsedHeaderIds, setCollapsedHeaderIds] = useState(new Set());
@@ -905,6 +926,12 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   const [dragOverItemId, setDragOverItemId] = useState(null);
   const [draggedGroupId, setDraggedGroupId] = useState(null);
   const [dragOverGroupId, setDragOverGroupId] = useState(null);
+  const [dragOverGroupHeadId, setDragOverGroupHeadId] = useState(null);
+  const [draggedSubGroupId, setDraggedSubGroupId] = useState(null);
+  const [dragOverSubGroupHeadId, setDragOverSubGroupHeadId] = useState(null);
+  // Baris yang sedang di-hover di AREA ATAS-nya (drop = sisip di atas,
+  // bukan nest ke bawah).
+  const [dragOverTopId, setDragOverTopId] = useState(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [approvalLocked, setApprovalLocked] = useState(false);
   const [rabBusyMessage, setRabBusyMessage] = useState('');
@@ -1300,20 +1327,165 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   const handleRowDragOver = (event, item) => {
     if (!draggedItemId || draggedItemId === item.id) return;
     event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
+    // Posisi hover: dekat tepi ATAS baris = sisip di atas; selain itu =
+    // nest (kalau target header) / reorder.
+    const rect = event.currentTarget.getBoundingClientRect();
+    const nearTop = (event.clientY - rect.top) < Math.min(rect.height * 0.4, 22);
+    setDragOverTopId(nearTop ? item.id : null);
+
+    // Nest hanya boleh: baris biasa (top-level, bukan header, bukan sub-baris)
+    // masuk ke bawah header. Sisip di atas boleh untuk tingkat yang sama.
+    const isHeader = item.isHeaderOnly || (item.children?.length || 0) > 0;
+    const src = bvItemsById.get(draggedItemId);
+    const srcIsHeader = !!src && (src.isHeaderOnly || (src.children?.length || 0) > 0);
+    const nestOK = isHeader && !!src && !srcIsHeader && !src.parentBvItemId && !nearTop;
+    const sameLevel = !!src && (src.parentBvItemId || null) === (item.parentBvItemId || null);
+    const crossTable = !!src && ((src.groupId || null) !== (item.groupId || null) || !!src.parentBvItemId);
+    const insertOK = nearTop && sameLevel;
+    event.dataTransfer.dropEffect = (crossTable && !nestOK && !insertOK) ? 'none' : 'move';
     setDragOverItemId(item.id);
+  };
+
+  // Nest baris (termasuk sub-baris) ke bawah baris HEADER tujuan.
+  // Dipanggil untuk drop lintas tabel MAUPUN tabel yang sama.
+  const moveRowIntoTable = async (sourceId, targetItem, tableRows) => {
+    const sourceItem = bvItemsById.get(sourceId);
+    if (!sourceItem) return;
+
+    const isTargetHeader = targetItem.isHeaderOnly || (targetItem.children?.length || 0) > 0;
+    if (!isTargetHeader || targetItem.parentBvItemId) {
+      toast.error(`"${targetItem.name}" bukan baris induk/header — baris hanya bisa masuk ke bawah header.`);
+      return;
+    }
+
+    // Aturan: hanya BARIS yang boleh jadi anak header. Header tidak boleh
+    // jadi anak header lain, dan sub-baris tidak boleh pindah jadi anak header.
+    const isSourceHeader = sourceItem.isHeaderOnly || (sourceItem.children?.length || 0) > 0;
+    if (isSourceHeader) {
+      toast.error(`"${sourceItem.name}" adalah header — header tidak bisa menjadi sub-baris header lain.`);
+      return;
+    }
+    if (sourceItem.parentBvItemId) {
+      toast.error(`"${sourceItem.name}" adalah sub-baris — sub-baris tidak bisa pindah jadi anak header lain.`);
+      return;
+    }
+
+    const sourceCat = getRowCategory(sourceItem);
+    const targetCat = getRowCategory(targetItem);
+    if (sourceCat && targetCat && sourceCat !== targetCat) {
+      toast.error('Kategori pekerjaan baris berbeda — tidak bisa dipindahkan.');
+      return;
+    }
+
+    // Cegah siklus: baris tujuan tidak boleh turunan dari baris sumber.
+    let cursor = targetItem.parentBvItemId || null;
+    const seen = new Set();
+    while (cursor && !seen.has(cursor)) {
+      if (cursor === sourceId) {
+        toast.error('Baris tidak bisa dipindahkan ke bawah turunannya sendiri.');
+        return;
+      }
+      seen.add(cursor);
+      const parentRow = bvItemsById.get(cursor);
+      cursor = parentRow?.parentBvItemId || null;
+    }
+
+    const movedCount = sourceItem.children?.length || 0;
+    if (movedCount > 0 && !window.confirm(
+      `"${sourceItem.name}" memiliki ${movedCount} sub-item. Seluruh sub-item ikut pindah. Lanjutkan?`
+    )) return;
+
+    const nextGroupId = targetItem.groupId || null;
+    try {
+      const nextOrder = targetItem.children?.length || 0;
+      await reorderItems([
+        { id: sourceId, order: nextOrder, groupId: nextGroupId, parentBvItemId: targetItem.id },
+      ]);
+      toast.success(`Baris menjadi sub-baris dari "${targetItem.name}".`);
+      refresh();
+    } catch (err) {
+      toast.error(err.message || 'Gagal memindahkan baris BV.');
+      refresh();
+    }
+  };
+
+  // Sisipkan baris tepat DI ATAS baris target (tingkat harus sama).
+  // Bisa lintas group: baris pindah group dan diletakkan di atas target.
+  const insertRowAbove = async (sourceId, targetItem, tableRows) => {
+    const sourceItem = bvItemsById.get(sourceId);
+    if (!sourceItem) return;
+
+    if ((sourceItem.parentBvItemId || null) !== (targetItem.parentBvItemId || null)) {
+      toast.error('Baris hanya bisa disisip di atas baris dengan tingkat yang sama.');
+      return;
+    }
+
+    const sourceCat = getRowCategory(sourceItem);
+    const targetCat = getRowCategory(targetItem);
+    if (sourceCat && targetCat && sourceCat !== targetCat) {
+      toast.error('Kategori pekerjaan baris berbeda — tidak bisa dipindahkan.');
+      return;
+    }
+
+    const targetGroupId = targetItem.groupId || null;
+    const groupChanged = (sourceItem.groupId || null) !== targetGroupId;
+    const siblings = tableRows.filter((row) => row.id !== sourceId);
+    const toIndex = siblings.findIndex((row) => row.id === targetItem.id);
+    if (toIndex === -1) return;
+    siblings.splice(toIndex, 0, sourceItem);
+
+    try {
+      await reorderItems(siblings.map((row, index) => ({
+        id: row.id,
+        order: index,
+        ...(row.id === sourceId && groupChanged ? { groupId: targetGroupId } : {}),
+      })));
+      toast.success(groupChanged
+        ? 'Baris dipindahkan ke tabel baru.'
+        : 'Urutan baris tersimpan.');
+      refresh();
+    } catch (err) {
+      toast.error(err.message || 'Gagal menyisipkan baris.');
+      refresh();
+    }
   };
 
   const handleRowDrop = async (event, targetItem, tableRows) => {
     event.preventDefault();
+    // Stop supaya drop tidak menggelembung ke tableWrap (onDrop group) dan
+    // menimpa hasil re-parent sub-baris dengan pemindahan group kedua kali.
+    event.stopPropagation();
     const sourceId = draggedItemId || event.dataTransfer.getData('text/plain');
     setDragOverItemId(null);
     setDraggedItemId(null);
+    setDragOverTopId(null);
     if (!sourceId || sourceId === targetItem.id) return;
+
+    // Deteksi posisi drop pada baris (sama seperti di dragOver).
+    const rect = event.currentTarget.getBoundingClientRect();
+    const nearTop = (event.clientY - rect.top) < Math.min(rect.height * 0.4, 22);
+
+    // Aturan seragam (berlaku juga di tabel/group yang sama):
+    //  - drop di AREA ATAS baris → sisip di atas baris itu.
+    //  - target baris HEADER (header-only atau punya sub-baris) → nest.
+    //  - target baris biasa / sub-baris → hanya reorder posisi.
+    if (nearTop) {
+      await insertRowAbove(sourceId, targetItem, tableRows);
+      return;
+    }
+    const targetIsHeader = targetItem.isHeaderOnly || (targetItem.children?.length || 0) > 0;
+    if (targetIsHeader) {
+      await moveRowIntoTable(sourceId, targetItem, tableRows);
+      return;
+    }
 
     const fromIndex = tableRows.findIndex((row) => row.id === sourceId);
     const toIndex = tableRows.findIndex((row) => row.id === targetItem.id);
-    if (fromIndex === -1 || toIndex === -1) return;
+    if (fromIndex === -1 || toIndex === -1) {
+      // Baris berasal dari tabel lain dan target bukan header: tolak.
+      toast.error(`"${targetItem.name}" bukan header — baris hanya bisa masuk ke bawah baris header.`);
+      return;
+    }
 
     const nextRows = [...tableRows];
     const [moved] = nextRows.splice(fromIndex, 1);
@@ -1324,6 +1496,137 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   const handleRowDragEnd = () => {
     setDraggedItemId(null);
     setDragOverItemId(null);
+    setDragOverGroupHeadId(null);
+    setDraggedSubGroupId(null);
+    setDragOverSubGroupHeadId(null);
+    setDragOverTopId(null);
+  };
+
+  // ===== Drag & drop sub-group (anak header pindah parent) =====
+  const handleSubGroupDragStart = (event, sg) => {
+    if (approvalLocked || sg.id === 'none') {
+      event.preventDefault();
+      return;
+    }
+    setDraggedSubGroupId(sg.id);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', `subgroup:${sg.id}`);
+  };
+
+  const handleSubGroupDragOver = (event, sg) => {
+    if (draggedSubGroupId) {
+      if (draggedSubGroupId === sg.id) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = 'move';
+      setDragOverSubGroupHeadId(sg.id);
+      return;
+    }
+    // Baris BV boleh di-drop ke header sub-group lain (termasuk lintas group)
+    if (draggedItemId) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = 'move';
+      setDragOverSubGroupHeadId(sg.id);
+    }
+  };
+
+  const handleSubGroupDrop = async (event, targetSg) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const sourceId = draggedSubGroupId || (event.dataTransfer.getData('text/plain') || '').replace(/^subgroup:/, '');
+    setDraggedSubGroupId(null);
+    setDragOverSubGroupHeadId(null);
+    if (!sourceId || sourceId === targetSg.id) return;
+
+    const source = flatGroups.find((grp) => grp.id === sourceId);
+    const target = flatGroups.find((grp) => grp.id === targetSg.id);
+    // Baris BV di-drop pada header sub-group: pindahkan baris ke sub-group tujuan
+    if (!source && target && !draggedSubGroupId) {
+      await handleRowDropToGroup(event, targetSg.id, bvByGroup[targetSg.id] || []);
+      return;
+    }
+    if (!source || !target) return;
+    if ((source.parentId || null) === (target.parentId || null) && source.parentId === target.parentId) {
+      if (source.parentId === target.parentId) {
+        // hanya beda urutan: reorder di parent yang sama
+        const siblings = flatGroups
+          .filter((grp) => (grp.parentId || null) === (target.parentId || null))
+          .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        const fromIndex = siblings.findIndex((grp) => grp.id === sourceId);
+        const toIndex = siblings.findIndex((grp) => grp.id === targetSg.id);
+        if (fromIndex === -1 || toIndex === -1) return;
+        const nextSiblings = [...siblings];
+        const [moved] = nextSiblings.splice(fromIndex, 1);
+        nextSiblings.splice(toIndex, 0, moved);
+        try {
+          await reorderGroups(nextSiblings.map((grp, index) => ({ id: grp.id, order: index })));
+          refresh();
+          toast.success('Urutan sub-baris tersimpan.');
+        } catch (err) {
+          toast.error(err.message || 'Gagal menyimpan urutan sub-baris.');
+          refresh();
+        }
+        return;
+      }
+    }
+
+    // pindah parent (sub-group A jadi anak header B)
+    const siblings = flatGroups
+      .filter((grp) => (grp.parentId || null) === (target.parentId || null) && grp.id !== sourceId)
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const orderedIds = [...siblings.map((grp) => grp.id), sourceId];
+    try {
+      await reorderGroups(
+        orderedIds.map((id, index) => ({
+          id,
+          order: index,
+          parentId: target.parentId || null,
+        }))
+      );
+      toast.success(`Sub-baris dipindahkan ke "${target.name}".`);
+      refresh();
+    } catch (err) {
+      toast.error(err.message || 'Gagal memindahkan sub-baris.');
+      refresh();
+    }
+  };
+
+  // Drop sub-group ke header group (header lain): jadikan anak header tersebut
+  const handleSubGroupDragOverGroup = (event, g) => {
+    if (!draggedSubGroupId || g.id === 'none') return;
+    const source = flatGroups.find((grp) => grp.id === draggedSubGroupId);
+    if (!source || source.parentId === g.id) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'move';
+    setDragOverGroupHeadId(g.id);
+  };
+
+  const handleSubGroupDropToGroup = async (event, g) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const sourceId = draggedSubGroupId || (event.dataTransfer.getData('text/plain') || '').replace(/^subgroup:/, '');
+    setDraggedSubGroupId(null);
+    setDragOverGroupHeadId(null);
+    if (!sourceId || g.id === 'none') return;
+    const source = flatGroups.find((grp) => grp.id === sourceId);
+    if (!source || source.parentId === g.id) return;
+
+    const siblings = flatGroups
+      .filter((grp) => grp.parentId === g.id && grp.id !== sourceId)
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const orderedIds = [...siblings.map((grp) => grp.id), sourceId];
+    try {
+      await reorderGroups(
+        orderedIds.map((id, index) => ({ id, order: index, parentId: g.id }))
+      );
+      toast.success(`Sub-baris dipindahkan ke header "${g.name}".`);
+      refresh();
+    } catch (err) {
+      toast.error(err.message || 'Gagal memindahkan sub-baris.');
+      refresh();
+    }
   };
 
   // ===== Drag & drop antar-group (item pindah group) =====
@@ -1333,22 +1636,36 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   const handleRowDropToGroup = async (event, targetGroupId, targetRows) => {
     event.preventDefault();
     event.stopPropagation();
-    const sourceId = draggedItemId || event.dataTransfer.getData('text/plain');
+    const rawSource = draggedItemId || event.dataTransfer.getData('text/plain') || '';
+    // Baris BV di-drop ke group head: pindahkan baris ke group tujuan
+    if (!draggedItemId && rawSource.startsWith('subgroup:')) {
+      const targetGroup = flatGroups.find((grp) => grp.id === targetGroupId);
+      if (targetGroup) {
+        await handleSubGroupDropToGroup(event, targetGroup);
+        return;
+      }
+    }
+    const sourceId = rawSource;
     setDragOverItemId(null);
     setDraggedItemId(null);
     if (!sourceId) return;
 
-    const sourceItem = bvItems.find((row) => row.id === sourceId);
+    const sourceItem = bvItemsById.get(sourceId);
     if (!sourceItem) return;
+
+    // Kategori pekerjaan harus sama dengan baris yang sudah ada di group tujuan.
+    const sourceCat = getRowCategory(sourceItem);
+    if (sourceCat) {
+      const targetCats = new Set(targetRows.map(getRowCategory).filter(Boolean));
+      if (targetCats.size > 0 && !targetCats.has(sourceCat)) {
+        toast.error('Kategori pekerjaan berbeda — baris tidak bisa dipindah ke group tersebut.');
+        return;
+      }
+    }
 
     const currentGroupId = sourceItem.groupId || null;
     const nextGroupId = targetGroupId === 'none' ? null : targetGroupId;
-    if (currentGroupId === nextGroupId) return;
-
-    if (sourceItem.parentBvItemId) {
-      toast.error('Sub-item mengikuti induknya. Pindahkan baris induknya.');
-      return;
-    }
+    if (currentGroupId === nextGroupId && !sourceItem.parentBvItemId) return;
 
     const movedCount = sourceItem.children?.length || 0;
     if (movedCount > 0 && !window.confirm(
@@ -1362,7 +1679,9 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
 
     try {
       await reorderItems([
-        { id: sourceId, order: orderedIds.length - 1, groupId: nextGroupId },
+        // Sub-baris yang dipindah ke group lain dilepas dari induk lama
+        // (parentBvItemId: null) dan menjadi baris biasa di tabel tujuan.
+        { id: sourceId, order: orderedIds.length - 1, groupId: nextGroupId, parentBvItemId: null },
         ...orderedIds.slice(0, -1).map((id, index) => ({ id, order: index, groupId: nextGroupId })),
       ]);
       toast.success('Baris BV dipindahkan ke group baru.');
@@ -1535,7 +1854,19 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             className={[
               it.isHeaderOnly ? styles.headerRow : '',
               draggedItemId === it.id ? styles.rowDragging : '',
-              dragOverItemId === it.id ? styles.rowDragOver : '',
+              dragOverItemId === it.id
+                ? (() => {
+                    // Hover area ATAS baris = sisip di atas (garis emas).
+                    if (dragOverTopId === it.id) return styles.rowDragOver;
+                    const isHeader = it.isHeaderOnly || (it.children?.length || 0) > 0;
+                    const src = draggedItemId ? bvItemsById.get(draggedItemId) : null;
+                    const srcIsHeader = !!src && (src.isHeaderOnly || (src.children?.length || 0) > 0);
+                    const nestOK = isHeader && !!src && !srcIsHeader && !src.parentBvItemId;
+                    if (nestOK) return styles.headerRowDropInto; // baris → header: boleh nest
+                    const cross = !!src && ((src.groupId || null) !== (it.groupId || null) || !!src.parentBvItemId);
+                    return cross ? styles.rowDropBlocked : styles.rowDragOver;
+                  })()
+                : '',
             ].filter(Boolean).join(' ')}
             draggable={!approvalLocked}
             onDragStart={(e) => handleRowDragStart(e, it)}
@@ -1575,6 +1906,21 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
               {it.name}
               {it.isHeaderOnly && it.children && it.children.length > 0 && (
                 <span style={{ fontSize: 10, color: '#8b8577', marginLeft: 6 }}>({it.children.length} item)</span>
+              )}
+              {/* Badge saat baris lain di-drag ke header ini: membuat jelas
+                  bahwa baris akan MASUK menjadi sub-baris, bukan sekadar
+                  disisip di atas. */}
+              {dragOverItemId === it.id
+                && dragOverTopId !== it.id
+                && (it.isHeaderOnly || (it.children?.length || 0) > 0)
+                && draggedItemId !== it.id
+                && (() => {
+                  const src = draggedItemId ? bvItemsById.get(draggedItemId) : null;
+                  if (!src) return false;
+                  const srcIsHeader = src.isHeaderOnly || (src.children?.length || 0) > 0;
+                  return !srcIsHeader && !src.parentBvItemId;
+                })() && (
+                <span className={styles.dropIntoBadge}>↳ masuk sebagai sub-baris di sini</span>
               )}
             </td>
             <td>
@@ -1679,7 +2025,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                     <Plus size={14} /> Sub
                   </button>
                 )}
-                <button type="button" className={styles.btnDanger} disabled={approvalLocked} onClick={() => deleteBvItem(it.id)} title="Hapus">
+                <button type="button" className={styles.btnDanger} disabled={approvalLocked} onClick={() => deleteBvItem(it.id).catch((err) => toast.error(err.message || 'Gagal menghapus item BV.'))} title="Hapus">
                   <Trash2 size={14} />
                 </button>
               </div>
@@ -1729,6 +2075,15 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     if (!bvByGroup[gid]) bvByGroup[gid] = [];
     bvByGroup[gid].push(it);
   });
+
+  // Lookup semua baris termasuk sub-baris (GET bv-items mengembalikan tree;
+  // find() di root tidak akan menemukan anak, jadi diratakan ke Map).
+  const bvItemsById = new Map();
+  const walkBvItems = (list) => (list || []).forEach((it) => {
+    bvItemsById.set(it.id, it);
+    if (it.children?.length) walkBvItems(it.children);
+  });
+  walkBvItems(filteredBvItems);
 
   // Buka Tampilan BV sesuai kategori aktif dengan autentikasi.
   const viewBv = async () => {
@@ -2056,7 +2411,10 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
 
       {selectedProjectId && (
         <div>
-          {loadingGroups || loadingBv ? (
+          {/* Loader hanya saat belum ada data; saat refresh (mis. setelah
+              drag & drop) tabel lama tetap tampil supaya scroll tidak
+              melompat ke atas. */}
+          {(loadingGroups || loadingBv) && groups.length === 0 && bvItems.length === 0 ? (
             <div className={styles.pageState}>
               Memuat data BackUp Volume...
             </div>
@@ -2081,7 +2439,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                     styles.groupBlock,
                     isExpanded ? styles.groupBlockExpanded : '',
                     draggedGroupId === g.id ? styles.groupDragging : '',
-                    dragOverGroupId === g.id ? styles.groupDragOver : '',
+                    (dragOverGroupId === g.id || dragOverGroupHeadId === g.id) ? styles.groupDragOver : '',
                   ].filter(Boolean).join(' ')}
                 >
                   <div
@@ -2091,8 +2449,22 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                     aria-expanded={isExpanded}
                     draggable={!approvalLocked && g.id !== 'none'}
                     onDragStart={(e) => handleGroupDragStart(e, g)}
-                    onDragOver={(e) => handleGroupDragOver(e, g)}
-                    onDrop={(e) => handleGroupDrop(e, g, visibleGroups)}
+                    onDragOver={(e) => {
+                      if (draggedSubGroupId) { handleSubGroupDragOverGroup(e, g); return; }
+                      if (draggedItemId) {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        setDragOverGroupHeadId(g.id);
+                        return;
+                      }
+                      handleGroupDragOver(e, g);
+                    }}
+                    onDragLeave={() => setDragOverGroupHeadId((prev) => (prev === g.id ? null : prev))}
+                    onDrop={(e) => {
+                      if (draggedSubGroupId) { handleSubGroupDropToGroup(e, g); return; }
+                      if (draggedItemId) { handleRowDropToGroup(e, g.id, bvByGroup[g.id] || []); return; }
+                      handleGroupDrop(e, g, visibleGroups);
+                    }}
                     onDragEnd={handleGroupDragEnd}
                     onClick={() => toggleGroup(g.id)}
                     onKeyDown={(e) => {
@@ -2134,8 +2506,15 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                     const subGroupItems = bvByGroup[sg.id] || [];
                     return (
                       <React.Fragment key={sg.id}>
-                        <div className={styles.subgroupHead}>
-                          <span className={styles.subgroupTitle}>{sgIdx + 1}. {sg.name}</span>
+                        <div
+                          className={[styles.subgroupHead, dragOverSubGroupHeadId === sg.id ? styles.subgroupDragOver : ''].join(' ')}
+                          draggable={!approvalLocked}
+                          onDragStart={(e) => handleSubGroupDragStart(e, sg)}
+                          onDragOver={(e) => handleSubGroupDragOver(e, sg)}
+                          onDragLeave={() => setDragOverSubGroupHeadId((prev) => (prev === sg.id ? null : prev))}
+                          onDrop={(e) => handleSubGroupDrop(e, sg)}
+                        >
+                          <span className={styles.subgroupTitle} title="Tahan & geser untuk memindahkan sub-baris ini ke header lain">{sgIdx + 1}. {sg.name}</span>
                           <div className={styles.groupActions} aria-disabled={approvalLocked} style={approvalLocked ? { pointerEvents: 'none', opacity: 0.5 } : undefined}>
                             <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenAddBv(sg.id, null)} title="Tambah Baris">
                               <Plus size={14} /> Baris
