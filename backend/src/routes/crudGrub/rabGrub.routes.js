@@ -123,7 +123,10 @@ router.get("/projects/:projectId/rab-groups", async (req, res) => {
       include: {
         items: {
           where: itemWhere,
-          orderBy: { order: "asc" },
+          // Tie-breaker wajib: banyak baris punya `order` kembar (data lama),
+          // tanpa ini Postgres mengembalikan urutan acak tiap refetch —
+          // baris RAB "loncat-loncat" setelah input/simpan OVH.
+          orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
           include: {
             bvItem: { select: { id: true, parentBvItemId: true } }, // <-- tambah
             components: true,
@@ -132,7 +135,7 @@ router.get("/projects/:projectId/rab-groups", async (req, res) => {
           },
         },
       },
-      orderBy: [{ order: "asc" }],
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     });
     const byId = new Map(groups.map((g) => [g.id, {
       ...g,
