@@ -820,6 +820,49 @@
 
 .rowDragOver {
   border-top: 2px dashed #d4af37 !important;
+  background: rgba(212, 175, 55, 0.12) !important;
+}
+
+/* Baris induk yang jadi target drop: baris akan masuk jadi sub-barisnya. */
+.headerRowDropInto {
+  outline: 2px dashed #d4af37 !important;
+  outline-offset: -2px;
+  background: rgba(212, 175, 55, 0.22) !important;
+  box-shadow: inset 0 0 0 1px rgba(212, 175, 55, 0.5);
+}
+
+/* Target drop yang DITOLAK (baris biasa, bukan header): merah. */
+.rowDropBlocked {
+  outline: 2px dashed #e05b5b !important;
+  outline-offset: -2px;
+  background: rgba(224, 91, 91, 0.12) !important;
+  cursor: no-drop !important;
+}
+
+/* Badge penanda: drop di baris header ini akan MEMASUKKAN baris sebagai
+   sub-barisnya (bukan menyisip di atas). */
+.dropIntoBadge {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: #1c1917;
+  background: #d4af37;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  white-space: nowrap;
+  animation: dropIntoPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes dropIntoPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.65; }
+}
+
+.bvTable tbody tr[draggable='true'] {
+  cursor: grab;
 }
 
 .groupDragging {
@@ -829,6 +872,16 @@
 .groupDragOver {
   outline: 2px dashed #d4af37;
   outline-offset: -2px;
+}
+
+.subgroupDragOver {
+  outline: 2px dashed #d4af37;
+  outline-offset: -2px;
+  background: rgba(212, 175, 55, 0.08);
+}
+
+.subgroupHead[draggable='true'] {
+  cursor: grab;
 }
 
 .groupHead {

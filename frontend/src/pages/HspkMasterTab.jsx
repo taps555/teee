@@ -21,6 +21,13 @@ const TABS = [
 
 const fmtRp = (v) => Number(v || 0).toLocaleString('id-ID');
 
+// Format input harga: hanya digit, tampil dengan pemisah ribuan (titik).
+const fmtPriceInput = (value) => {
+  const digits = String(value).replace(/\D/g, '');
+  if (!digits) return '';
+  return Number(digits).toLocaleString('id-ID');
+};
+
 const emptyForm = { name: '', unit: '', price: '', period: String(new Date().getFullYear()), grade: 'A', workCategoryId: '' };
 
 export default function HspkMasterTab() {
@@ -75,7 +82,7 @@ export default function HspkMasterTab() {
   const openEdit = (row) => {
     setEditId(row.id);
     setForm({
-      name: row.name, unit: row.unit, price: String(Number(row.price)),
+      name: row.name, unit: row.unit, price: fmtPriceInput(row.price),
       period: String(row.period), grade: row.grade || 'A', workCategoryId: row.workCategoryId || '',
     });
     setShowForm(true);
@@ -83,7 +90,7 @@ export default function HspkMasterTab() {
 
   const submit = async (event) => {
     event.preventDefault();
-    const price = Number(String(form.price).replace(/[^0-9.]/g, ''));
+    const price = Number(String(form.price).replace(/\D/g, ''));
     if (!form.name.trim()) return toast.error('Nama item wajib diisi.');
     if (!form.unit.trim()) return toast.error('Satuan wajib diisi.');
     if (!Number.isFinite(price) || price < 0) return toast.error('Harga harus angka >= 0.');
@@ -119,6 +126,7 @@ export default function HspkMasterTab() {
   };
 
   const totalPages = Math.max(Math.ceil(pagination.total / pagination.pageSize), 1);
+  const categoryById = new Map(categories.map((c) => [c.id, c]));
 
   return (
     <div className="hspk-master">
@@ -143,16 +151,19 @@ export default function HspkMasterTab() {
       <div className="hspk-master-tablewrap">
         <table className="hspk-master-table">
           <thead>
-            <tr><th>Nama Item</th><th>Tipe</th><th>Satuan</th><th>Grade</th><th>Periode</th><th>Harga</th>{canWrite && <th></th>}</tr>
+            <tr><th>Nama Item</th><th>Tipe</th><th>Satuan</th><th>Kategori</th><th>Grade</th><th>Periode</th><th>Harga</th>{canWrite && <th></th>}</tr>
           </thead>
           <tbody>
-            {loading ? <tr><td colSpan={7} className="hspk-empty">Memuat...</td></tr>
-              : rows.length === 0 ? <tr><td colSpan={7} className="hspk-empty">Belum ada item pada filter ini.</td></tr>
-              : rows.map((row) => (
+            {loading ? <tr><td colSpan={8} className="hspk-empty">Memuat...</td></tr>
+              : rows.length === 0 ? <tr><td colSpan={8} className="hspk-empty">Belum ada item pada filter ini.</td></tr>
+              : rows.map((row) => {
+                const cat = categoryById.get(row.workCategoryId);
+                return (
                 <tr key={row.id}>
                   <td>{row.name}</td>
                   <td>{row.type}</td>
                   <td>{row.unit}</td>
+                  <td title={cat?.name || ''}>{cat ? `${cat.code} — ${cat.name}` : 'Tanpa kategori'}</td>
                   <td>{row.grade || '-'}</td>
                   <td>{row.period}</td>
                   <td>{fmtRp(row.price)}</td>
@@ -163,7 +174,8 @@ export default function HspkMasterTab() {
                     </td>
                   )}
                 </tr>
-              ))}
+                );
+              })}
           </tbody>
         </table>
       </div>
@@ -181,7 +193,15 @@ export default function HspkMasterTab() {
             <label>Tipe<label className="hspk-master-typetag">{tab || 'BAHAN (All Item)'}</label></label>
             <label>Nama<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
             <label>Satuan<input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} required /></label>
-            <label>Harga<input value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required /></label>
+            <label>Harga
+              <input
+                inputMode="numeric"
+                value={form.price}
+                onChange={(e) => setForm({ ...form, price: fmtPriceInput(e.target.value) })}
+                placeholder="contoh 25.000"
+                required
+              />
+            </label>
             <label>Periode<input value={form.period} onChange={(e) => setForm({ ...form, period: e.target.value })} /></label>
             <label>Grade
               <select value={form.grade} onChange={(e) => setForm({ ...form, grade: e.target.value })}>
