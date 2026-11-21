@@ -100,7 +100,7 @@ router.get("/projects/:projectId/rab-items", async (req, res) => {
     const items = await prisma.rabItem.findMany({
       where: { projectId, ...itemWhere },
       include: { components: true, workCategory: true, workSubCategory: true },
-      orderBy: [{ order: "asc" }],
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     });
     res.json(items.map((item) => ({ ...item, ohDefinitions })));
   } catch (error) {
@@ -1055,7 +1055,7 @@ router.post(
       where: { id: projectId },
       include: {
         rabItems: {
-          orderBy: { order: "asc" },
+          orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
           include: {
             timeSchedule: true,
             components: true,
