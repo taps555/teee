@@ -899,6 +899,24 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       return { ...prev, components: rows };
     });
 
+  // Drag & drop baris komponen (bahan/alat/jasa) di modal Ubah Baris Pekerjaan:
+  // hanya memindahkan posisi; urutan tersimpan saat "Simpan Perubahan".
+  const [dragCompIdx, setDragCompIdx] = useState(null);
+  const [dragOverCompIdx, setDragOverCompIdx] = useState(null);
+
+  const moveComponentRow = (from, to) => {
+    setDragCompIdx(null);
+    setDragOverCompIdx(null);
+    setEditModal((prev) => {
+      if (!prev) return prev;
+      const rows = [...(prev.components || [])];
+      if (from < 0 || from >= rows.length || to < 0 || to >= rows.length || from === to) return prev;
+      const [moved] = rows.splice(from, 1);
+      rows.splice(to, 0, moved);
+      return { ...prev, components: rows };
+    });
+  };
+
   const handleSaveEdit = async () => {
     if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
     if (!editModal) return;
@@ -1647,7 +1665,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                 </div>
               )}
               <div className={[styles["rab-plate"], styles["rab-tree-plate"]].join(" ")}>
-                {loadingGroups ? (
+                {loadingGroups && groups.length === 0 ? (
                   <p className={styles["rab-state-message"]}>Memuat data RAB...</p>
                 ) : fetchError ? (
                   <p className={[styles["rab-state-message"], styles["rab-state-error"]].join(" ")}>{fetchError}</p>
@@ -2037,6 +2055,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                 <table className={styles["rab-komp-table"]}>
                   <thead>
                     <tr>
+                      <th style={{ width: '3%' }}></th>
                       <th style={{ width: '27%' }}>Bahan / Alat / Jasa</th>
                       <th style={{ width: '8%' }}>Satuan</th>
                       <th style={{ width: '9%' }}>Jenis</th>
@@ -2049,7 +2068,32 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                   </thead>
                   <tbody>
                     {(editModal.components || []).map((c, idx) => (
-                      <tr key={idx}>
+                      <tr
+                        key={idx}
+                        className={[
+                          dragCompIdx === idx ? styles["rab-komp-row-dragging"] : "",
+                          dragOverCompIdx === idx && dragCompIdx !== idx ? styles["rab-komp-row-over"] : "",
+                        ].filter(Boolean).join(" ")}
+                        onDragOver={(e) => {
+                          if (dragCompIdx === null || dragCompIdx === idx) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          setDragOverCompIdx(idx);
+                        }}
+                        onDrop={(e) => {
+                          if (dragCompIdx === null) return;
+                          e.preventDefault();
+                          moveComponentRow(dragCompIdx, idx);
+                        }}
+                      >
+                        <td className={styles["rab-komp-dragcell"]}>
+                          <span
+                            draggable
+                            title="Tahan & geser untuk mengubah urutan baris"
+                            onDragStart={() => setDragCompIdx(idx)}
+                            onDragEnd={() => { setDragCompIdx(null); setDragOverCompIdx(null); }}
+                          >⠿</span>
+                        </td>
                         <td>
                           <input
                             className={styles["rab-form-input"]}
