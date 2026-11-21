@@ -502,6 +502,18 @@ router.post("/supplier-items", async (req, res) => {
       return res.status(400).json({ error: "Harga item harus lebih dari 0" });
     }
 
+    const duplicate = await prisma.supplierItem.findFirst({
+      where: {
+        supplierId,
+        itemName: { equals: String(itemName).trim(), mode: "insensitive" },
+      },
+    });
+    if (duplicate) {
+      return res.status(409).json({
+        error: `Item "${itemName}" sudah ada di supplier ini. Gunakan nama yang berbeda.`,
+      });
+    }
+
     const created = await prisma.supplierItem.create({
       data: {
         supplierId,
@@ -602,10 +614,26 @@ router.put("/supplier-items/:id", async (req, res) => {
 
     const current = await prisma.supplierItem.findUnique({
       where: { id },
-      select: { id: true, currentPrice: true, currentPromoPrice: true },
+      select: { id: true, currentPrice: true, currentPromoPrice: true, supplierId: true },
     });
     if (!current) {
       return res.status(404).json({ error: "Item supplier tidak ditemukan" });
+    }
+
+    const effectiveSupplierId = supplierId !== undefined ? supplierId : current.supplierId;
+    if (itemName !== undefined) {
+      const duplicate = await prisma.supplierItem.findFirst({
+        where: {
+          itemName: { equals: String(itemName).trim(), mode: "insensitive" },
+          ...(effectiveSupplierId ? { supplierId: effectiveSupplierId } : {}),
+          id: { not: id },
+        },
+      });
+      if (duplicate) {
+        return res.status(409).json({
+          error: `Item "${itemName}" sudah ada di supplier ini. Gunakan nama yang berbeda.`,
+        });
+      }
     }
 
     if (supplierId !== undefined) {
