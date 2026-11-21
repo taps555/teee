@@ -125,7 +125,15 @@ function HspkEditorPage() {
   };
 
   const updateComponent = (index, field, value) => {
-    setDetail((current) => ({ ...current, components: current.components.map((item, idx) => idx === index ? { ...item, [field]: ['coefficient', 'unitPrice'].includes(field) ? Number(value) : value } : item) }));
+    setDetail((current) => ({ ...current, components: current.components.map((item, idx) => idx === index ? {
+      ...item,
+      [field]: field === 'unitPrice'
+        // Harga: input berformat titik ribuan — buang pemisah sebelum disimpan.
+        ? Number(String(value).replace(/\D/g, '') || 0)
+        : field === 'coefficient'
+          ? Number(value) || 0
+          : value,
+    } : item) }));
   };
 
   const addFromMaster = (item) => {
@@ -365,10 +373,10 @@ function HspkEditorPage() {
                         onChange={(event) => updateComponent(index, "coefficient", event.target.value)}
                       />
                       <input
-                        type="number"
+                        type="text"
+                        inputMode="numeric"
                         min="0"
-                        step="1"
-                        value={item.unitPrice != null ? item.unitPrice : ''}
+                        value={item.unitPrice != null && item.unitPrice !== '' ? Number(item.unitPrice).toLocaleString('id-ID') : ''}
                         title="Harga Satuan AHSP (Rp)"
                         placeholder="Harga AHSP"
                         onChange={(event) => updateComponent(index, "unitPrice", event.target.value)}

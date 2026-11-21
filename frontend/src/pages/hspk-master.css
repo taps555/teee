@@ -1,38 +1,108 @@
+/* Tab "Bahan, Alat dan Jasa" (HspkMasterTab) — mengikuti desain utama
+   HSPK Editor: dark luxury, aksen emas #c9a24b, panel #17140f. */
 .hspk-master { display: flex; flex-direction: column; gap: 14px; }
-.hspk-master-tabs { display: flex; gap: 8px; }
+
+/* ===== Tabs (Bahan / Alat / Jasa / All Item) ===== */
+.hspk-master-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
 .hspk-master-tabs button {
-  padding: 8px 16px; border: 1px solid #d7dce3; background: #fff; border-radius: 8px;
-  font-size: 13px; cursor: pointer; color: #47536b;
+  padding: 9px 18px; border: 1px solid #322b1e; background: #17140f; border-radius: 4px;
+  font-size: 13px; cursor: pointer; color: #a89c85; font-family: inherit;
+  transition: color .15s ease, border-color .15s ease, background .15s ease;
 }
-.hspk-master-tabs button.active { background: #1f2b3a; color: #fff; border-color: #1f2b3a; }
+.hspk-master-tabs button:hover { color: #f2ead9; border-color: #7d6733; }
+.hspk-master-tabs button.active {
+  background: linear-gradient(135deg, #7d6733, #e8c874);
+  color: #17140f; border-color: transparent; font-weight: 700;
+}
+
+/* ===== Toolbar ===== */
 .hspk-master-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .hspk-master-toolbar input, .hspk-master-toolbar select {
-  padding: 8px 10px; border: 1px solid #d7dce3; border-radius: 8px; font-size: 13px;
+  padding: 9px 12px; border: 1px solid #322b1e; border-radius: 6px; font-size: 13px;
+  background: #17140f; color: #f2ead9; font-family: inherit;
 }
-.hspk-master-search-btn { padding: 8px 16px; border-radius: 8px; border: 1px solid #d7dce3; background: #f5f7fa; cursor: pointer; font-size: 13px; }
-.hspk-master-tablewrap { overflow-x: auto; border: 1px solid #e3e8ef; border-radius: 10px; background: #fff; }
+.hspk-master-toolbar input:focus, .hspk-master-toolbar select:focus {
+  outline: 0; border-color: #c9a24b;
+}
+.hspk-master-toolbar input::placeholder { color: #6f6650; }
+.hspk-search {
+  display: flex; align-items: center; gap: 8px; width: 300px;
+  background: #17140f; border: 1px solid #322b1e; border-radius: 6px; padding: 9px 12px;
+}
+.hspk-search:focus-within { border-color: #c9a24b; }
+.hspk-search svg { color: #a89c85; flex-shrink: 0; }
+.hspk-search input {
+  border: 0; outline: 0; background: transparent; color: #f2ead9; width: 100%; padding: 0;
+  font-family: inherit; font-size: 13px;
+}
+.hspk-search input::placeholder { color: #6f6650; }
+.hspk-master-search-btn {
+  padding: 9px 18px; border-radius: 4px; border: 1px solid #322b1e;
+  background: rgba(201, 162, 75, 0.08); color: #f2ead9; cursor: pointer; font-size: 13px;
+  font-family: inherit; transition: background .15s ease;
+}
+.hspk-master-search-btn:hover { background: rgba(201, 162, 75, 0.14); }
+
+/* ===== Tabel ===== */
+.hspk-master-tablewrap {
+  overflow-x: auto; border: 1px solid #322b1e; border-radius: 6px; background: #17140f;
+}
 .hspk-master-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 13px; }
 .hspk-master-table th {
-  text-align: left; padding: 10px 12px; background: #f5f7fa; color: #47536b;
-  font-weight: 600; border-bottom: 1px solid #e3e8ef; white-space: nowrap;
+  text-align: left; padding: 11px 14px; background: #120f0b; color: #c9a24b;
+  font-weight: 600; font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase;
+  border-bottom: 1px solid #322b1e; white-space: nowrap;
 }
-.hspk-master-table td { padding: 9px 12px; border-bottom: 1px solid #eef1f5; white-space: nowrap; }
-.hspk-master-table td.hspk-empty { text-align: center; padding: 24px; color: #8a94a6; }
+.hspk-master-table td {
+  padding: 10px 14px; border-bottom: 1px solid #241e15; white-space: nowrap; color: #d9cfba;
+}
+.hspk-master-table tbody tr:hover td { background: rgba(201, 162, 75, 0.04); }
+.hspk-master-table tbody tr:last-child td { border-bottom: 0; }
+.hspk-master-table td.hspk-empty { text-align: center; padding: 30px; color: #a89c85; }
+
+/* ===== Aksi baris (edit / hapus) ===== */
 .hspk-master-actions { display: flex; gap: 6px; }
 .hspk-master-actions button {
-  border: 1px solid #d7dce3; background: #fff; border-radius: 6px; padding: 5px 7px; cursor: pointer;
+  border: 1px solid #322b1e; background: transparent; border-radius: 4px; padding: 5px 7px;
+  cursor: pointer; color: #a89c85; display: flex; align-items: center;
+  transition: color .15s ease, border-color .15s ease;
 }
-.hspk-master-actions button.danger { color: #c0392b; border-color: #e6b0aa; }
+.hspk-master-actions button:hover { color: #f2ead9; border-color: #7d6733; }
+.hspk-master-actions button.danger:hover { color: #e74c3c; border-color: #5c2b26; }
+
+/* ===== Pagination ===== */
+.hspk-pagination span { font-size: 12px; }
+
+/* ===== Modal tambah/edit ===== */
 .hspk-modal-overlay {
-  position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); display: flex;
-  align-items: center; justify-content: center; z-index: 60;
+  position: fixed; inset: 0; background: rgba(6, 5, 3, 0.7); display: flex;
+  align-items: center; justify-content: center; z-index: 60; backdrop-filter: blur(2px);
 }
 .hspk-modal {
-  background: #fff; border-radius: 12px; padding: 22px; display: flex; flex-direction: column;
-  gap: 10px; width: min(420px, 92vw); box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+  background: #17140f; border: 1px solid #322b1e; border-radius: 6px; padding: 22px;
+  display: flex; flex-direction: column; gap: 10px; width: min(440px, 92vw);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); max-height: 90vh; overflow: auto;
 }
-.hspk-modal h3 { margin: 0 0 4px; font-size: 16px; }
-.hspk-modal label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #47536b; }
-.hspk-modal input, .hspk-modal select { padding: 8px 10px; border: 1px solid #d7dce3; border-radius: 8px; font-size: 13px; }
+.hspk-modal h3 {
+  margin: 0 0 4px; font-size: 17px; font-family: 'Fraunces', Georgia, serif;
+  font-weight: 500; color: #c9a24b;
+}
+.hspk-modal label {
+  display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #a89c85;
+}
+.hspk-modal input, .hspk-modal select {
+  padding: 9px 12px; border: 1px solid #322b1e; border-radius: 6px; font-size: 13px;
+  background: #0c0b09; color: #f2ead9; font-family: inherit;
+}
+.hspk-modal input:focus, .hspk-modal select:focus { outline: 0; border-color: #c9a24b; }
+.hspk-modal input::placeholder { color: #6f6650; }
 .hspk-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
-.hspk-master-typetag { padding: 3px 10px; background: #eef2f7; border-radius: 6px; font-size: 12px; color: #47536b; width: fit-content; }
+.hspk-modal-actions button:not(.hspk-primary) {
+  background: transparent; border: 1px solid #322b1e; color: #a89c85; border-radius: 4px;
+  padding: 10px 16px; font-size: 13px; cursor: pointer; font-family: inherit;
+}
+.hspk-modal-actions button:not(.hspk-primary):hover { color: #f2ead9; border-color: #7d6733; }
+.hspk-master-typetag {
+  padding: 4px 10px; background: rgba(201, 162, 75, 0.08); border: 1px solid #322b1e;
+  border-radius: 4px; font-size: 12px; color: #c9a24b; width: fit-content; margin-top: 4px;
+}

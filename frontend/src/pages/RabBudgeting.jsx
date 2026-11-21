@@ -274,6 +274,22 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const allItems = useMemo(() => flattenItems(categoryGroups), [categoryGroups]);
   const visibleAllItems = useMemo(() => flattenItems(visibleGroups), [visibleGroups]);
 
+  // Baris header/judul (isHeaderOnly atau punya anak) memang tidak punya harga
+  // (backend memaksa 0) — keluarkan dari semua itungan kartu statistik supaya
+  // progres bisa mencapai 100% saat semua baris pekerjaan terisi.
+  const headerItemIds = useMemo(() => {
+    const ids = new Set();
+    for (const it of visibleAllItems) {
+      if (it.parentId) ids.add(it.parentId);
+      if (it.isHeaderOnly) ids.add(it.id);
+    }
+    return ids;
+  }, [visibleAllItems]);
+  const priceableItems = useMemo(
+    () => visibleAllItems.filter((it) => !headerItemIds.has(it.id)),
+    [visibleAllItems, headerItemIds],
+  );
+
   const sumGroupRecursive = (group) => {
     const totalField = budgetMode === "rab" && isSuperAdmin ? "rabTotalPrice" : "rapTotalPrice";
     let total = (group.items || []).reduce((sum, item) => sum + Number(item[totalField] || 0), 0);
@@ -308,13 +324,13 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   );
   const showRabBreakdown = budgetMode === "rab" && isSuperAdmin;
 
-  const filledItemCount = visibleAllItems.filter((it) => {
+  const filledItemCount = priceableItems.filter((it) => {
     if (it.isByOwner || it.isStip) return true;
     return Number(it.rapUnitPrice || 0) > 0;
   }).length;
-  const progressPercent = visibleAllItems.length > 0 ? Math.round((filledItemCount / visibleAllItems.length) * 100) : 0;
-  const byOwnerCount = visibleAllItems.filter((it) => it.isByOwner).length;
-  const stipCount = visibleAllItems.filter((it) => it.isStip).length;
+  const progressPercent = priceableItems.length > 0 ? Math.round((filledItemCount / priceableItems.length) * 100) : 0;
+  const byOwnerCount = priceableItems.filter((it) => it.isByOwner).length;
+  const stipCount = priceableItems.filter((it) => it.isStip).length;
   const specialCount = byOwnerCount + stipCount;
 
   useEffect(() => {
@@ -1589,7 +1605,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                       <div className={styles["rab-stat-header"]}><TrendingUp size={18} className={styles["rab-stat-icon"]} /><span className={styles["rab-stat-label"]}>Progres Pengisian</span></div>
                       <div className={styles["rab-stat-value"]}>{progressPercent}%</div>
                       <div className={styles["rab-pbar"]}><div style={{ width: `${progressPercent}%` }} /></div>
-                      <div className={styles["rab-stat-desc"]}>{filledItemCount} dari {visibleAllItems.length} item sudah punya harga</div>
+                      <div className={styles["rab-stat-desc"]}>{filledItemCount} dari {priceableItems.length} item sudah punya harga</div>
                     </div>
                     <div className={styles["rab-plate"]}>
                       <div className={styles["rab-stat-header"]}><Wallet size={18} className={styles["rab-stat-icon"]} /><span className={styles["rab-stat-label"]}>Item Khusus</span></div>
