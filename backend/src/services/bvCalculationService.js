@@ -253,21 +253,10 @@ function validateJobTypeForProject(
     if (config.pricingMode !== "HSPK") {
       return "Kategori project memakai mode CUSTOM; AHSP tidak dapat dipilih.";
     }
-    const categoryCode = String(config.workCategory?.code || "").toUpperCase();
-    const isLegacySipilInterior = ["SIPIL", "INTERIOR"].includes(categoryCode);
-
-    if (isLegacySipilInterior) {
-      // Kategori SIPIL/INTERIOR menerima data legacy (workCategoryId null,
-      // masih memakai discipline) maupun data baru yang sudah punya workCategoryId.
-      const jobDiscipline = normalizeAhspDiscipline(jobType.discipline);
-      const matchesNew = jobType.workCategoryId === workCategoryId;
-      const matchesLegacy = jobDiscipline === categoryCode;
-      if (!matchesNew && !matchesLegacy) {
-        return `Kategori master AHSP tidak sesuai dengan kategori ${categoryCode}.`;
-      }
-    } else if (jobType.workCategoryId !== workCategoryId) {
-      return "Kategori master AHSP tidak sesuai dengan kategori BV.";
-    }
+    // HSPK GLOBAL: master satuan pekerjaan dipakai lintas semua kategori
+    // (struktur/arsitek/MEP/interior saling bisa tarik), jadi kecocokan
+    // workCategoryId AHSP dengan kategori RAB/BV TIDAK lagi diwajibkan.
+    // Yang tetap divalidasi: kategori project aktif + mode HSPK + grade.
 
     if (config.grade && jobType.grade !== config.grade) {
       return "Grade master AHSP tidak sesuai dengan grade kategori project.";
