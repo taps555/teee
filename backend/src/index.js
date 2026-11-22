@@ -8,6 +8,7 @@ if (!process.env.DATABASE_URL) {
 const express = require("express");
 const path = require("path");
 const cors = require("cors");
+const compression = require("compression");
 
 const uploadRoutes = require("./routes/upload.routes");
 const jobsRoutes = require("./routes/jobs.routes");
@@ -16,7 +17,9 @@ const hspkRouter = require("./routes/hspk");
 const projectsRouter = require("./routes/projects");
 const prisma = require("./lib/prisma");
 const activityLogger = require("./middleware/activityLogger");
-const { startActivityArchiveScheduler } = require("./services/activityArchiveService");
+const {
+  startActivityArchiveScheduler,
+} = require("./services/activityArchiveService");
 
 const rabRoutes = require("./routes/crudGrub/rab.routes");
 const rabGrub = require("./routes/crudGrub/rabGrub.routes");
@@ -36,11 +39,11 @@ const allowedOrigins = [
   "https://www.divescorp.com",
   "http://localhost:3000",
   "http://localhost:5173",
-  "http://localhost:4000"
+  "http://localhost:4000",
 ];
 
 if (process.env.CORS_ORIGIN) {
-  process.env.CORS_ORIGIN.split(',').forEach((origin) => {
+  process.env.CORS_ORIGIN.split(",").forEach((origin) => {
     const trimmed = origin.trim();
     if (trimmed && !allowedOrigins.includes(trimmed)) {
       allowedOrigins.push(trimmed);
@@ -52,14 +55,29 @@ const corsOptions = {
   origin: (origin, callback) => {
     // Izinkan permintaan tanpa header origin (seperti curl, mobile app, postman, server-to-server)
     if (!origin) return callback(null, true);
-    if (allowedOrigins.includes(origin) || (process.env.NODE_ENV !== 'production' && origin.startsWith('http://localhost'))) {
+    if (
+      allowedOrigins.includes(origin) ||
+      (process.env.NODE_ENV !== "production" &&
+        origin.startsWith("http://localhost"))
+    ) {
       return callback(null, true);
     }
     return callback(new Error("Not allowed by CORS"));
   },
-  credentials: true
+  credentials: true,
 };
 app.use(cors(corsOptions));
+app.use(
+  compression({
+    threshold: 1024,
+    level: 5,
+    filter: (req, res) => {
+      const type = String(res.getHeader("Content-Type") || "");
+      if (/pdf|octet-stream|spreadsheet|zip/i.test(type)) return false;
+      return compression.filter(req, res);
+    },
+  }),
+);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 // Audit global dipasang sebelum router API. GET biasa diabaikan oleh middleware.
@@ -67,16 +85,25 @@ app.use(activityLogger(prisma));
 
 // RBAC enforcement global: verifikasi token + cek permission per halaman modul.
 // Path /api/auth dikecualikan (login/register belum punya token).
-const { moduleAccessGuard, attachProjectScope } = require("./middleware/moduleAccess");
+const {
+  moduleAccessGuard,
+  attachProjectScope,
+} = require("./middleware/moduleAccess");
 const PUBLIC_API_PREFIXES = ["/api/auth", "/api/health"];
 app.use("/api", (req, res, next) => {
-  const publicPath = PUBLIC_API_PREFIXES.some((prefix) => (req.originalUrl || req.url || "").startsWith(prefix));
+  const publicPath = PUBLIC_API_PREFIXES.some((prefix) =>
+    (req.originalUrl || req.url || "").startsWith(prefix),
+  );
   if (publicPath) return next();
   if (!req.headers.authorization?.startsWith("Bearer ")) {
-    return res.status(401).json({ error: "Anda belum login atau token tidak valid." });
+    return res
+      .status(401)
+      .json({ error: "Anda belum login atau token tidak valid." });
   }
   const { verifyToken } = require("./middleware/auth");
-  return verifyToken(req, res, () => attachProjectScope(req, res, () => moduleAccessGuard()(req, res, next)));
+  return verifyToken(req, res, () =>
+    attachProjectScope(req, res, () => moduleAccessGuard()(req, res, next)),
+  );
 });
 
 app.use(express.static("public"));
@@ -85,14 +112,14 @@ app.use(express.static("public"));
 app.get("/", (req, res) => {
   res.json({
     status: "healthy",
-    message: "Divescorp Backend API is running"
+    message: "Divescorp Backend API is running",
   });
 });
 
 app.get("/health", (req, res) => {
   res.json({
     status: "healthy",
-    message: "Divescorp Backend API is running"
+    message: "Divescorp Backend API is running",
   });
 });
 app.use("/api", uploadRoutes);
@@ -136,9 +163,11 @@ app.use("/api", require("./routes/exportToFile/timeScheduleExport.routes"));
 app.use("/api", require("./routes/exportToFile/materialRequestExport.routes"));
 
 app.use("/api/projects", require("./routes/exportToFile/joinOpnamePdf.routes"));
-app.use("/api/projects", require("./routes/exportToFile/joinOpnameExcel.routes"));
+app.use(
+  "/api/projects",
+  require("./routes/exportToFile/joinOpnameExcel.routes"),
+);
 app.use("/api", require("./routes/crudGrub/joinOpname.routes"));
-
 
 app.use("/api", require("./routes/crudGrub/survey.routes"));
 
@@ -154,7 +183,10 @@ app.use("/api", require("./routes/crudGrub/spk.routes"));
 app.use("/api/finance", require("./routes/crudGrub/finance.routes"));
 app.use("/api", require("./routes/crudGrub/task.routes"));
 app.use("/api", require("./routes/crudGrub/purchasing.routes"));
-app.use("/api", require("./routes/crudGrub/invoicePenjualanOperasional.routes"));
+app.use(
+  "/api",
+  require("./routes/crudGrub/invoicePenjualanOperasional.routes"),
+);
 app.use("/api/gl-bank", require("./routes/crudGrub/glBank.routes"));
 
 // 404 Handler untuk route yang tidak ditemukan
