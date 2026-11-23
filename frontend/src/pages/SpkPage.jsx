@@ -722,7 +722,15 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                   ? contract.partyData?.secondParty?.name || contract.snapshot?.partyData?.secondParty?.name || project?.clientName || 'Client'
                   : contract.partyData?.secondParty?.name || contract.partyData?.contractorName || contract.partyData?.name || contract.snapshot?.party?.name || 'Kontraktor';
                 return <article key={contract.id} className="spk-record">
-                  <div><span className="spk-record-type">SPK {contract.type === 'CLIENT' ? 'Client' : 'Subcon'}</span><strong>{contract.spkNumber || 'DRAF / belum bernomor'}</strong></div>
+                  <div><span className="spk-record-type">SPK {contract.type === 'CLIENT' ? 'Client' : 'Subcon'}</span><strong>
+                    {contract.spkNumber
+                      || (contract.releasedSpkNumber
+                        ? <span style={{ textDecoration: 'line-through', opacity: 0.65 }}>{contract.releasedSpkNumber}</span>
+                        : 'DRAF / belum bernomor')}
+                  </strong>
+                  {!contract.spkNumber && contract.releasedSpkNumber && (
+                    <small style={{ display: 'block', fontSize: 11, color: '#8a7f63' }}>nomor dibebaskan</small>
+                  )}</div>
                   <div><strong>{partyName}</strong><span>{money(contract.contractValue)} · {contract.snapshot?.workScope?.length || 0} item ruang lingkup</span></div>
                   <span className={`spk-status status-${String(contract.status).toLowerCase()}`}>{contract.status}</span>
                   <div className="spk-record-actions">

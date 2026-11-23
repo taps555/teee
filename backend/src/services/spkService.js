@@ -7,11 +7,35 @@ function createSpkNumber(type, sequence, date = new Date()) {
   if (!Number.isSafeInteger(sequence) || sequence < 1 || sequence > 999) {
     throw new RangeError('Urutan SPK harus bilangan bulat antara 1 dan 999.');
   }
+  // Format register "No. SPK Klien.pdf": 021/SPK/006/011/DJP/2026
+  // = urut / SPK / TANGGAL(3) / BULAN(3) / DJP / TAHUN
   const pad = String(sequence).padStart(3, '0');
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
+  const day = String(date.getDate()).padStart(3, '0');
+  const month = String(date.getMonth() + 1).padStart(3, '0');
   const year = date.getFullYear();
-  return `${pad}/SPK/${month}/${day}/DJP/${year}`;
+  return `${pad}/SPK/${day}/${month}/DJP/${year}`;
+}
+
+/**
+ * Nomor urut SPK berikutnya = angka terkecil (1..999) yang belum dipakai.
+ * SPK berstatus DIBATALKAN tidak dihitung, sehingga nomornya kembali bebas
+ * dan bisa dipakai proyek lain tanpa menabrak nomor yang sudah terbit.
+ */
+function spkSequenceOf(raw) {
+  const match = String(raw || '').match(/^\s*(\d{1,3})\s*\//);
+  return match ? Number(match[1]) : null;
+}
+
+function nextFreeSpkSequence(usedNumbers = []) {
+  const used = new Set();
+  for (const raw of usedNumbers) {
+    const sequence = spkSequenceOf(raw);
+    if (sequence) used.add(sequence);
+  }
+  for (let candidate = 1; candidate <= 999; candidate += 1) {
+    if (!used.has(candidate)) return candidate;
+  }
+  throw new RangeError('Nomor SPK tahun ini sudah habis (maksimal 999).');
 }
 
 function normalizeParty(party = {}, defaults = {}) {
@@ -383,6 +407,8 @@ function buildSpkDraftUpdate({ existing, project, items, type, partyName, partie
 
 module.exports = {
   createSpkNumber,
+  nextFreeSpkSequence,
+  spkSequenceOf,
   roundToThousand,
   resolveContractPricing,
   normalizeParty,
