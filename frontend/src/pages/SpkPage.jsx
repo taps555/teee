@@ -18,6 +18,12 @@ import '../styles/SpkPage.css';
 
 const money = (value) => `Rp ${Number(value || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 })}`;
 const numberValue = (value) => Number(String(value ?? '').replace(/[^0-9.-]/g, '')) || 0;
+// Input uang: simpan digit mentah, tampilkan dengan titik ribuan (id-ID).
+const formatRupiahInput = (digits) => {
+  const clean = String(digits ?? '').replace(/\D/g, '');
+  if (!clean) return '';
+  return Number(clean).toLocaleString('id-ID');
+};
 const itemContractTotal = (item) => {
   const rabTotal = numberValue(item?.rabTotalPrice);
   return rabTotal > 0 ? rabTotal : numberValue(item?.rapTotalPrice);
@@ -85,10 +91,26 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  // Diskon (Rp) + nilai kontrak manual. Kosong = otomatis (pembulatan ribuan).
+  const [discountInput, setDiscountInput] = useState('');
+  const [discountMode, setDiscountMode] = useState('NOMINAL'); // NOMINAL | PERCENT
+  const [contractValueInput, setContractValueInput] = useState('');
 
   const selectedValue = useMemo(() => Math.round((source?.items || [])
     .filter((item) => selectedItemIds.includes(item.id))
     .reduce((sum, item) => sum + itemContractTotal(item), 0)), [source, selectedItemIds]);
+
+  // Nilai kontrak: harga penawaran - diskon -> dibulatkan ke ribuan -> boleh
+  // direvisi manual lewat input (contractValueInput).
+  const discountPercentValue = Math.min(100, Math.max(0, Number(String(discountInput || '0').replace(',', '.')) || 0));
+  const discountAmount = discountMode === 'PERCENT'
+    ? Math.max(0, Math.round((selectedValue * discountPercentValue) / 100))
+    : Math.max(0, Math.round(numberValue(discountInput)));
+  const netContractValue = Math.max(0, selectedValue - discountAmount);
+  const roundedContractValue = Math.round(netContractValue / 1000) * 1000;
+  const contractValue = contractValueInput === ''
+    ? roundedContractValue
+    : Math.max(0, Math.round(numberValue(contractValueInput)));
   const categoryOptions = useMemo(() => [...new Set((source?.items || [])
     .map((item) => item.categoryLabel)
     .filter(Boolean))].sort(), [source]);
@@ -102,7 +124,7 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
   [source, categoryFilter, subCategoryFilter]);
   const termsPercent = terms.reduce((sum, term) => sum + numberValue(term.percent), 0);
   const totalPercent = termsPercent + numberValue(retentionPercent);
-  const retentionAmount = Math.round(selectedValue * numberValue(retentionPercent) / 100);
+  const retentionAmount = Math.round(contractValue * numberValue(retentionPercent) / 100);
   const selectedItemsCount = selectedItemIds.length;
   const sourceItemsCount = source?.items?.length || 0;
   const selectedProjectName = project?.displayName || project?.name || 'Project belum dipilih';
@@ -194,15 +216,15 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setTerms((current) => current.map((term) => ({
       ...term,
-      amount: Math.round(selectedValue * numberValue(term.percent) / 100),
+      amount: Math.round(contractValue * numberValue(term.percent) / 100),
     })));
-  }, [selectedValue]);
+  }, [contractValue]);
 
   const updateTerm = (index, field, value) => {
     setTerms((current) => current.map((term, termIndex) => {
       if (termIndex !== index) return term;
       const next = { ...term, [field]: value };
-      if (field === 'percent') next.amount = Math.round(selectedValue * numberValue(value) / 100);
+      if (field === 'percent') next.amount = Math.round(contractValue * numberValue(value) / 100);
       return next;
     }));
   };
@@ -231,13 +253,28 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     syncEndDate(startDate, value);
   };
 
+  // Tukar mode diskon tanpa mengubah nominal diskonnya.
+  const toggleDiscountMode = () => {
+    if (discountMode === 'NOMINAL') {
+      const percent = selectedValue > 0 ? (discountAmount / selectedValue) * 100 : 0;
+      setDiscountMode('PERCENT');
+      setDiscountInput(percent > 0 ? String(Math.round(percent * 100) / 100) : '');
+    } else {
+      setDiscountMode('NOMINAL');
+      setDiscountInput(discountAmount > 0 ? String(discountAmount) : '');
+    }
+  };
+
   const updateRetention = (value) => {
     setRetentionPercent(value);
-    setTerms((current) => rebalanceTermsForRetention(current, value, selectedValue));
+    setTerms((current) => rebalanceTermsForRetention(current, value, contractValue));
   };
 
   const resetDraftForm = () => {
     setEditingId(null);
+    setDiscountInput('');
+    setDiscountMode('NOMINAL');
+    setContractValueInput('');
     setType(initialType === 'SUBCON' ? 'SUBCON' : 'CLIENT');
     setRetentionPercent(0);
     setTerms([newTerm(0)]);
@@ -266,6 +303,15 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
       }))
       : [newTerm(0)];
     setTerms(rebalanceTermsForRetention(savedTerms, savedRetention, Number(contract.contractValue)));
+    const savedPricing = contract.snapshot?.pricing || null;
+    const savedMode = savedPricing?.discountMode === 'PERCENT' ? 'PERCENT' : 'NOMINAL';
+    setDiscountMode(savedMode);
+    if (savedMode === 'PERCENT') {
+      setDiscountInput(savedPricing?.discountPercent ? String(savedPricing.discountPercent) : '');
+    } else {
+      setDiscountInput(savedPricing?.discountAmount ? String(Math.round(savedPricing.discountAmount)) : '');
+    }
+    setContractValueInput(savedPricing?.manualOverride ? String(Math.round(Number(contract.contractValue))) : '');
     if ((initialType === 'SUBCON' ? 'SUBCON' : 'CLIENT') === 'CLIENT') {
       setClientParties(mapContractPartiesToForm(contract, project));
       setSubconPartyName('');
@@ -306,8 +352,11 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
         ...(type === 'SUBCON'
           ? { poJasaItemIds: selectedItemIds }
           : { rabItemIds: selectedItemIds }),
-        contractValue: selectedValue,
-        terms: terms.map((term) => ({ ...term, percent: numberValue(term.percent), amount: Math.round(selectedValue * numberValue(term.percent) / 100) })),
+        contractValue,
+        discountMode,
+        discountPercent: discountMode === 'PERCENT' ? discountPercentValue : null,
+        discountAmount,
+        terms: terms.map((term) => ({ ...term, percent: numberValue(term.percent), amount: Math.round(contractValue * numberValue(term.percent) / 100) })),
         retentionPercent: numberValue(retentionPercent),
         ...partyPayload,
         workDurationDays: workDurationDays ? Number(workDurationDays) : null,
@@ -472,6 +521,83 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                     })}
                     {!filteredSourceItems.length && <div className="spk-inline-empty">{type === 'SUBCON' ? 'Belum ada item PO Jasa APPROVED yang cocok dengan filter.' : 'Belum ada item RAB pada project ini.'}</div>}
                   </div>
+
+                  {/* Diskon + revisi nilai kontrak (khusus SPK Client) */}
+                  {type === 'CLIENT' && (
+                    <div className="spk-payment-fields" style={{ marginTop: 14 }}>
+                      <div className="spk-field">
+                        <span>Harga penawaran (RAB)</span>
+                        <div className="spk-input spk-readonly">{money(selectedValue)}</div>
+                      </div>
+                      <label className="spk-field">
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          Diskon {discountMode === 'PERCENT' ? '(%)' : '(Rp)'}
+                          <button
+                            type="button"
+                            onClick={toggleDiscountMode}
+                            title="Tukar satuan diskon (Rp / %)"
+                            style={{ background: '#1c1a16', border: '1px solid #4a4231', color: '#d4af37', borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 700, cursor: 'pointer', lineHeight: 1.4 }}
+                          >
+                            {discountMode === 'PERCENT' ? 'Rp' : '%'}
+                          </button>
+                        </span>
+                        <input
+                          className="spk-input"
+                          inputMode={discountMode === 'PERCENT' ? 'decimal' : 'numeric'}
+                          placeholder="0"
+                          value={discountMode === 'PERCENT'
+                            ? String(discountInput).replace('.', ',')
+                            : formatRupiahInput(discountInput)}
+                          onChange={(event) => {
+                            const raw = event.target.value;
+                            if (discountMode === 'PERCENT') {
+                              const clean = raw.replace(/[^\d.,]/g, '').replace(',', '.');
+                              const parts = clean.split('.');
+                              setDiscountInput(parts.length > 1 ? `${parts[0]}.${parts.slice(1).join('').slice(0, 2)}` : clean);
+                            } else {
+                              setDiscountInput(raw.replace(/\D/g, ''));
+                            }
+                          }}
+                        />
+                        {discountMode === 'PERCENT' && discountAmount > 0 && (
+                          <small style={{ fontSize: 11, color: '#8a7f63' }}>
+                            = {money(discountAmount)} dari harga penawaran
+                          </small>
+                        )}
+                      </label>
+                      <label className="spk-field">
+                        <span>Nilai kontrak</span>
+                        <input
+                          className="spk-input"
+                          inputMode="numeric"
+                          value={formatRupiahInput(contractValueInput === '' ? roundedContractValue : contractValueInput)}
+                          onChange={(event) => setContractValueInput(event.target.value.replace(/\D/g, ''))}
+                        />
+                        {contractValueInput === '' ? (
+                          <small style={{ fontSize: 11, color: '#8a7f63' }}>
+                            Otomatis: harga penawaran − diskon, dibulatkan ke ribuan
+                          </small>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setContractValueInput('')}
+                            style={{ alignSelf: 'flex-start', background: 'none', border: 0, padding: 0, fontSize: 11, color: '#d4af37', cursor: 'pointer', textDecoration: 'underline' }}
+                          >
+                            Kembalikan ke otomatis
+                          </button>
+                        )}
+                      </label>
+                      <div className="spk-field">
+                        <span>Setelah pembulatan</span>
+                        <div className="spk-input spk-readonly">{money(roundedContractValue)}</div>
+                      </div>
+                    </div>
+                  )}
+                  {type === 'CLIENT' && contractValueInput !== '' && contractValue !== roundedContractValue && (
+                    <div className="spk-notice" style={{ marginTop: 10 }}>
+                      Nilai kontrak direvisi manual: {money(roundedContractValue)} → <strong>{money(contractValue)}</strong>
+                    </div>
+                  )}
                 </div>
               </section>
 
@@ -553,7 +679,7 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                   </div>
                   <div className="spk-term-footer">
                     <button type="button" className="spk-btn" onClick={() => setTerms((current) => [...current, newTerm(current.length)])}><Plus size={15} /> Tambah termin</button>
-                    <span>Termin dibayar <strong>{money(Math.max(0, selectedValue - retentionAmount))}</strong></span>
+                    <span>Termin dibayar <strong>{money(Math.max(0, contractValue - retentionAmount))}</strong></span>
                   </div>
 
                   <div className="spk-divider" />
@@ -578,7 +704,7 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                 <h3>{selectedProjectName}</h3><p>{selectedProjectLocation}</p>
                 <div className="spk-divider" />
                 <dl><div><dt>Tipe</dt><dd>{type === 'CLIENT' ? 'SPK Client' : 'SPK Subcon'}</dd></div><div><dt>Ruang lingkup</dt><dd>{selectedItemsCount} item RAB</dd></div><div><dt>Durasi</dt><dd>{workDurationDays ? `${workDurationDays} hari kalender` : 'Belum diisi'}</dd></div><div><dt>Termin + retensi</dt><dd className={paymentReady ? 'ready' : ''}>{totalPercent.toFixed(2)}%</dd></div></dl>
-                <div className="spk-grand-total"><span>Nilai kontrak</span><strong>{money(selectedValue)}</strong></div>
+                <div className="spk-grand-total"><span>Nilai kontrak</span><strong>{money(contractValue)}</strong></div>
               </div>
               <div className="spk-summary-card">
                 <div className="spk-summary-label">Kesiapan draf</div>

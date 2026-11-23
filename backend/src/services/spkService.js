@@ -258,11 +258,73 @@ function getSpkItemTotal(item = {}) {
   return Number.isFinite(rapTotal) ? rapTotal : 0;
 }
 
-function buildSpkSnapshot(project, source, items, type) {
+// Pembulatan nilai kontrak ke ribuan terdekat (185.000.093 -> 185.000.000).
+function roundToThousand(value) {
+  return Math.round(Number(value || 0) / 1000) * 1000;
+}
+
+/**
+ * Hitung nilai kontrak dari sumber RAB:
+ *   harga penawaran (gross) -> diskon -> pembulatan ribuan -> nilai kontrak.
+ * Nilai kontrak boleh direvisi manual (contractValueOverride) selama wajar.
+ */
+function resolveContractPricing(grossRaw, options = {}) {
+  const grossTotal = Math.round(Number(grossRaw) || 0);
+  const discountMode = options.discountMode === 'PERCENT' ? 'PERCENT' : 'NOMINAL';
+  let discountPercent = null;
+  let discountAmount = 0;
+  if (discountMode === 'PERCENT') {
+    const percent = Number(options.discountPercent ?? options.discountAmount ?? 0);
+    if (!Number.isFinite(percent) || percent < 0) throw new TypeError('Diskon persen tidak valid.');
+    if (percent > 100) throw new TypeError('Diskon persen tidak boleh melebihi 100%.');
+    discountPercent = Math.round(percent * 100) / 100;
+    discountAmount = Math.round((grossTotal * discountPercent) / 100);
+  } else {
+    discountAmount = Math.round(Number(options.discountAmount) || 0);
+    if (discountAmount < 0) throw new TypeError('Diskon tidak boleh negatif.');
+  }
+  if (discountAmount > grossTotal) throw new TypeError('Diskon tidak boleh melebihi nilai penawaran.');
+  const netTotal = grossTotal - discountAmount;
+  const roundedTotal = roundToThousand(netTotal);
+
+  const hasOverride = options.contractValueOverride !== undefined
+    && options.contractValueOverride !== null
+    && options.contractValueOverride !== '';
+  let contractValue = roundedTotal;
+  if (hasOverride) {
+    const override = Math.round(Number(options.contractValueOverride));
+    if (!Number.isFinite(override) || override <= 0) {
+      throw new TypeError('Nilai kontrak harus angka lebih dari 0.');
+    }
+    if (override > grossTotal) {
+      throw new TypeError('Nilai kontrak tidak boleh melebihi nilai penawaran.');
+    }
+    contractValue = override;
+  }
+
+  return {
+    grossTotal,
+    discountMode,
+    discountPercent,
+    discountAmount,
+    netTotal,
+    roundedTotal,
+    contractValue,
+    manualOverride: hasOverride && contractValue !== roundedTotal,
+  };
+}
+
+function buildSpkSnapshot(project, source, items, type, options = {}) {
   const total = items.reduce((sum, item) => sum + getSpkItemTotal(item), 0);
   if (!Number.isFinite(total) || total <= 0) {
     throw new Error('Total sumber RAB tidak valid atau bernilai nol.');
   }
+  const pricing = resolveContractPricing(total, {
+    discountMode: options.discountMode,
+    discountPercent: options.discountPercent,
+    discountAmount: options.discountAmount,
+    contractValueOverride: options.contractValueOverride,
+  });
   return {
     projectId: project.id,
     projectName: project.name,
@@ -270,7 +332,8 @@ function buildSpkSnapshot(project, source, items, type) {
     clientName: project.client?.name || '',
     sourceId: source.id,
     sourceType: 'RAB',
-    contractValue: Math.round(total),
+    contractValue: pricing.contractValue,
+    pricing,
     workScope: items.map((item) => ({
       // Item PO Jasa membawa id barisnya di poJasaItemId; id RAB tetap di rabItemId.
       // Keduanya disimpan agar penguncian item subcon bisa dilacak utuh.
@@ -286,7 +349,7 @@ function buildSpkSnapshot(project, source, items, type) {
   };
 }
 
-function buildSpkDraftUpdate({ existing, project, items, type, partyName, parties, firstParty, secondParty, terms, retentionPercent }) {
+function buildSpkDraftUpdate({ existing, project, items, type, partyName, parties, firstParty, secondParty, terms, retentionPercent, discountAmount, discountPercent, discountMode, contractValueOverride }) {
   if (!existing || existing.status !== 'DRAFT') {
     throw new Error('Hanya SPK DRAFT yang dapat diubah.');
   }
@@ -298,7 +361,12 @@ function buildSpkDraftUpdate({ existing, project, items, type, partyName, partie
     partyName,
     partyData: existing.partyData,
   });
-  const snapshot = buildSpkSnapshot(project, { id: project.id }, items, type);
+  const snapshot = buildSpkSnapshot(project, { id: project.id }, items, type, {
+    discountAmount,
+    discountPercent,
+    discountMode,
+    contractValueOverride,
+  });
   const termData = normalizeSpkTerms(terms, snapshot.contractValue, retentionPercent || 0, false);
   return {
     type,
@@ -315,6 +383,8 @@ function buildSpkDraftUpdate({ existing, project, items, type, partyName, partie
 
 module.exports = {
   createSpkNumber,
+  roundToThousand,
+  resolveContractPricing,
   normalizeParty,
   buildSpkParties,
   normalizeStoredSpkParties,

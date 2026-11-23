@@ -199,7 +199,7 @@ function tokenize(text, { bold, italic }) {
   const words = [];
   let pendingSpace = false;
   String(text)
-    .split(/(\\[^]+\\*)/)
+    .split(/(\*\*[^*]+\*\*)/)
     .filter(Boolean)
     .forEach((part) => {
       const isBold = part.startsWith("*") && part.endsWith("*");
@@ -667,10 +667,23 @@ function renderSpkClientPdf(contract) {
 
     /* Pasal 2 */
     clauseHeading(doc, 2, "Nilai Kontrak");
-    paragraph(
-      doc,
-      `Nilai kontrak yang telah disepakati bersama sebesar **${valueText}**. Harga yang sudah disepakati merupakan harga borongan atau paket.`,
-    );
+    {
+      const pricing = snapshot.pricing || null;
+      const gross = Number(pricing?.grossTotal || snapshot.contractValue || 0);
+      const discount = Number(pricing?.discountAmount || 0);
+      const finalValue = Number(snapshot.contractValue || 0);
+      const hasAdjustment = discount > 0 || (pricing && gross !== finalValue);
+      paragraph(
+        doc,
+        `Nilai kontrak yang telah disepakati bersama sebesar **${valueText}**. Harga yang sudah disepakati merupakan harga borongan atau paket.`,
+      );
+      if (hasAdjustment) {
+        const lines = [`Harga penawaran: ${rp(gross)}`];
+        if (discount > 0) lines.push(`Diskon: ${rp(discount)}`);
+        lines.push(`Nilai kontrak setelah penyesuaian: ${rp(finalValue)}`);
+        paragraph(doc, lines.join("  |  "), { italic: true });
+      }
+    }
 
     /* Pasal 3 */
     clauseHeading(doc, 3, "Cara Pembayaran");
