@@ -150,6 +150,108 @@ router.delete("/rap-items/:id/schedule", async (req, res) => {
   }
 });
 
+/** POST /rap-items/:id/schedule/colors — tambah rentang warna untuk item jadwal */
+router.post("/rap-items/:id/schedule/colors", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { startDate, endDate, color, label } = req.body;
+
+    if (!startDate || !endDate || !color) {
+      return res.status(400).json({ error: "startDate, endDate, dan color wajib diisi." });
+    }
+
+    const start = new Date(startDate);
+    const end = new Date(endDate);
+    if (end < start) {
+      return res.status(400).json({ error: "Tanggal selesai tidak boleh sebelum tanggal mulai." });
+    }
+
+    const schedule = await prisma.timeSchedule.findUnique({
+      where: { rabItemId: id },
+    });
+    if (!schedule) {
+      return res.status(404).json({ error: "Jadwal untuk item ini belum dibuat." });
+    }
+
+    const newColor = await prisma.timeScheduleColor.create({
+      data: {
+        timeScheduleId: schedule.id,
+        startDate: start,
+        endDate: end,
+        color: String(color).trim(),
+        label: label ? String(label).trim() : null,
+      },
+    });
+
+    res.status(201).json({ message: "Warna jadwal berhasil ditambahkan", data: newColor });
+  } catch (error) {
+    console.error("Error Add Schedule Color:", error);
+    res.status(500).json({ error: error.message || "Terjadi kesalahan pada server." });
+  }
+});
+
+/** PUT /rap-items/:id/schedule/colors/:colorId — update rentang warna item */
+router.put("/rap-items/:id/schedule/colors/:colorId", async (req, res) => {
+  try {
+    const { id, colorId } = req.params;
+    const { startDate, endDate, color, label } = req.body;
+
+    if (!startDate || !endDate || !color) {
+      return res.status(400).json({ error: "startDate, endDate, dan color wajib diisi." });
+    }
+
+    const start = new Date(startDate);
+    const end = new Date(endDate);
+    if (end < start) {
+      return res.status(400).json({ error: "Tanggal selesai tidak boleh sebelum tanggal mulai." });
+    }
+
+    const existingColor = await prisma.timeScheduleColor.findUnique({
+      where: { id: colorId },
+      include: { timeSchedule: true },
+    });
+    if (!existingColor || existingColor.timeSchedule.rabItemId !== id) {
+      return res.status(404).json({ error: "Data warna jadwal tidak ditemukan." });
+    }
+
+    const updated = await prisma.timeScheduleColor.update({
+      where: { id: colorId },
+      data: {
+        startDate: start,
+        endDate: end,
+        color: String(color).trim(),
+        label: label !== undefined ? (label ? String(label).trim() : null) : existingColor.label,
+      },
+    });
+
+    res.json({ message: "Warna jadwal berhasil diperbarui", data: updated });
+  } catch (error) {
+    console.error("Error Update Schedule Color:", error);
+    res.status(500).json({ error: error.message || "Terjadi kesalahan pada server." });
+  }
+});
+
+/** DELETE /rap-items/:id/schedule/colors/:colorId — hapus rentang warna item */
+router.delete("/rap-items/:id/schedule/colors/:colorId", async (req, res) => {
+  try {
+    const { id, colorId } = req.params;
+
+    const existingColor = await prisma.timeScheduleColor.findUnique({
+      where: { id: colorId },
+      include: { timeSchedule: true },
+    });
+    if (!existingColor || existingColor.timeSchedule.rabItemId !== id) {
+      return res.status(404).json({ error: "Data warna jadwal tidak ditemukan." });
+    }
+
+    await prisma.timeScheduleColor.delete({ where: { id: colorId } });
+    res.json({ message: "Warna jadwal berhasil dihapus." });
+  } catch (error) {
+    console.error("Error Delete Schedule Color:", error);
+    res.status(500).json({ error: error.message || "Terjadi kesalahan pada server." });
+  }
+});
+
 /** GET /projects/:projectId/rap-time-schedule — generate tabel breakdown + kurva S rencana RAB */
 router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
   try {
@@ -179,13 +281,19 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
       itemWhere.workSubCategoryId = workSubCategoryId;
     }
 
+    const timeScheduleInclude = {
+      include: {
+        colors: { orderBy: { startDate: "asc" } },
+      },
+    };
+
     const groups = await prisma.rabGroup.findMany({
       where: { projectId, parentId: null },
       include: {
         items: {
           where: Object.keys(itemWhere).length > 0 ? itemWhere : undefined,
           include: {
-            timeSchedule: true,
+            timeSchedule: timeScheduleInclude,
             bvItem: { select: { id: true, parentBvItemId: true } },
             workCategory: true,
             workSubCategory: true,
@@ -197,7 +305,7 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
             items: {
               where: Object.keys(itemWhere).length > 0 ? itemWhere : undefined,
               include: {
-                timeSchedule: true,
+                timeSchedule: timeScheduleInclude,
                 bvItem: { select: { id: true, parentBvItemId: true } },
                 workCategory: true,
                 workSubCategory: true,
@@ -218,7 +326,7 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
         ...itemWhere,
       },
       include: {
-        timeSchedule: true,
+        timeSchedule: timeScheduleInclude,
         bvItem: { select: { id: true, parentBvItemId: true } },
         workCategory: true,
         workSubCategory: true,
@@ -387,6 +495,8 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
 
         startDate: it.timeSchedule?.startDate ?? null,
         endDate: it.timeSchedule?.endDate ?? null,
+        timeScheduleId: it.timeSchedule?.id ?? null,
+        colors: it.timeSchedule?.colors ?? [],
         periodWeight,
         groupId: it.groupId,
         groupName: it.groupName,

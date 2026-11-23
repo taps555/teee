@@ -318,6 +318,7 @@ function TimeSchedulePage({ projectId: initialProjectId = null }) {
                   periods={periods} 
                   discipline={discipline}
                   projectStartDate={data?.startDate}
+                  onScheduleUpdated={() => fetchSchedule(projectId)}
                 />
               )}
               {activeTab === 'input' && (

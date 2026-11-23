@@ -1,11 +1,14 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { 
   format, addMonths, subMonths, startOfMonth, endOfMonth, 
   startOfWeek, endOfWeek, eachDayOfInterval, isSameMonth, isToday
 } from 'date-fns';
 import { id } from 'date-fns/locale';
+import { Palette, Trash2, Edit2, Plus, Check, X, Calendar, Tag, AlertCircle } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { timeScheduleService } from '../services/timeScheduleService';
 
-// Predefined elegant dark-theme friendly color palette
+// Default fallback palette
 const COLOR_PALETTE = [
   '#8b5a2b', // Bronze
   '#556b2f', // Olive
@@ -19,6 +22,34 @@ const COLOR_PALETTE = [
   '#8b0000', // Dark Red
   '#5c4033', // Dark Brown
   '#4a5d23', // Army Green
+];
+
+// Curated Adobe & Modern luxury color templates
+const ADOBE_PALETTES = [
+  {
+    theme: 'Gold & Luxury (Signature)',
+    colors: ['#d4af37', '#b8860b', '#c5a059', '#8b5a2b', '#996515']
+  },
+  {
+    theme: 'Warm Terracotta & Copper',
+    colors: ['#b7410e', '#c2410c', '#d97706', '#ea580c', '#5c4033']
+  },
+  {
+    theme: 'Emerald & Forest Green',
+    colors: ['#10b981', '#059669', '#15803d', '#556b2f', '#2f4f4f']
+  },
+  {
+    theme: 'Royal Blue & Steel',
+    colors: ['#3b82f6', '#0284c7', '#003153', '#483d8b', '#1d4ed8']
+  },
+  {
+    theme: 'Ruby, Red & Burgundy',
+    colors: ['#ef4444', '#dc2626', '#be123c', '#800020', '#8b0000']
+  },
+  {
+    theme: 'Violet & Slate Muted',
+    colors: ['#8b5cf6', '#6366f1', '#64748b', '#708090', '#475569']
+  }
 ];
 
 const stringToColor = (str) => {
@@ -39,7 +70,92 @@ const getGroupColor = (groupName) => {
   return stringToColor(groupName);
 };
 
-export default function TimeScheduleCalendar({ items, discipline, projectStartDate }) {
+const formatDateDisplay = (dateStr) => {
+  if (!dateStr) return '';
+  try {
+    const cleanStr = String(dateStr).slice(0, 10);
+    const [y, m, d] = cleanStr.split('-');
+    if (y && m && d) return `${d}/${m}/${y}`;
+  } catch {}
+  return dateStr;
+};
+
+// Component input tanggal dengan format tampilan DD/MM/YYYY konsisten
+function DateInputDDMMYYYY({ value, min, max, onChange, placeholder = "DD/MM/YYYY" }) {
+  const dateInputRef = useRef(null);
+
+  const displayValue = useMemo(() => {
+    return formatDateDisplay(value);
+  }, [value]);
+
+  const openPicker = () => {
+    if (dateInputRef.current) {
+      if (typeof dateInputRef.current.showPicker === 'function') {
+        try {
+          dateInputRef.current.showPicker();
+          return;
+        } catch {}
+      }
+      dateInputRef.current.focus();
+    }
+  };
+
+  return (
+    <div style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '100%' }}>
+      <input
+        type="text"
+        readOnly
+        value={displayValue}
+        placeholder={placeholder}
+        onClick={openPicker}
+        style={{
+          width: '100%',
+          padding: '8px 34px 8px 10px',
+          background: '#0c0b09',
+          border: '1px solid #4a4231',
+          borderRadius: '6px',
+          color: '#e5e7eb',
+          fontSize: '12px',
+          fontWeight: 600,
+          outline: 'none',
+          cursor: 'pointer',
+          letterSpacing: '0.5px',
+        }}
+      />
+      <input
+        ref={dateInputRef}
+        type="date"
+        value={value ? String(value).slice(0, 10) : ''}
+        min={min ? String(min).slice(0, 10) : undefined}
+        max={max ? String(max).slice(0, 10) : undefined}
+        onChange={(e) => onChange(e.target.value)}
+        tabIndex={-1}
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: '100%',
+          height: '100%',
+          opacity: 0,
+          cursor: 'pointer',
+          zIndex: 1,
+        }}
+      />
+      <Calendar
+        size={14}
+        style={{
+          position: 'absolute',
+          right: '10px',
+          color: '#d4af37',
+          pointerEvents: 'none',
+          zIndex: 2,
+        }}
+      />
+    </div>
+  );
+}
+
+export default function TimeScheduleCalendar({ items = [], discipline, projectStartDate, onScheduleUpdated }) {
   const { minDate } = useMemo(() => {
     let min = null;
     items.forEach(item => {
@@ -54,10 +170,10 @@ export default function TimeScheduleCalendar({ items, discipline, projectStartDa
 
   const [currentMonth, setCurrentMonth] = useState(startOfMonth(minDate));
   const [popupData, setPopupData] = useState(null);
+  const [colorEditor, setColorEditor] = useState(null);
 
   const nextMonth = () => setCurrentMonth(addMonths(currentMonth, 1));
   const prevMonth = () => setCurrentMonth(subMonths(currentMonth, 1));
-  
   const goToToday = () => setCurrentMonth(startOfMonth(new Date()));
 
   const handleMonthChange = (e) => {
@@ -73,7 +189,7 @@ export default function TimeScheduleCalendar({ items, discipline, projectStartDa
   };
 
   const currentYearBase = new Date().getFullYear();
-  const years = Array.from({length: 21}, (_, i) => currentYearBase - 10 + i);
+  const years = Array.from({ length: 21 }, (_, i) => currentYearBase - 10 + i);
   const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
   const calendarDays = useMemo(() => {
@@ -82,12 +198,45 @@ export default function TimeScheduleCalendar({ items, discipline, projectStartDa
     return eachDayOfInterval({ start, end });
   }, [currentMonth]);
 
-  const getItemColor = (item) => {
+  // Default color calculation
+  const getItemDefaultColor = (item) => {
     if (discipline === 'General') {
       return getGroupColor(item.groupName);
     } else {
       return stringToColor(item.name || item.rabItemId);
     }
+  };
+
+  // Determine item color on a specific date (multi-color support)
+  const getItemColorForDay = (item, dayDate) => {
+    if (item.colors && item.colors.length > 0) {
+      const targetTime = new Date(dayDate).setHours(0, 0, 0, 0);
+      for (let i = item.colors.length - 1; i >= 0; i--) {
+        const c = item.colors[i];
+        const s = new Date(c.startDate).setHours(0, 0, 0, 0);
+        const e = new Date(c.endDate).setHours(23, 59, 59, 999);
+        if (targetTime >= s && targetTime <= e) {
+          return c.color;
+        }
+      }
+    }
+    return getItemDefaultColor(item);
+  };
+
+  // Determine item phase label on a specific date
+  const getItemLabelForDay = (item, dayDate) => {
+    if (item.colors && item.colors.length > 0) {
+      const targetTime = new Date(dayDate).setHours(0, 0, 0, 0);
+      for (let i = item.colors.length - 1; i >= 0; i--) {
+        const c = item.colors[i];
+        const s = new Date(c.startDate).setHours(0, 0, 0, 0);
+        const e = new Date(c.endDate).setHours(23, 59, 59, 999);
+        if (targetTime >= s && targetTime <= e) {
+          return c.label || null;
+        }
+      }
+    }
+    return null;
   };
 
   const eventsMap = useMemo(() => {
@@ -109,8 +258,132 @@ export default function TimeScheduleCalendar({ items, discipline, projectStartDa
     return map;
   }, [items]);
 
-  const handleOpenPopup = (day, dayEvents) => {
-    setPopupData({ day, events: dayEvents });
+  const handleOpenPopup = (day) => {
+    setPopupData({ day });
+  };
+
+  // Synchronized popup events for the selected day
+  const currentPopupEvents = useMemo(() => {
+    if (!popupData?.day) return [];
+    const dayStr = format(popupData.day, 'yyyy-MM-dd');
+    return eventsMap.get(dayStr) || [];
+  }, [popupData, eventsMap]);
+
+  // Open the Color Range Editor for a specific item
+  const handleOpenColorEditor = (item, selectedDay) => {
+    const defaultDateStr = format(selectedDay, 'yyyy-MM-dd');
+    const itemStartStr = item.startDate ? format(new Date(item.startDate), 'yyyy-MM-dd') : defaultDateStr;
+    const itemEndStr = item.endDate ? format(new Date(item.endDate), 'yyyy-MM-dd') : defaultDateStr;
+
+    // Check if there is an active custom color for this date
+    const activeColor = getItemColorForDay(item, selectedDay);
+    const activeLabel = getItemLabelForDay(item, selectedDay) || '';
+    const existingColorObj = (item.colors || []).find(c => {
+      const targetTime = new Date(selectedDay).setHours(0, 0, 0, 0);
+      const s = new Date(c.startDate).setHours(0, 0, 0, 0);
+      const e = new Date(c.endDate).setHours(23, 59, 59, 999);
+      return targetTime >= s && targetTime <= e;
+    });
+
+    setColorEditor({
+      item,
+      editingColorId: existingColorObj ? existingColorObj.id : null,
+      color: existingColorObj ? existingColorObj.color : activeColor,
+      startDate: existingColorObj ? format(new Date(existingColorObj.startDate), 'yyyy-MM-dd') : defaultDateStr,
+      endDate: existingColorObj ? format(new Date(existingColorObj.endDate), 'yyyy-MM-dd') : defaultDateStr,
+      label: existingColorObj ? (existingColorObj.label || '') : activeLabel,
+      minDate: itemStartStr,
+      maxDate: itemEndStr,
+      isSubmitting: false,
+    });
+  };
+
+  const handleSelectExistingColorToEdit = (c) => {
+    setColorEditor(prev => ({
+      ...prev,
+      editingColorId: c.id,
+      color: c.color,
+      startDate: format(new Date(c.startDate), 'yyyy-MM-dd'),
+      endDate: format(new Date(c.endDate), 'yyyy-MM-dd'),
+      label: c.label || '',
+    }));
+  };
+
+  const handleResetToNewRange = () => {
+    if (!colorEditor) return;
+    const defaultDateStr = popupData?.day ? format(popupData.day, 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd');
+    setColorEditor(prev => ({
+      ...prev,
+      editingColorId: null,
+      color: '#d4af37',
+      startDate: defaultDateStr,
+      endDate: defaultDateStr,
+      label: '',
+    }));
+  };
+
+  const handleSaveColorRange = async () => {
+    if (!colorEditor) return;
+    const { item, editingColorId, color, startDate, endDate, label } = colorEditor;
+
+    if (!color || !startDate || !endDate) {
+      toast.error('Warna, tanggal mulai, dan tanggal selesai wajib diisi.');
+      return;
+    }
+    if (new Date(endDate) < new Date(startDate)) {
+      toast.error('Tanggal selesai tidak boleh sebelum tanggal mulai.');
+      return;
+    }
+
+    setColorEditor(prev => ({ ...prev, isSubmitting: true }));
+    try {
+      if (editingColorId) {
+        await timeScheduleService.updateItemScheduleColor(item.rabItemId, editingColorId, {
+          startDate,
+          endDate,
+          color,
+          label: label || null,
+        });
+        toast.success('Warna berhasil diperbarui!');
+      } else {
+        await timeScheduleService.addItemScheduleColor(item.rabItemId, {
+          startDate,
+          endDate,
+          color,
+          label: label || null,
+        });
+        toast.success('Rentang warna baru berhasil disimpan!');
+      }
+
+      if (onScheduleUpdated) {
+        await onScheduleUpdated();
+      }
+      setColorEditor(null);
+    } catch (err) {
+      console.error(err);
+      toast.error(err.message || 'Gagal menyimpan warna.');
+      setColorEditor(prev => ({ ...prev, isSubmitting: false }));
+    }
+  };
+
+  const handleDeleteColorRange = async (colorId) => {
+    if (!colorEditor) return;
+    if (!window.confirm('Hapus rentang warna ini?')) return;
+    try {
+      await timeScheduleService.deleteItemScheduleColor(colorEditor.item.rabItemId, colorId);
+      toast.success('Rentang warna berhasil dihapus.');
+
+      if (onScheduleUpdated) {
+        await onScheduleUpdated();
+      }
+
+      if (colorEditor.editingColorId === colorId) {
+        handleResetToNewRange();
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error(err.message || 'Gagal menghapus warna.');
+    }
   };
 
   const projectStartStr = projectStartDate ? format(new Date(projectStartDate), 'yyyy-MM-dd') : null;
@@ -164,7 +437,7 @@ export default function TimeScheduleCalendar({ items, discipline, projectStartDa
         <div style={{ 
           display: 'grid', 
           gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', 
-          minWidth: '800px', // Forces horizontal scroll on small screens
+          minWidth: '800px',
           border: '1px solid #363024',
           borderRadius: '8px',
           overflow: 'hidden',
@@ -200,7 +473,7 @@ export default function TimeScheduleCalendar({ items, discipline, projectStartDa
             return (
               <div 
                 key={dayStr} 
-                onClick={() => handleOpenPopup(day, dayEvents)}
+                onClick={() => handleOpenPopup(day)}
                 style={{
                   minHeight: '120px',
                   padding: '8px',
@@ -226,7 +499,6 @@ export default function TimeScheduleCalendar({ items, discipline, projectStartDa
                 }}>
                   <span style={{ 
                     fontWeight: isToday(day) ? 'bold' : 'normal',
-                    color: isCurrentMonth ? (isWeekend ? '#f87171' : '#e5e7eb') : '#6b7280',
                     backgroundColor: isToday(day) ? '#d4af37' : 'transparent',
                     color: isToday(day) ? '#0c0b09' : (isCurrentMonth ? '#e5e7eb' : '#6b7280'),
                     borderRadius: '50%',
@@ -244,23 +516,47 @@ export default function TimeScheduleCalendar({ items, discipline, projectStartDa
                   )}
                 </div>
 
-                {/* Events List */}
+                {/* Events List for this Day */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', flexGrow: 1 }}>
-                  {visibleEvents.map((ev, idx) => (
-                    <div key={idx} style={{
-                      backgroundColor: getItemColor(ev),
-                      color: '#fff',
-                      fontSize: '11px',
-                      padding: '3px 6px',
-                      borderRadius: '4px',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      boxShadow: '0 1px 2px rgba(0,0,0,0.3)',
-                    }} title={ev.name}>
-                      {ev.name}
-                    </div>
-                  ))}
+                  {visibleEvents.map((ev, idx) => {
+                    const eventColor = getItemColorForDay(ev, day);
+                    const phaseLabel = getItemLabelForDay(ev, day);
+
+                    return (
+                      <div key={idx} style={{
+                        backgroundColor: eventColor,
+                        color: '#fff',
+                        fontSize: '11px',
+                        padding: '3px 6px',
+                        borderRadius: '4px',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        boxShadow: '0 1px 2px rgba(0,0,0,0.3)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '4px',
+                      }} title={`${ev.name}${phaseLabel ? ` [${phaseLabel}]` : ''}`}>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>
+                          {ev.name}
+                        </span>
+                        {phaseLabel && (
+                          <span style={{
+                            fontSize: '9px',
+                            backgroundColor: 'rgba(0,0,0,0.4)',
+                            padding: '1px 4px',
+                            borderRadius: '3px',
+                            fontWeight: 600,
+                            letterSpacing: '0.3px',
+                            flexShrink: 0,
+                          }}>
+                            {phaseLabel}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
 
                   {hiddenCount > 0 && (
                     <div style={{
@@ -281,16 +577,17 @@ export default function TimeScheduleCalendar({ items, discipline, projectStartDa
         </div>
       </div>
 
-      {/* Popup / Modal */}
+      {/* Popup / Modal Rincian Hari */}
       {popupData && (
         <div style={{
           position: 'fixed',
           top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'rgba(0,0,0,0.7)',
+          backgroundColor: 'rgba(0,0,0,0.75)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          zIndex: 9999
+          zIndex: 9999,
+          backdropFilter: 'blur(3px)'
         }} onClick={() => setPopupData(null)}>
           <div style={{
             backgroundColor: '#161513',
@@ -298,52 +595,438 @@ export default function TimeScheduleCalendar({ items, discipline, projectStartDa
             borderRadius: '12px',
             padding: '24px',
             width: '90%',
-            maxWidth: '500px',
-            maxHeight: '80vh',
+            maxWidth: '540px',
+            maxHeight: '82vh',
             display: 'flex',
             flexDirection: 'column',
-            boxShadow: '0 20px 25px -5px rgba(0,0,0,0.5)'
+            boxShadow: '0 20px 25px -5px rgba(0,0,0,0.6)'
           }} onClick={e => e.stopPropagation()}>
+            
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h3 style={{ margin: 0, fontSize: '18px', color: '#d4af37' }}>
-                Jadwal: {format(popupData.day, 'dd MMMM yyyy', { locale: id })}
-              </h3>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '18px', color: '#d4af37', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Calendar size={18} />
+                  Jadwal: {format(popupData.day, 'dd MMMM yyyy', { locale: id })}
+                </h3>
+                <span style={{ fontSize: '12px', color: '#9ca3af' }}>
+                  {currentPopupEvents.length} item pekerjaan aktif di hari ini
+                </span>
+              </div>
               <button 
                 onClick={() => setPopupData(null)}
-                style={{ background: 'none', border: 'none', fontSize: '24px', cursor: 'pointer', color: '#9ca3af' }}
+                style={{ background: 'none', border: 'none', fontSize: '24px', cursor: 'pointer', color: '#9ca3af', padding: '4px' }}
+                title="Tutup"
               >
                 &times;
               </button>
             </div>
             
-            {popupData.events.length === 0 ? (
-              <div style={{ color: '#9ca3af', textAlign: 'center', padding: '20px' }}>Tidak ada jadwal di hari ini.</div>
+            {currentPopupEvents.length === 0 ? (
+              <div style={{ color: '#9ca3af', textAlign: 'center', padding: '30px 20px', border: '1px dashed #363024', borderRadius: '8px' }}>
+                Tidak ada jadwal pekerjaan pada tanggal ini.
+              </div>
             ) : (
-              <div style={{ overflowY: 'auto', flexGrow: 1, paddingRight: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {popupData.events.map((ev, idx) => (
-                  <div key={idx} style={{
-                    padding: '12px',
-                    borderRadius: '8px',
-                    borderLeft: `4px solid ${getItemColor(ev)}`,
-                    backgroundColor: '#0c0b09',
-                    borderTop: '1px solid #2a261e',
-                    borderRight: '1px solid #2a261e',
-                    borderBottom: '1px solid #2a261e',
-                  }}>
-                    <div style={{ fontWeight: 'bold', color: '#e5e7eb', fontSize: '14px', marginBottom: '4px' }}>
-                      {ev.name}
+              <div style={{ overflowY: 'auto', flexGrow: 1, paddingRight: '8px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {currentPopupEvents.map((ev, idx) => {
+                  const dayColor = getItemColorForDay(ev, popupData.day);
+                  const dayLabel = getItemLabelForDay(ev, popupData.day);
+                  const totalColors = (ev.colors || []).length;
+
+                  return (
+                    <div key={idx} style={{
+                      padding: '12px 14px',
+                      borderRadius: '8px',
+                      borderLeft: `5px solid ${dayColor}`,
+                      backgroundColor: '#0c0b09',
+                      borderTop: '1px solid #2a261e',
+                      borderRight: '1px solid #2a261e',
+                      borderBottom: '1px solid #2a261e',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px',
+                    }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                        <div>
+                          <div style={{ fontWeight: 'bold', color: '#e5e7eb', fontSize: '14px', lineHeight: 1.3 }}>
+                            {ev.name}
+                          </div>
+                          {dayLabel && (
+                            <div style={{ marginTop: '4px', display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: 'rgba(212, 175, 55, 0.15)', border: '1px solid rgba(212, 175, 55, 0.4)', color: '#d4af37', padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 600 }}>
+                              <Tag size={12} />
+                              Fase Hari Ini: {dayLabel}
+                            </div>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleOpenColorEditor(ev, popupData.day)}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '6px 10px',
+                            borderRadius: '6px',
+                            backgroundColor: '#1c1915',
+                            border: '1px solid #4a4231',
+                            color: '#d4af37',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                            transition: 'all 0.15s ease',
+                          }}
+                          onMouseOver={(e) => { e.currentTarget.style.borderColor = '#d4af37'; e.currentTarget.style.backgroundColor = '#26221c'; }}
+                          onMouseOut={(e) => { e.currentTarget.style.borderColor = '#4a4231'; e.currentTarget.style.backgroundColor = '#1c1915'; }}
+                          title="Ubah warna item untuk tanggal ini atau rentang tertentu"
+                        >
+                          <Palette size={13} style={{ color: dayColor }} />
+                          Ganti Warna
+                        </button>
+                      </div>
+
+                      <div style={{ fontSize: '12px', color: '#9ca3af', display: 'flex', gap: '12px', flexWrap: 'wrap', borderTop: '1px solid #1a1713', paddingTop: '6px' }}>
+                        <span>Group: <strong style={{color: '#d4af37'}}>{ev.groupName || '-'}</strong></span>
+                        {(ev.workSubCategoryCode || ev.workSubCategoryName) && (
+                          <span>Sub Label: <strong style={{color: '#d4af37'}}>{ev.workSubCategoryCode || ev.workSubCategoryName}</strong></span>
+                        )}
+                        <span>Durasi: {format(new Date(ev.startDate), 'dd/MM/yyyy')} s/d {format(new Date(ev.endDate), 'dd/MM/yyyy')}</span>
+                        {totalColors > 0 && (
+                          <span style={{ color: '#60a5fa' }}>{totalColors} rentang warna aktif</span>
+                        )}
+                      </div>
                     </div>
-                    <div style={{ fontSize: '12px', color: '#9ca3af', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                      <span>Group: <strong style={{color: '#d4af37'}}>{ev.groupName || '-'}</strong></span>
-                      {(ev.workSubCategoryCode || ev.workSubCategoryName) && (
-                        <span>Sub Label: <strong style={{color: '#d4af37'}}>{ev.workSubCategoryCode || ev.workSubCategoryName}</strong></span>
-                      )}
-                      <span>Durasi: {format(new Date(ev.startDate), 'dd/MM/yy')} - {format(new Date(ev.endDate), 'dd/MM/yy')}</span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Sub-Modal: Color Range Editor */}
+      {colorEditor && (
+        <div style={{
+          position: 'fixed',
+          top: 0, left: 0, right: 0, bottom: 0,
+          backgroundColor: 'rgba(0,0,0,0.82)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 10000,
+          backdropFilter: 'blur(4px)'
+        }} onClick={() => !colorEditor.isSubmitting && setColorEditor(null)}>
+          <div style={{
+            backgroundColor: '#161513',
+            border: '1px solid #4a4231',
+            borderRadius: '12px',
+            padding: '24px',
+            width: '90%',
+            maxWidth: '560px',
+            maxHeight: '90vh',
+            display: 'flex',
+            flexDirection: 'column',
+            boxShadow: '0 25px 30px -5px rgba(0,0,0,0.7)',
+            overflowY: 'auto',
+            gap: '16px'
+          }} onClick={e => e.stopPropagation()}>
+            
+            {/* Header */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid #363024', paddingBottom: '12px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '17px', color: '#d4af37', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Palette size={18} />
+                  {colorEditor.editingColorId ? 'Edit Rentang Warna' : 'Atur Warna & Fase Item'}
+                </h3>
+                <div style={{ fontSize: '13px', color: '#e5e7eb', marginTop: '4px', fontWeight: 600 }}>
+                  {colorEditor.item.name}
+                </div>
+                <div style={{ fontSize: '11px', color: '#9ca3af' }}>
+                  Jadwal pengerjaan: {format(new Date(colorEditor.item.startDate), 'dd/MM/yyyy')} s/d {format(new Date(colorEditor.item.endDate), 'dd/MM/yyyy')}
+                </div>
+              </div>
+              <button 
+                onClick={() => !colorEditor.isSubmitting && setColorEditor(null)}
+                style={{ background: 'none', border: 'none', fontSize: '24px', cursor: 'pointer', color: '#9ca3af' }}
+              >
+                &times;
+              </button>
+            </div>
+
+            {/* Existing custom colors list (if any) */}
+            {colorEditor.item.colors && colorEditor.item.colors.length > 0 && (
+              <div style={{ background: '#0c0b09', border: '1px solid #2a261e', borderRadius: '8px', padding: '10px 12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <span style={{ fontSize: '11px', textTransform: 'uppercase', color: '#d4af37', fontWeight: 'bold', letterSpacing: '0.5px' }}>
+                    Daftar Warna yang Sudah Disimpan ({colorEditor.item.colors.length})
+                  </span>
+                  {colorEditor.editingColorId && (
+                    <button
+                      type="button"
+                      onClick={handleResetToNewRange}
+                      style={{ fontSize: '11px', color: '#60a5fa', background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline' }}
+                    >
+                      + Buat Rentang Baru
+                    </button>
+                  )}
+                </div>
+                
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '120px', overflowY: 'auto' }}>
+                  {colorEditor.item.colors.map((c) => {
+                    const isSelected = colorEditor.editingColorId === c.id;
+                    return (
+                      <div key={c.id} style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '6px 10px',
+                        borderRadius: '6px',
+                        background: isSelected ? 'rgba(212, 175, 55, 0.12)' : '#161513',
+                        border: isSelected ? '1px solid #d4af37' : '1px solid #2a261e',
+                        fontSize: '12px'
+                      }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ width: '14px', height: '14px', borderRadius: '3px', backgroundColor: c.color, display: 'inline-block', flexShrink: 0 }} />
+                          <span style={{ color: '#e5e7eb' }}>
+                            {format(new Date(c.startDate), 'dd/MM/yyyy')} s/d {format(new Date(c.endDate), 'dd/MM/yyyy')}
+                          </span>
+                          {c.label && (
+                            <span style={{ color: '#d4af37', background: 'rgba(212, 175, 55, 0.15)', padding: '1px 6px', borderRadius: '4px', fontSize: '11px' }}>
+                              {c.label}
+                            </span>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectExistingColorToEdit(c)}
+                            style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', padding: '2px' }}
+                            title="Edit rentang ini"
+                          >
+                            <Edit2 size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteColorRange(c.id)}
+                            style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', padding: '2px' }}
+                            title="Hapus rentang ini"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Rentang Tanggal Pilihan */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={{ fontSize: '12px', fontWeight: 600, color: '#e5e7eb' }}>
+                Rentang Tanggal Berlaku Warna Ini (DD/MM/YYYY):
+              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                  <span style={{ fontSize: '10px', color: '#9ca3af' }}>Dari Tanggal (DD/MM/YYYY):</span>
+                  <DateInputDDMMYYYY
+                    value={colorEditor.startDate}
+                    min={colorEditor.minDate}
+                    max={colorEditor.maxDate}
+                    onChange={(val) => setColorEditor(prev => ({ ...prev, startDate: val }))}
+                  />
+                </div>
+                <span style={{ color: '#9ca3af', fontSize: '12px', marginTop: '14px' }}>s/d</span>
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                  <span style={{ fontSize: '10px', color: '#9ca3af' }}>Sampai Tanggal (DD/MM/YYYY):</span>
+                  <DateInputDDMMYYYY
+                    value={colorEditor.endDate}
+                    min={colorEditor.startDate || colorEditor.minDate}
+                    max={colorEditor.maxDate}
+                    onChange={(val) => setColorEditor(prev => ({ ...prev, endDate: val }))}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Label / Keterangan Fase (Opsional) */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={{ fontSize: '12px', fontWeight: 600, color: '#e5e7eb' }}>
+                Label / Keterangan Fase <span style={{ color: '#9ca3af', fontWeight: 'normal' }}>(Opsional):</span>
+              </label>
+              <input 
+                type="text"
+                placeholder="Misal: Fabrikasi, Pengiriman, Finishing, Instalasi, dll."
+                value={colorEditor.label}
+                onChange={(e) => setColorEditor(prev => ({ ...prev, label: e.target.value }))}
+                style={{
+                  padding: '8px 12px',
+                  background: '#0c0b09',
+                  border: '1px solid #4a4231',
+                  borderRadius: '6px',
+                  color: '#e5e7eb',
+                  fontSize: '12px',
+                  outline: 'none'
+                }}
+              />
+            </div>
+
+            {/* Pilihan Warna (Template Palette Adobe & Custom Hexcode) */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label style={{ fontSize: '12px', fontWeight: 600, color: '#e5e7eb' }}>
+                  Pilih Template Warna (Adobe-style Palettes):
+                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ fontSize: '11px', color: '#9ca3af' }}>Hex:</span>
+                  <input 
+                    type="text"
+                    value={colorEditor.color}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setColorEditor(prev => ({ ...prev, color: val.startsWith('#') ? val : `#${val}` }));
+                    }}
+                    style={{
+                      width: '85px',
+                      padding: '4px 8px',
+                      background: '#0c0b09',
+                      border: '1px solid #4a4231',
+                      borderRadius: '4px',
+                      color: '#d4af37',
+                      fontSize: '12px',
+                      fontWeight: 'bold',
+                      textAlign: 'center',
+                      outline: 'none'
+                    }}
+                  />
+                  <input 
+                    type="color"
+                    value={colorEditor.color && /^#[0-9A-Fa-f]{6}$/.test(colorEditor.color) ? colorEditor.color : '#d4af37'}
+                    onChange={(e) => setColorEditor(prev => ({ ...prev, color: e.target.value }))}
+                    style={{
+                      width: '32px',
+                      height: '28px',
+                      padding: '0',
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer'
+                    }}
+                    title="Buka Color Wheel Bebas"
+                  />
+                </div>
+              </div>
+
+              {/* Swatch Palettes Grid */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', background: '#0c0b09', padding: '10px', borderRadius: '8px', border: '1px solid #2a261e' }}>
+                {ADOBE_PALETTES.map((group, gIdx) => (
+                  <div key={gIdx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: '11px', color: '#9ca3af' }}>{group.theme}</span>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      {group.colors.map((cHex) => {
+                        const isChosen = colorEditor.color?.toLowerCase() === cHex.toLowerCase();
+                        return (
+                          <button
+                            key={cHex}
+                            type="button"
+                            onClick={() => setColorEditor(prev => ({ ...prev, color: cHex }))}
+                            style={{
+                              width: '26px',
+                              height: '26px',
+                              borderRadius: '6px',
+                              backgroundColor: cHex,
+                              border: isChosen ? '2px solid #fff' : '1px solid rgba(255,255,255,0.15)',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              boxShadow: isChosen ? '0 0 6px rgba(212, 175, 55, 0.8)' : 'none',
+                              transform: isChosen ? 'scale(1.15)' : 'scale(1)',
+                              transition: 'transform 0.1s ease',
+                            }}
+                            title={cHex}
+                          >
+                            {isChosen && <Check size={14} color="#fff" style={{ filter: 'drop-shadow(0 1px 1px #000)' }} />}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 ))}
               </div>
-            )}
+            </div>
+
+            {/* Live Preview Card */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span style={{ fontSize: '11px', color: '#9ca3af' }}>Preview Tampilan di Kalender:</span>
+              <div style={{
+                backgroundColor: colorEditor.color || '#d4af37',
+                color: '#fff',
+                fontSize: '12px',
+                padding: '7px 12px',
+                borderRadius: '6px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                boxShadow: '0 2px 4px rgba(0,0,0,0.4)',
+                gap: '8px',
+              }}>
+                <div>
+                  <div style={{ fontWeight: 600 }}>{colorEditor.item.name}</div>
+                  <div style={{ fontSize: '10px', opacity: 0.85, marginTop: '2px' }}>
+                    {formatDateDisplay(colorEditor.startDate)} s/d {formatDateDisplay(colorEditor.endDate)}
+                  </div>
+                </div>
+                {colorEditor.label && (
+                  <span style={{ backgroundColor: 'rgba(0,0,0,0.35)', padding: '2px 6px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold' }}>
+                    {colorEditor.label}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px', borderTop: '1px solid #363024', paddingTop: '14px' }}>
+              <button
+                type="button"
+                disabled={colorEditor.isSubmitting}
+                onClick={() => setColorEditor(null)}
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: '6px',
+                  background: '#1c1915',
+                  border: '1px solid #4a4231',
+                  color: '#e5e7eb',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                Batal
+              </button>
+
+              <button
+                type="button"
+                disabled={colorEditor.isSubmitting}
+                onClick={handleSaveColorRange}
+                style={{
+                  padding: '8px 18px',
+                  borderRadius: '6px',
+                  background: '#d4af37',
+                  border: 'none',
+                  color: '#0c0b09',
+                  fontSize: '12px',
+                  fontWeight: 'bold',
+                  cursor: colorEditor.isSubmitting ? 'not-allowed' : 'pointer',
+                  opacity: colorEditor.isSubmitting ? 0.7 : 1,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}
+              >
+                {colorEditor.isSubmitting ? 'Menyimpan...' : (colorEditor.editingColorId ? 'Simpan Perubahan' : 'Simpan Warna')}
+              </button>
+            </div>
           </div>
         </div>
       )}
