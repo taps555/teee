@@ -388,7 +388,7 @@
 const express = require("express");
 const ExcelJS = require("exceljs");
 const prisma = require("../../lib/prisma");
-const { buildRabSheet, normalizeRabExportMode } = require("../../services/rabExportHelper");
+const { buildRabSheet, buildRekapSheet, normalizeRabExportMode } = require("../../services/rabExportHelper");
 const { verifyToken } = require("../../middleware/auth");
 
 const router = express.Router();
@@ -538,6 +538,12 @@ router.get("/projects/:projectId/rab-items/export", verifyToken, async (req, res
     };
 
     const explicitCategory = Boolean(workCategoryId || discipline);
+
+    // Sheet REKAPITULASI paling depan (mengikuti template Excel pelanggan):
+    // daftar group pekerjaan + jumlah harga + total + dibulatkan + tanda tangan.
+    usedSheetNames.add("rekap");
+    const rekapWs = wb.addWorksheet("REKAP");
+    await buildRekapSheet(rekapWs, projectId, project, { mode });
 
     if (mode === "COMBINED") {
       // Export semua kategori diawali satu sheet GENERAL gabungan (RAP + RAB),

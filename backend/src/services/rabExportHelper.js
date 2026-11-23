@@ -42,10 +42,13 @@ function autoFitColumn(ws, colLetter, minWidth = 1, maxWidth = 60) {
 }
 
 function normalizeRabExportMode(mode) {
-  const value = String(mode || "COMBINED").trim().toUpperCase();
+  const value = String(mode || "COMBINED")
+    .trim()
+    .toUpperCase();
   if (["RAP", "COSTING"].includes(value)) return "RAP";
   if (["RAB", "SELLING"].includes(value)) return "RAB";
-  if (["COMBINED", "BOTH", "GABUNGAN", "RAP_RAB"].includes(value)) return "COMBINED";
+  if (["COMBINED", "BOTH", "GABUNGAN", "RAP_RAB"].includes(value))
+    return "COMBINED";
   return null;
 }
 
@@ -77,7 +80,10 @@ function safeUnmerge(ws, range) {
 function addDivesLogo(ws) {
   const logoPath = path.resolve(__dirname, "../../public/assets/dives.png");
   if (!fs.existsSync(logoPath)) return;
-  const imageId = ws.workbook.addImage({ filename: logoPath, extension: "png" });
+  const imageId = ws.workbook.addImage({
+    filename: logoPath,
+    extension: "png",
+  });
   ws.addImage(imageId, {
     tl: { col: 1.15, row: 2.15 },
     ext: { width: 145, height: 70 },
@@ -89,7 +95,9 @@ function finalizeRabSheet(ws, mode, categoryTitle = "") {
   Object.keys(ws._merges || {}).forEach((range) => safeUnmerge(ws, range));
   // The reference BQ workbook starts its visual block on row 3.
   ws.insertRow(2, []);
-  ["B2:C9", "B3:C10", "D2:J3", "D3:J4"].forEach((range) => safeUnmerge(ws, range));
+  ["B2:C9", "B3:C10", "D2:J3", "D3:J4"].forEach((range) =>
+    safeUnmerge(ws, range),
+  );
 
   const combinedTitleRange = "D3:J4";
   const singleTitleRange = "D3:H4";
@@ -140,13 +148,20 @@ function finalizeRabSheet(ws, mode, categoryTitle = "") {
     row.eachCell({ includeEmpty: true }, (cell) => {
       cell.font = { ...cell.font, name: "Arial", size: cell.font?.size || 10 };
     });
-    if (row.values.some((value) => String(value || "").startsWith("GRAND TOTAL"))) {
+    if (
+      row.values.some((value) => String(value || "").startsWith("GRAND TOTAL"))
+    ) {
       row.height = 30;
     }
   });
 
   const titleCell = ws.getCell("D3");
-  titleCell.font = { ...titleCell.font, name: "Arial Narrow", size: 15, bold: true };
+  titleCell.font = {
+    ...titleCell.font,
+    name: "Arial Narrow",
+    size: 15,
+    bold: true,
+  };
   titleCell.alignment = { horizontal: "center", vertical: "middle" };
   titleCell.fill = {
     type: "pattern",
@@ -180,19 +195,24 @@ function finalizeRabSheet(ws, mode, categoryTitle = "") {
 }
 
 function buildRabCategoryItemWhere(categoryFilter = null) {
-  const filter = typeof categoryFilter === "string"
-    ? { categoryCode: categoryFilter }
-    : (categoryFilter || {});
-  const categoryCode = String(filter.categoryCode || "").trim().toUpperCase();
+  const filter =
+    typeof categoryFilter === "string"
+      ? { categoryCode: categoryFilter }
+      : categoryFilter || {};
+  const categoryCode = String(filter.categoryCode || "")
+    .trim()
+    .toUpperCase();
 
   // Sheet GENERAL di export RAB adalah tampilan gabungan seluruh kategori.
   // Gunakan marker eksplisit agar tidak bertabrakan dengan data legacy General.
   if (filter.includeAllCategories === true) return {};
 
   if (filter.includeUnassignedWorkCategoryIds) {
-    const legacyCategoryIds = [...new Set(
-      (filter.includeUnassignedWorkCategoryIds || []).filter(Boolean),
-    )];
+    const legacyCategoryIds = [
+      ...new Set(
+        (filter.includeUnassignedWorkCategoryIds || []).filter(Boolean),
+      ),
+    ];
     const predicates = [
       { workCategoryId: null, discipline: null },
       ...legacyCategoryIds.map((workCategoryId) => ({ workCategoryId })),
@@ -210,9 +230,12 @@ function buildRabCategoryItemWhere(categoryFilter = null) {
 }
 
 function categoryActivityName(categoryCode, projectName = "") {
-  const code = String(categoryCode || "GENERAL").trim().toUpperCase();
+  const code = String(categoryCode || "GENERAL")
+    .trim()
+    .toUpperCase();
   if (["SIPIL", "CIVIL", "CV"].includes(code)) return "Pekerjaan Civil";
-  if (["INTERIOR", "INT"].includes(code)) return "Pekerjaan Interior dan Furniture";
+  if (["INTERIOR", "INT"].includes(code))
+    return "Pekerjaan Interior dan Furniture";
   if (code === "GENERAL") return "Pekerjaan General";
   return `Pekerjaan ${code || projectName || "General"}`;
 }
@@ -260,7 +283,8 @@ function arrangeRabItems(items = []) {
   const roots = [];
 
   for (const item of ordered) {
-    const parentId = item.parentId || rabIdByBvId.get(item.bvItem?.parentBvItemId);
+    const parentId =
+      item.parentId || rabIdByBvId.get(item.bvItem?.parentBvItemId);
     if (parentId && byId.has(parentId) && parentId !== item.id) {
       if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, []);
       childrenByParent.get(parentId).push(item);
@@ -284,7 +308,9 @@ function arrangeRabItems(items = []) {
 }
 
 function deriveRabItemNumber(item, children, fallbackNumber) {
-  const ownCode = String(item?.name || "").match(/^\s*([A-Z]{1,6}\d+[A-Z0-9]*)\s*-/i)?.[1];
+  const ownCode = String(item?.name || "").match(
+    /^\s*([A-Z]{1,6}\d+[A-Z0-9]*)\s*-/i,
+  )?.[1];
   if (ownCode) return ownCode.toUpperCase();
 
   for (const child of children || []) {
@@ -325,7 +351,9 @@ async function buildRabSheet(
       items: {
         where: itemWhere,
         include: {
-          bvItem: { select: { id: true, parentBvItemId: true, keterangan: true } },
+          bvItem: {
+            select: { id: true, parentBvItemId: true, keterangan: true },
+          },
         },
         orderBy: { order: "asc" },
       },
@@ -334,7 +362,9 @@ async function buildRabSheet(
           items: {
             where: itemWhere,
             include: {
-              bvItem: { select: { id: true, parentBvItemId: true, keterangan: true } },
+              bvItem: {
+                select: { id: true, parentBvItemId: true, keterangan: true },
+              },
             },
             orderBy: { order: "asc" },
           },
@@ -344,14 +374,20 @@ async function buildRabSheet(
     orderBy: { order: "asc" },
   });
 
-  const groups = rawGroups.map(g => {
-    // Filter out sub-groups that have no items
-    const children = g.children ? g.children.filter(c => c.items && c.items.length > 0) : [];
-    return { ...g, children };
-  }).filter(g => {
-    // Keep group if it has items directly or has children with items
-    return (g.items && g.items.length > 0) || (g.children && g.children.length > 0);
-  });
+  const groups = rawGroups
+    .map((g) => {
+      // Filter out sub-groups that have no items
+      const children = g.children
+        ? g.children.filter((c) => c.items && c.items.length > 0)
+        : [];
+      return { ...g, children };
+    })
+    .filter((g) => {
+      // Keep group if it has items directly or has children with items
+      return (
+        (g.items && g.items.length > 0) || (g.children && g.children.length > 0)
+      );
+    });
 
   ws.columns = [
     { width: 5 },
@@ -388,7 +424,8 @@ async function buildRabSheet(
   const info = [
     [
       "Nama Kegiatan",
-      project.activityName || categoryActivityName(options.categoryTitle, project.name),
+      project.activityName ||
+        categoryActivityName(options.categoryTitle, project.name),
     ],
     ["Nama Pekerjaan", project.name || "-"],
     ["Lokasi Pekerjaan", project.location || "-"],
@@ -549,7 +586,7 @@ async function buildRabSheet(
     ws.getCell(`B${r}`).value = num;
     ws.getCell(`B${r}`).alignment = { horizontal: "center" };
     ws.getCell(`C${r}`).value = displayName;
-    ws.getCell(`D${r}`).value = isParent ? "" : (item.bvItem?.keterangan || "");
+    ws.getCell(`D${r}`).value = isParent ? "" : item.bvItem?.keterangan || "";
 
     if (isParent) {
       ["E", "F", "G", "H", "I", "J"].forEach((col) => {
@@ -617,7 +654,9 @@ async function buildRabSheet(
 
       for (const row of arrangeRabItems(sub.items || [])) {
         const { item, depth, children } = row;
-        const isChildRow = Boolean(item.parentId || item.bvItem?.parentBvItemId);
+        const isChildRow = Boolean(
+          item.parentId || item.bvItem?.parentBvItemId,
+        );
         const isHeader = item.isHeaderOnly || parentIds.has(item.id);
         const number = isChildRow
           ? ""
@@ -740,8 +779,328 @@ async function buildRabSheet(
   return { mode, grandRap, grandRab, groupCount: groups.length };
 }
 
+/**
+ * Sheet REKAPITULASI ANGGARAN BIAYA — mengikuti template
+ * "RAB_88 SPA - Lorong Room.xlsx": daftar group pekerjaan (I, II, III, ...)
+ * dengan jumlah harga per group, JUMLAH TOTAL, DIBULATKAN (ke ribuan), lalu
+ * blok tanda tangan "Dibuat Oleh".
+ */
+const REKAP_MONTHS = [
+  "Januari",
+  "Februari",
+  "Maret",
+  "April",
+  "Mei",
+  "Juni",
+  "Juli",
+  "Agustus",
+  "September",
+  "Oktober",
+  "November",
+  "Desember",
+];
+
+function formatTanggalIndonesia(date = new Date()) {
+  const d = new Date(date);
+  return `${d.getDate()} ${REKAP_MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+// Fill header REKAP di template = theme6 (accent3 9BBB59) tint 0.6 => D7E4BD.
+// Ditulis sebagai ARGB supaya tidak tergantung theme workbook.
+const REKAP_FILL = {
+  type: "pattern",
+  pattern: "solid",
+  fgColor: { argb: "FFD7E4BD" },
+};
+const REKAP_RP_FMT =
+  '_("Rp"* #,##0_);_("Rp"* \\(#,##0\\);_("Rp"* "-"??_);_(@_)';
+const REKAP_FONT = "Arial Narrow";
+
+function addRekapLogo(ws) {
+  const logoPath = path.resolve(__dirname, "../../public/assets/dives.png");
+  if (!fs.existsSync(logoPath)) return;
+  const imageId = ws.workbook.addImage({
+    filename: logoPath,
+    extension: "png",
+  });
+  // Template: logo di tengah area C1:G8. Sesuaikan ext bila logo terlihat
+  // terlalu besar/kecil.
+  ws.addImage(imageId, {
+    tl: { col: 3.1, row: 2.4 },
+    ext: { width: 165, height: 57 },
+  });
+}
+
+async function buildRekapSheet(ws, projectId, project, options = {}) {
+  const mode = normalizeRabExportMode(options.mode || "COMBINED") || "COMBINED";
+  // COMBINED & RAB memakai harga jual; RAP memakai harga modal.
+  const totalField = mode === "RAP" ? "rapTotalPrice" : "rabTotalPrice";
+
+  const groups = await prisma.rabGroup.findMany({
+    where: { projectId, parentId: null },
+    include: {
+      items: { select: { id: true, rabTotalPrice: true, rapTotalPrice: true } },
+      children: {
+        include: {
+          items: {
+            select: { id: true, rabTotalPrice: true, rapTotalPrice: true },
+          },
+        },
+      },
+    },
+    orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+  });
+
+  const groupTotal = (group) => {
+    const rows = [
+      ...(group.items || []),
+      ...(group.children || []).flatMap((child) => child.items || []),
+    ];
+    return rows.reduce((sum, item) => sum + Number(item[totalField] || 0), 0);
+  };
+
+  const rows = groups
+    .map((group) => {
+      const itemCount =
+        (group.items || []).length +
+        (group.children || []).reduce(
+          (sum, child) => sum + (child.items || []).length,
+          0,
+        );
+      return { name: group.name || "-", total: groupTotal(group), itemCount };
+    })
+    // Group kosong (tanpa item sama sekali) tidak perlu masuk rekapan.
+    .filter((row) => row.itemCount > 0);
+
+  const thin = { style: "thin" };
+  const medium = { style: "medium" };
+  const hair = { style: "hair" };
+  const LAST = 10; // kolom J
+
+  // ---- Kolom (A..J) ----
+  const widths = [
+    11.5, 10.71, 10.71, 10.71, 10.71, 10.71, 10.71, 10.71, 10.71, 16.66,
+  ];
+  widths.forEach((w, i) => {
+    ws.getColumn(i + 1).width = w;
+  });
+
+  const setBorder = (row, col, patch) => {
+    const cell = ws.getCell(row, col);
+    cell.border = { ...(cell.border || {}), ...patch };
+  };
+  const font = (cell, size, extra = {}) => {
+    cell.font = { name: REKAP_FONT, size, ...extra };
+  };
+
+  // ---- Posisi baris ----
+  const TITLE = 9;
+  const INFO = 11;
+  const HEAD = 16;
+  const FIRST = 19;
+  const totalRow = FIRST + rows.length;
+  const roundedRow = totalRow + 2;
+  const frameBottom = roundedRow + 3;
+  const signStart = roundedRow + 5;
+  const signEnd = signStart + 10;
+
+  // ---- Frame luar A1:J{frameBottom} ----
+  for (let r = 1; r <= frameBottom; r += 1) {
+    setBorder(r, 1, { left: medium });
+    setBorder(r, LAST, { right: medium });
+  }
+  for (let c = 1; c <= LAST; c += 1) {
+    setBorder(1, c, { top: medium });
+    setBorder(frameBottom, c, { bottom: medium });
+  }
+
+  // ---- Judul ----
+  ws.mergeCells(TITLE, 1, TITLE, LAST);
+  const title = ws.getCell(TITLE, 1);
+  title.value = "REKAPITULASI ANGGARAN BIAYA";
+  font(title, 15, { bold: true });
+  title.alignment = { horizontal: "center", vertical: "middle" };
+  for (let c = 1; c <= LAST; c += 1) {
+    const cell = ws.getCell(TITLE, c);
+    cell.fill = REKAP_FILL;
+    cell.border = {
+      top: medium,
+      bottom: medium,
+      left: c === 1 ? medium : undefined,
+      right: c === LAST ? medium : undefined,
+    };
+  }
+  ws.getRow(TITLE).height = 20;
+  ws.getRow(TITLE + 1).height = 19;
+
+  // ---- Info proyek ----
+  const info = [
+    [
+      "Nama Kegiatan",
+      project.activityName || categoryActivityName("", project.name),
+    ],
+    ["Nama Pekerjaan", project.name || "-"],
+    ["Lokasi Pekerjaan", project.location || "-"],
+    ["Tahun Anggaran", String(project.hspkPeriod || "-")],
+  ];
+  info.forEach(([label, value], i) => {
+    const r = INFO + i;
+    const a = ws.getCell(r, 1);
+    const b = ws.getCell(r, 2);
+    const c = ws.getCell(r, 3);
+    a.value = label;
+    b.value = ":";
+    c.value = value;
+    font(a, 12);
+    font(b, 12);
+    font(c, 12);
+    b.alignment = { horizontal: "center" };
+    c.alignment = { horizontal: "left" };
+    ws.getRow(r).height = 16;
+  });
+  ws.getRow(INFO + 4).height = 16;
+
+  // ---- Header tabel (baris 16-17) ----
+  ws.mergeCells(HEAD, 1, HEAD + 1, 1);
+  ws.mergeCells(HEAD, 2, HEAD + 1, 9);
+  ws.mergeCells(HEAD, LAST, HEAD + 1, LAST);
+  ws.getCell(HEAD, 1).value = "No";
+  ws.getCell(HEAD, 2).value = "URAIAN";
+  ws.getCell(HEAD, LAST).value = "JUMLAH HARGA";
+  for (let r = HEAD; r <= HEAD + 1; r += 1) {
+    for (let c = 1; c <= LAST; c += 1) {
+      const cell = ws.getCell(r, c);
+      font(cell, 11, { bold: true });
+      cell.alignment = { horizontal: "center", vertical: "middle" };
+      cell.fill = REKAP_FILL;
+      cell.border = {
+        top: r === HEAD ? medium : undefined,
+        bottom: r === HEAD + 1 ? medium : undefined,
+        left: c === 1 ? medium : c === 2 || c === LAST ? thin : undefined,
+        right:
+          c === 1 ? medium : c === LAST ? medium : c === 9 ? thin : undefined,
+      };
+    }
+  }
+  ws.getRow(HEAD + 1).height = 16;
+
+  // ---- Baris group pekerjaan ----
+  let grandTotal = 0;
+  rows.forEach((row, i) => {
+    const r = FIRST + i;
+    const no = ws.getCell(r, 1);
+    const name = ws.getCell(r, 2);
+    const amount = ws.getCell(r, LAST);
+    no.value = ROMAN[i] || String(i + 1);
+    name.value = row.name;
+    amount.value = Math.round(row.total * 100) / 100;
+    amount.numFmt = REKAP_RP_FMT;
+    for (let c = 1; c <= LAST; c += 1) font(ws.getCell(r, c), 11);
+    no.alignment = { horizontal: "center" };
+    ws.getCell(r, 1).border = {
+      ...ws.getCell(r, 1).border,
+      right: thin,
+      top: thin,
+      bottom: thin,
+    };
+    for (let c = 2; c <= 9; c += 1) {
+      setBorder(r, c, { top: i === 0 ? hair : hair, bottom: hair });
+    }
+    setBorder(r, 9, { right: thin });
+    setBorder(r, LAST, { left: thin, top: hair, bottom: hair });
+    grandTotal += row.total;
+  });
+  // Template: baris terakhir group punya garis atas thin di kolom B..J.
+  if (rows.length > 0) {
+    const last = FIRST + rows.length - 1;
+    for (let c = 2; c <= LAST; c += 1) setBorder(last, c, { top: thin });
+  }
+
+  // ---- JUMLAH TOTAL (formula) ----
+  const lastDataRow = Math.max(FIRST, FIRST + rows.length - 1);
+  const totalLabel = ws.getCell(totalRow, 9);
+  const totalCell = ws.getCell(totalRow, LAST);
+  totalLabel.value = "JUMLAH TOTAL";
+  totalCell.value = {
+    formula: `SUM(J${FIRST}:J${lastDataRow})`,
+    result: Math.round(grandTotal * 100) / 100,
+  };
+  totalCell.numFmt = REKAP_RP_FMT;
+  font(totalLabel, 11);
+  font(totalCell, 11);
+  totalLabel.alignment = { horizontal: "right" };
+  for (let c = 2; c <= LAST; c += 1) setBorder(totalRow, c, { top: thin });
+  setBorder(totalRow, LAST, { left: thin });
+  for (let c = 2; c <= LAST; c += 1) setBorder(totalRow + 1, c, { top: thin });
+  setBorder(totalRow + 1, LAST, { left: thin });
+
+  // ---- DIBULATKAN (formula, pembulatan ke bawah ribuan) ----
+  const rounded = Math.floor(grandTotal / 1000) * 1000;
+  const roundedLabel = ws.getCell(roundedRow, 9);
+  const roundedCell = ws.getCell(roundedRow, LAST);
+  roundedLabel.value = "DIBULATKAN";
+  roundedCell.value = {
+    formula: `INT(J${totalRow}/1000)*1000`,
+    result: rounded,
+  };
+  roundedCell.numFmt = REKAP_RP_FMT;
+  font(roundedLabel, 11, { bold: true });
+  font(roundedCell, 11, { bold: true });
+  roundedLabel.alignment = { horizontal: "right" };
+  for (let c = 1; c <= LAST; c += 1) {
+    setBorder(roundedRow, c, { top: thin, bottom: thin });
+  }
+  setBorder(roundedRow, 9, { right: thin });
+  setBorder(roundedRow, LAST, { left: thin });
+  for (let c = 1; c <= LAST; c += 1)
+    setBorder(roundedRow + 1, c, { top: thin });
+  setBorder(roundedRow + 1, LAST, { left: thin });
+
+  // ---- Blok tanda tangan (kolom I, center, di luar frame) ----
+  const company = process.env.RAB_COMPANY_NAME || "CV. BINA RENCANA PERKASA";
+  const signer = process.env.RAB_SIGNER_NAME || "JIMMY CHRISTIAN, S.Ds.";
+  const signerTitle = process.env.RAB_SIGNER_TITLE || "Direktur Utama";
+  const city = process.env.RAB_CITY || "Surabaya";
+
+  const sign = (offset, value, extra = {}) => {
+    const cell = ws.getCell(signStart + offset, 9);
+    cell.value = value;
+    font(cell, 12, extra);
+    cell.alignment = { horizontal: "center" };
+  };
+  sign(0, `${city}, ${formatTanggalIndonesia(new Date())}`);
+  sign(1, "Dibuat Oleh :");
+  sign(2, company, { bold: true });
+  sign(9, signer, { bold: true, underline: true });
+  sign(10, signerTitle);
+  for (let r = signStart; r <= signEnd; r += 1) ws.getRow(r).height = 16;
+
+  // ---- Logo, tampilan, print ----
+  addRekapLogo(ws);
+  ws.views = [{ showGridLines: false, zoomScale: 75 }];
+  ws.pageSetup = {
+    orientation: "portrait",
+    paperSize: 9,
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 1,
+    printArea: `A1:J${signEnd}`,
+    margins: {
+      left: 0.7,
+      right: 0.7,
+      top: 0.75,
+      bottom: 0.75,
+      header: 0.3,
+      footer: 0.3,
+    },
+  };
+
+  return { groupCount: rows.length, grandTotal, rounded };
+}
+
 module.exports = {
   buildRabSheet,
+  buildRekapSheet,
   normalizeRabExportMode,
   buildRabParentItemIds,
   sumRabLeafTotals,
