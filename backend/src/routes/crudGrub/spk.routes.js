@@ -13,6 +13,8 @@ const {
   getSpkItemTotal,
   validateClientSchedule,
   buildSpkDocumentSnapshot,
+  nextFreeSpkSequence,
+  spkSequenceOf,
 } = require('../../services/spkService');
 const { renderSpkClientPdf, safeSpkPdfFilename } = require('../../services/spkClientPdfService');
 const { renderSpkSubconPdf, safeSpkSubconPdfFilename } = require('../../services/spkSubconPdfService');
@@ -80,6 +82,7 @@ function serializeContract(contract) {
   return {
     ...contract,
     partyData,
+    releasedSpkNumber: contract.snapshot?.releasedSpkNumber || null,
     contractValue: Number(contract.contractValue),
     retentionPercent: Number(contract.retentionPercent),
     retentionAmount: Number(contract.retentionAmount),
@@ -482,17 +485,30 @@ router.post('/spk-contracts/:id/issue', async (req, res) => {
       if (contract.status !== 'DRAFT') throw new Error('Hanya SPK DRAFT yang dapat diterbitkan.');
       normalizeSpkTerms(contract.terms, Number(contract.contractValue), Number(contract.retentionPercent), true);
 
-      const year = contract.createdAt.getFullYear();
-  await tx.spkNumberCounter.upsert({
-        where: { type_year: { type: contract.type, year } },
-        create: { type: contract.type, year, lastNumber: contract.type === 'CLIENT' ? 19 : 70 },
-        update: {},
-      });
-      const counter = await tx.spkNumberCounter.findUnique({ where: { type_year: { type: contract.type, year } } });
-      const next = counter.lastNumber + 1;
       const issuedAt = new Date();
+      const year = issuedAt.getFullYear();
+      // Nomor urut = angka terkecil yang belum dipakai pada tahun ini.
+      // SPK berstatus DIBATALKAN dikecualikan, jadi nomornya kembali bebas
+      // dan bisa dipakai proyek lain (tanpa menabrak nomor yang sudah terbit).
+      const issuedRows = await tx.spkContract.findMany({
+        where: {
+          type: contract.type,
+          spkNumber: { not: null },
+          status: { not: 'DIBATALKAN' },
+        },
+        select: { spkNumber: true, issuedAt: true, createdAt: true },
+      });
+      const usedThisYear = issuedRows
+        .filter((row) => (row.issuedAt || row.createdAt || issuedAt).getFullYear() === year)
+        .map((row) => row.spkNumber);
+      const next = nextFreeSpkSequence(usedThisYear);
       const spkNumber = createSpkNumber(contract.type, next, issuedAt);
-      await tx.spkNumberCounter.update({ where: { id: counter.id }, data: { lastNumber: next } });
+      const highestUsed = usedThisYear.reduce((max, raw) => Math.max(max, spkSequenceOf(raw) || 0), 0);
+      await tx.spkNumberCounter.upsert({
+        where: { type_year: { type: contract.type, year } },
+        create: { type: contract.type, year, lastNumber: Math.max(highestUsed, next) },
+        update: { lastNumber: Math.max(highestUsed, next) },
+      });
       return tx.spkContract.update({
         where: { id: contract.id },
         data: {
@@ -540,7 +556,26 @@ router.post('/spk-contracts/:id/cancel', async (req, res) => {
       return res.json({ deleted: true, id: deleted.id });
     }
     if (existing.status === 'SELESAI' || existing.status === 'DIBATALKAN') return res.status(400).json({ error: 'SPK tidak dapat dibatalkan pada status ini.' });
-    const cancelled = await prisma.spkContract.update({ where: { id: existing.id }, data: { status: 'DIBATALKAN', cancellationReason: req.body.reason || null }, include: { terms: true } });
+    // Nomor SPK dilepas supaya bisa dipakai proyek lain. Nomor lama tetap
+    // tercatat di snapshot (arsip) karena kolom spkNumber unik dan nullable.
+    const releasedNumber = existing.spkNumber || null;
+    const cancelled = await prisma.spkContract.update({
+      where: { id: existing.id },
+      data: {
+        status: 'DIBATALKAN',
+        cancellationReason: req.body.reason || null,
+        spkNumber: null,
+        snapshot: releasedNumber
+          ? {
+              ...(existing.snapshot || {}),
+              releasedSpkNumber: releasedNumber,
+              releasedAt: new Date().toISOString(),
+              releasedReason: req.body.reason || null,
+            }
+          : existing.snapshot,
+      },
+      include: { terms: true },
+    });
     res.json(serializeContract(cancelled));
   } catch (error) {
     res.status(400).json({ error: error.message || 'Gagal membatalkan SPK.' });

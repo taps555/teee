@@ -573,7 +573,7 @@ function renderSpkClientPdf(contract) {
     const number =
       contract.status === "DRAFT"
         ? "DRAFT / BELUM BERNOMOR"
-        : String(contract.spkNumber || "BELUM BERNOMOR");
+        : String(contract.spkNumber || contract.snapshot?.releasedSpkNumber || "BELUM BERNOMOR");
     const issueDate = contract.issuedAt || contract.createdAt || new Date();
     const terms = snapshot.terms ?? contract.terms;
     const retentionPercent =
