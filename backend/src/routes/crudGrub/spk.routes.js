@@ -287,14 +287,22 @@ router.post('/projects/:projectId/spk-contracts', async (req, res) => {
     }
     if (!items.length) return res.status(400).json({ error: 'Pilih minimal satu item sebagai sumber kontrak.' });
 
-    const snapshot = buildSpkSnapshot(project, { id: projectId }, items, type);
-    const totalContractValue = snapshot.contractValue;
-    if (req.body.contractValue !== undefined && req.body.contractValue !== null && req.body.contractValue !== '') {
-      const incomingValue = Number(req.body.contractValue);
-      if (Number.isFinite(incomingValue) && Math.abs(Math.round(incomingValue) - snapshot.contractValue) > 1) {
-        return res.status(400).json({ error: 'Nilai kontrak harus berasal dari snapshot RAB yang dipilih.' });
-      }
+    // Nilai kontrak = harga penawaran (RAB) -> diskon -> pembulatan ribuan.
+    // Nilai boleh direvisi manual (contractValue) selama wajar; server tetap
+    // memvalidasi batasnya dan menyimpan rincian di snapshot.pricing.
+    let snapshot;
+    try {
+      snapshot = buildSpkSnapshot(project, { id: projectId }, items, type, {
+        discountMode: req.body.discountMode,
+        discountPercent: req.body.discountPercent,
+        discountAmount: req.body.discountAmount,
+        contractValueOverride: req.body.contractValue,
+      });
+    } catch (error) {
+      if (error instanceof TypeError) return res.status(400).json({ error: error.message });
+      throw error;
     }
+    const totalContractValue = snapshot.contractValue;
     const termData = normalizeSpkTerms(req.body.terms, totalContractValue, req.body.retentionPercent || 0, false);
     const contract = await prisma.spkContract.create({
       data: {
@@ -398,6 +406,10 @@ router.patch('/spk-contracts/:id', async (req, res) => {
       secondParty: req.body.secondParty || req.body.partyData?.secondParty,
       terms: req.body.terms || [],
       retentionPercent: req.body.retentionPercent ?? existing.retentionPercent ?? 0,
+      discountMode: req.body.discountMode,
+      discountPercent: req.body.discountPercent,
+      discountAmount: req.body.discountAmount,
+      contractValueOverride: req.body.contractValue,
     });
     // Jenis sumber ikut tersimpan agar PDF tahu ini subcon dari PO Jasa.
     update.snapshot = { ...update.snapshot, sourceType };
