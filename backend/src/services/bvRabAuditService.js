@@ -604,9 +604,10 @@ async function restoreDeletedEntity(db, entityType, snapshot, role) {
     }
 
     // Pulihkan BvItems kembali ke dalam grup
-    const bvItems = snapshot.bvItems || [];
+    const rawBvItems = snapshot.bvItems || [];
+    const sortedBv = sortTopologically(rawBvItems, "parentBvItemId");
     const restoredBvItems = [];
-    for (const bv of bvItems) {
+    for (const bv of sortedBv) {
       const existingBv = await db.bvItem.findUnique({ where: { id: bv.id }, select: { id: true } });
       if (existingBv) {
         await db.bvItem.update({

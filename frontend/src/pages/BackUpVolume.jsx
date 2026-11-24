@@ -2646,7 +2646,10 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
         module="BV"
         open={historyOpen && !approvalLocked}
         onClose={() => setHistoryOpen(false)}
-        onUndone={() => refresh()}
+        onUndone={async () => {
+          await fetchGroups();
+          await refresh();
+        }}
       />
 
       <GroupModal

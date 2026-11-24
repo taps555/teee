@@ -5,7 +5,7 @@ const { verifyToken } = require("../../middleware/auth");
 const { redactSellingFields, validateJobTypeForProject, buildWorkCategoryItemWhere } = require("../../services/bvCalculationService");
 const { assertProjectEditable } = require("../../services/bvRabApprovalService");
 const { normalizeOhDefinitions } = require("../../services/rabOhService");
-const { recordDelete } = require("../../services/bvRabAuditService");
+const { recordDelete, collectBvSubtreeIds } = require("../../services/bvRabAuditService");
 const router = express.Router();
 
 const redactSellingResponse = (req, res, next) => {
@@ -246,13 +246,18 @@ router.delete("/rab-groups/:id", protectRapWrite, async (req, res) => {
     const allGroups = await collectGroupHierarchy(id);
     const allGroupIds = allGroups.map((g) => g.id);
 
-    const fullBvItems = await prisma.bvItem.findMany({
+    const initialBvItems = await prisma.bvItem.findMany({
       where: {
         OR: [
           { groupId: { in: allGroupIds } },
           { linkedGroupId: { in: allGroupIds } },
         ],
       },
+      select: { id: true },
+    });
+    const bvSubtreeIds = await collectBvSubtreeIds(prisma, initialBvItems.map((it) => it.id));
+    const fullBvItems = await prisma.bvItem.findMany({
+      where: { id: { in: bvSubtreeIds } },
       include: { breakdowns: true },
       orderBy: [{ order: "asc" }, { createdAt: "asc" }],
     });
@@ -283,17 +288,21 @@ router.delete("/rab-groups/:id", protectRapWrite, async (req, res) => {
         req,
       });
 
-      // 2. Lepaskan ikatan (unlinked) BvItem agar data BackUp Volume tetap aman
-      await tx.bvItem.updateMany({
-        where: {
-          OR: [
-            { groupId: { in: allGroupIds } },
-            { linkedGroupId: { in: allGroupIds } },
-            ...(allRabItemIds.length > 0 ? [{ linkedRabItemId: { in: allRabItemIds } }] : []),
-          ],
-        },
-        data: { groupId: null, linkedRabItemId: null, linkedGroupId: null },
-      });
+      // 2. Hapus BvItem di dalam grup dan turunannya (bukan cuma di-unlink)
+      //    agar tidak muncul menjadi "BV Tanpa Group". Data tetap aman di riwayat.
+      if (bvSubtreeIds.length > 0) {
+        await tx.bvItem.deleteMany({
+          where: { id: { in: bvSubtreeIds } },
+        });
+      }
+
+      // Lepaskan tautan linkedRabItemId pada BvItem lain (jika ada) yang terhubung ke RabItem di grup ini
+      if (allRabItemIds.length > 0) {
+        await tx.bvItem.updateMany({
+          where: { linkedRabItemId: { in: allRabItemIds } },
+          data: { linkedRabItemId: null },
+        });
+      }
 
       // 3. Hapus RabItem (RabItemComponent ikut cascade otomatis)
       await tx.rabItem.deleteMany({ where: { groupId: { in: allGroupIds } } });
