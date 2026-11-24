@@ -1933,7 +1933,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             <td>{subcategoryLabel}</td>
             <td>{it.paymentUnit || ''}</td>
             <td className="num">{it.isHeaderOnly ? '' : renderBvVolume(it.totalVolume)}</td>
-            <td className="left">{ketText}</td>
+            <td className={`${styles.left} left`} style={{ textAlign: 'left' }}>{ketText}</td>
 
             {hasSingleBreakdown ? (
               <>
@@ -2041,7 +2041,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                 <td></td>
                 <td></td>
                 <td colSpan={2}></td>
-                <td className="left">{b.keterangan || ''}</td>
+                <td className={`${styles.left} left`} style={{ textAlign: 'left' }}>{b.keterangan || ''}</td>
                 <td className="num">{b.isPChecked ? '☑ ' : ''}{renderBvNumber(b.panjang)}</td>
                 <td className="num">{b.isLChecked ? '☑ ' : ''}{renderBvNumber(b.lebar)}</td>
                 <td className="num">{b.isTChecked ? '☑ ' : ''}{renderBvNumber(b.tinggi)}</td>
