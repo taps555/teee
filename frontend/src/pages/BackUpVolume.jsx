@@ -1109,27 +1109,33 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   };
 
   const handleDeleteGroup = async (groupId) => {
-      if (approvalLocked) {
-        toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
-        return;
-      }
-      try {
+    if (approvalLocked) {
+      toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
+      return;
+    }
+    try {
       const preview = await groupService.deletePreview(groupId);
+      const groupObj = flatGroups.find((g) => g.id === groupId) || groups.find((g) => g.id === groupId);
+      const groupName = groupObj?.name || 'Group';
       const msg = `Group ini beserta ${preview.subGroupCount} sub-group, ${preview.bvCount} item BV, dan ${preview.rabCount} item RAB di dalamnya akan terhapus. Lanjutkan?`;
       if (!window.confirm(msg)) return;
-      
-      toast.promise(groupService.delete(groupId), {
-        loading: 'Menghapus group...',
-        success: 'Berhasil menghapus group!',
-        error: 'Gagal menghapus group.'
-      }).then(() => {
-        fetchGroups();
-        refresh();
-      }).catch(err => {
-        console.error(err);
+
+      const allBvItemIdsInGroup = bvItems
+        .filter((it) => it.groupId === groupId || it.linkedGroupId === groupId)
+        .map((it) => it.id);
+      const allItemIdsToHide = [groupId, ...allBvItemIdsInGroup];
+
+      scheduleDelete({
+        itemIds: allItemIdsToHide,
+        title: `Group "${groupName}" dihapus`,
+        onExecute: async () => {
+          await groupService.delete(groupId);
+          await fetchGroups();
+          await refresh();
+        },
       });
     } catch (err) {
-      toast.error(err.message);
+      toast.error(err.message || 'Gagal menghapus group.');
     }
   };
 
@@ -2194,6 +2200,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     ? [...sortedGroups, { id: 'none', name: 'BV Tanpa Group (Terlepas dari RAB)', children: [], order: Number.MAX_SAFE_INTEGER }]
     : sortedGroups;
   const visibleGroups = groupsWithDetachedBv.filter(g => {
+    if (pendingIds && pendingIds.has(g.id)) return false;
     if (activeFilter === ALL_CATEGORY_FILTER) return true;
     return bvByGroup[g.id]?.length > 0;
   });

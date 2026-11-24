@@ -418,12 +418,28 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
       return;
     }
+    const groupObj = groups.find(g => g.id === id);
+    const groupName = groupObj?.name || 'Group';
     if (!window.confirm("Hapus group ini? Semua sub-group dan baris pekerjaan di dalamnya akan ikut terhapus.")) return;
-    toast.promise(deleteGroup(id), {
-      loading: 'Menghapus group...',
-      success: 'Group berhasil dihapus!',
-      error: 'Gagal menghapus group.'
-    }).catch(error => console.error(error));
+
+    const collectRabItemIds = (grp) => {
+      let ids = (grp?.items || []).map((i) => i.id);
+      for (const child of grp?.children || []) {
+        ids = ids.concat(collectRabItemIds(child));
+      }
+      return ids;
+    };
+    const relatedItemIds = groupObj ? collectRabItemIds(groupObj) : [];
+    const allIdsToHide = [id, ...relatedItemIds];
+
+    scheduleDelete({
+      itemIds: allIdsToHide,
+      title: `Group "${groupName}" dihapus`,
+      onExecute: async () => {
+        await deleteGroup(id);
+        await refreshGroups();
+      },
+    });
   };
 
   const deleteItem = async (id) => {

@@ -1578,6 +1578,11 @@
   outline-color: #514d46;
 }
 
+.historyDotDelete {
+  background: #ef4444;
+  outline-color: #b91c1c;
+}
+
 .historyModuleTag {
   flex: 0 0 auto;
   color: #9d9589;
