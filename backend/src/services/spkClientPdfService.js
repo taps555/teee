@@ -425,21 +425,6 @@ function identity(doc, party, role) {
   });
 }
 
-function drawScope(doc, scope) {
-  const items = Array.isArray(scope) ? scope : [];
-  if (!items.length) return;
-  items.forEach((item) => {
-    listItem(
-      doc,
-      "•",
-      clean(
-        `${item.name || "-"} — ${asNumber(item.volume)} ${item.unit || ""} (${rp(item.totalPrice)})`,
-      ),
-      { indent: LIST_INDENT, hang: 14, gap: 2 },
-    );
-  });
-  doc.y += 4;
-}
 
 // Baris termin: "o  DP        : Sebesar ..." (label tebal miring, kolom lurus).
 function termRow(doc, label, value) {
@@ -573,7 +558,11 @@ function renderSpkClientPdf(contract) {
     const number =
       contract.status === "DRAFT"
         ? "DRAFT / BELUM BERNOMOR"
-        : String(contract.spkNumber || contract.snapshot?.releasedSpkNumber || "BELUM BERNOMOR");
+        : String(
+            contract.spkNumber ||
+              contract.snapshot?.releasedSpkNumber ||
+              "BELUM BERNOMOR",
+          );
     const issueDate = contract.issuedAt || contract.createdAt || new Date();
     const terms = snapshot.terms ?? contract.terms;
     const retentionPercent =
@@ -663,7 +652,6 @@ function renderSpkClientPdf(contract) {
       doc,
       `${C} memberikan pekerjaan kepada ${V} dan ${V} menerima pekerjaan tersebut dari ${C} yaitu melaksanakan pekerjaan dengan spesifikasi teknis yang diuraikan sesuai dengan yang terlampir dalam Surat Penawaran.`,
     );
-    drawScope(doc, snapshot.workScope);
 
     /* Pasal 2 */
     clauseHeading(doc, 2, "Nilai Kontrak");
@@ -672,7 +660,9 @@ function renderSpkClientPdf(contract) {
       const gross = Number(pricing?.grossTotal || snapshot.contractValue || 0);
       const discount = Number(pricing?.discountAmount || 0);
       const finalValue = Number(snapshot.contractValue || 0);
-      const hasAdjustment = discount > 0 || (pricing && gross !== finalValue);
+      // Rincian hanya ditampilkan bila ada diskon atau revisi manual,
+      // bukan karena pembulatan ribuan saja.
+      const hasAdjustment = discount > 0 || Boolean(pricing?.manualOverride);
       paragraph(
         doc,
         `Nilai kontrak yang telah disepakati bersama sebesar **${valueText}**. Harga yang sudah disepakati merupakan harga borongan atau paket.`,
