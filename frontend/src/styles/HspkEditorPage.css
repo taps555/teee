@@ -79,3 +79,14 @@
 .hspk-pagination button:disabled{opacity:.5;cursor:not-allowed}
 .hspk-pagination span{color:#a89c85;font-size:13px}
 @media(max-width:1100px){.hspk-editor-layout{grid-template-columns:190px 1fr}.hspk-detail-panel{grid-column:1/-1}}
+
+/* Baris job: checkbox pilih + tombol hapus (OWNER/ADMIN) */
+.hspk-job-rowwrap{display:flex;align-items:center;gap:8px;border-bottom:1px solid #2a2318;padding-left:10px}
+.hspk-job-rowwrap .hspk-job-row{border-bottom:0;flex:1;min-width:0}
+.hspk-row-check{width:15px;height:15px;accent-color:#c9a24b;cursor:pointer;flex:0 0 auto}
+.hspk-row-del{background:transparent;border:1px solid #322b1e;color:#a89c85;border-radius:4px;padding:6px;margin-right:10px;cursor:pointer;display:inline-flex;align-items:center}
+.hspk-row-del:hover{color:#e74c3c;border-color:#5c2b26}
+.hspk-select-all{display:inline-flex;align-items:center;gap:6px;color:#a89c85;font-size:12px;cursor:pointer}
+.hspk-select-all input{width:15px;height:15px;accent-color:#c9a24b;cursor:pointer}
+.hspk-bulk-del{display:inline-flex;align-items:center;gap:6px;background:transparent;border:1px solid #5c2b26;color:#e74c3c;border-radius:4px;padding:6px 10px;font-size:12px;font-family:inherit;cursor:pointer}
+.hspk-bulk-del:hover{background:rgba(231,76,60,.12)}

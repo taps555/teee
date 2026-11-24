@@ -11,7 +11,18 @@ const GROUPS = [
   ['ALAT', 'Alat'],
 ];
 
+const currentRole = () => {
+  try {
+    const raw = localStorage.getItem('user');
+    return raw ? (JSON.parse(raw)?.role || JSON.parse(raw)?.user?.role || '') : '';
+  } catch { return ''; }
+};
+
 function HspkEditorPage() {
+  const role = currentRole();
+  // Hapus HSPK hanya untuk OWNER/ADMIN (sama seperti hapus master).
+  const canDelete = ['OWNER', 'ADMIN'].includes(role);
+  const [selectedJobs, setSelectedJobs] = useState([]);
   const [pageTab, setPageTab] = useState('hspk');
   const [categories, setCategories] = useState([]);
   const [categoryId, setCategoryId] = useState('');
@@ -215,6 +226,49 @@ function HspkEditorPage() {
     }));
   };
 
+  const toggleJobSelect = (id) => {
+    setSelectedJobs((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  };
+
+  const toggleSelectAllJobs = () => {
+    setSelectedJobs((current) => (current.length === jobs.length ? [] : jobs.map((job) => job.id)));
+  };
+
+  const deleteJob = async (job) => {
+    if (!window.confirm(`Hapus permanen item HSPK "${job.name}"?
+
+Item yang masih terikat ke BV/RAB akan ditolak.`)) return;
+    try {
+      const res = await workCategoryService.removeJob(job.id);
+      toast.success(res?.message || 'Item HSPK dihapus.');
+      setSelectedJobs((current) => current.filter((id) => id !== job.id));
+      if (selectedId === job.id) { setSelectedId(''); setDetail(null); }
+      await loadJobs();
+    } catch (error) {
+      toast.error(error.message || 'Gagal menghapus item HSPK.');
+    }
+  };
+
+  const deleteSelectedJobs = async () => {
+    if (selectedJobs.length === 0) return;
+    if (!window.confirm(`Hapus permanen ${selectedJobs.length} item HSPK terpilih?
+
+Item yang masih terikat ke BV/RAB akan dilewati.`)) return;
+    try {
+      const res = await workCategoryService.removeJobBulk(selectedJobs);
+      const skipped = res?.data?.skipped?.length || 0;
+      toast.success(res?.message || 'Item HSPK dihapus.');
+      if (skipped > 0) {
+        toast(`Dilewati: ${res.data.skipped.map((row) => row.name).slice(0, 5).join(', ')}${skipped > 5 ? ', ...' : ''}`, { icon: '⚠️' });
+      }
+      if (selectedJobs.includes(selectedId)) { setSelectedId(''); setDetail(null); }
+      setSelectedJobs([]);
+      await loadJobs();
+    } catch (error) {
+      toast.error(error.message || 'Gagal menghapus item HSPK terpilih.');
+    }
+  };
+
   const save = async () => {
     if (!detail?.name?.trim() || !detail?.paymentUnit?.trim()) return toast.error('Nama pekerjaan dan satuan wajib diisi.');
     if (detail.components.some((item) => !item.priceItemId || !['BAHAN', 'UPAH', 'ALAT'].includes(item.section) || Number(item.coefficient) < 0)) return toast.error('Komponen atau koefisien belum valid.');
@@ -267,7 +321,7 @@ function HspkEditorPage() {
     {pageTab === 'master' ? <HspkMasterTab /> : (
     <>
     <div className="hspk-toolbar"><select value={categoryId} onChange={(event) => { setCategoryId(event.target.value); setSelectedId(''); setDetail(null); }}><option value="">Pilih sheet/kategori</option>{categories.map((item) => <option key={item.id} value={item.id}>{item.code} — {item.name}</option>)}</select><input value={period} onChange={(event) => setPeriod(event.target.value)} placeholder="Periode, contoh 2026"/><label className="hspk-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari kode atau nama pekerjaan..."/></label></div>
-    <div className="hspk-editor-layout"><section className="hspk-job-panel"><div className="hspk-panel-title"><strong>{selectedCategory?.name || 'Pilih kategori'}</strong><span>{pagination.total} item</span></div>{loading ? <div className="hspk-empty">Memuat item...</div> : jobs.length === 0 ? <div className="hspk-empty">Belum ada item pada filter ini.</div> : <>{jobs.map((job) => <button className={`hspk-job-row ${selectedId === job.id ? 'selected' : ''}`} key={job.id} onClick={() => openJob(job.id)}><span className="hspk-code">{job.reference || '-'}</span><span><b>{job.name}</b><small>{job.paymentUnit} · {job.grade || 'Tanpa grade'}</small></span><span>{job.needsReview ? 'Perlu diperiksa' : 'Komponen tersedia'}</span></button>)}<div className="hspk-pagination"><button disabled={pagination.page <= 1} onClick={() => loadJobs(pagination.page - 1)}>Sebelumnya</button><span>Halaman {pagination.page} dari {Math.max(Math.ceil(pagination.total / pagination.pageSize), 1)}</span><button disabled={pagination.page >= Math.ceil(pagination.total / pagination.pageSize)} onClick={() => loadJobs(pagination.page + 1)}>Berikutnya</button></div></>}</section><aside className="hspk-detail-panel">
+    <div className="hspk-editor-layout"><section className="hspk-job-panel"><div className="hspk-panel-title"><strong>{selectedCategory?.name || 'Pilih kategori'}</strong><span>{pagination.total} item</span>{canDelete && jobs.length > 0 && (<label className="hspk-select-all" title="Pilih semua item di halaman ini"><input type="checkbox" checked={selectedJobs.length > 0 && selectedJobs.length === jobs.length} onChange={toggleSelectAllJobs} /> Pilih semua</label>)}{canDelete && selectedJobs.length > 0 && (<button type="button" className="hspk-bulk-del" onClick={deleteSelectedJobs}><Trash2 size={14} /> Hapus terpilih ({selectedJobs.length})</button>)}</div>{loading ? <div className="hspk-empty">Memuat item...</div> : jobs.length === 0 ? <div className="hspk-empty">Belum ada item pada filter ini.</div> : <>{jobs.map((job) => (<div className="hspk-job-rowwrap" key={job.id}>{canDelete && (<input type="checkbox" className="hspk-row-check" checked={selectedJobs.includes(job.id)} onChange={() => toggleJobSelect(job.id)} title="Pilih untuk dihapus" />)}<button className={`hspk-job-row ${selectedId === job.id ? 'selected' : ''}`} onClick={() => openJob(job.id)}><span className="hspk-code">{job.reference || '-'}</span><span><b>{job.name}</b><small>{job.paymentUnit} · {job.grade || 'Tanpa grade'}</small></span><span>{job.needsReview ? 'Perlu diperiksa' : 'Komponen tersedia'}</span></button>{canDelete && (<button type="button" className="hspk-row-del" title="Hapus item HSPK" onClick={(event) => { event.stopPropagation(); deleteJob(job); }}><Trash2 size={14} /></button>)}</div>))}<div className="hspk-pagination"><button disabled={pagination.page <= 1} onClick={() => loadJobs(pagination.page - 1)}>Sebelumnya</button><span>Halaman {pagination.page} dari {Math.max(Math.ceil(pagination.total / pagination.pageSize), 1)}</span><button disabled={pagination.page >= Math.ceil(pagination.total / pagination.pageSize)} onClick={() => loadJobs(pagination.page + 1)}>Berikutnya</button></div></>}</section><aside className="hspk-detail-panel">
         {!detail ? (
           <div className="hspk-empty">
             {loadingDetail ? "Memuat detail..." : "Pilih item untuk melihat rincian."}

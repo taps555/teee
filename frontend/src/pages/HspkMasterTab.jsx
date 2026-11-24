@@ -43,6 +43,7 @@ export default function HspkMasterTab() {
   const [period, setPeriod] = useState('');
   const [grade, setGrade] = useState('');
   const [categories, setCategories] = useState([]);
+  const [selectedIds, setSelectedIds] = useState([]);
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState('');
   const [form, setForm] = useState(emptyForm);
@@ -125,6 +126,31 @@ export default function HspkMasterTab() {
     } catch (e) { toast.error(e.message || 'Gagal menghapus item master.'); }
   };
 
+  const toggleSelect = (id) => {
+    setSelectedIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  };
+
+  const toggleSelectAll = () => {
+    setSelectedIds((current) => (current.length === rows.length ? [] : rows.map((row) => row.id)));
+  };
+
+  const removeSelected = async () => {
+    if (selectedIds.length === 0) return;
+    if (!window.confirm(`Hapus ${selectedIds.length} item master terpilih?
+
+Item yang masih dipakai komponen HSPK/RAB akan dilewati.`)) return;
+    try {
+      const res = await priceItemService.removeBulk(selectedIds);
+      const skipped = res?.data?.skipped?.length || 0;
+      toast.success(res?.message || `${selectedIds.length} item master dihapus.`);
+      if (skipped > 0) {
+        toast(`Skipped: ${res.data.skipped.map((row) => row.name).slice(0, 5).join(', ')}${skipped > 5 ? ', ...' : ''}`, { icon: '⚠️' });
+      }
+      setSelectedIds([]);
+      load(pagination.page);
+    } catch (e) { toast.error(e.message || 'Gagal menghapus item master terpilih.'); }
+  };
+
   const totalPages = Math.max(Math.ceil(pagination.total / pagination.pageSize), 1);
   const categoryById = new Map(categories.map((c) => [c.id, c]));
 
@@ -146,20 +172,26 @@ export default function HspkMasterTab() {
         </select>
         <button className="hspk-master-search-btn" onClick={() => load(1)} type="button">Cari</button>
         {canWrite && <button className="hspk-primary" onClick={openCreate} type="button"><Plus size={15} /> Tambah Item</button>}
+        {canDelete && selectedIds.length > 0 && (
+          <button className="hspk-danger" onClick={removeSelected} type="button">
+            <Trash2 size={15} /> Hapus terpilih ({selectedIds.length})
+          </button>
+        )}
       </div>
 
       <div className="hspk-master-tablewrap">
         <table className="hspk-master-table">
           <thead>
-            <tr><th>Nama Item</th><th>Tipe</th><th>Satuan</th><th>Kategori</th><th>Grade</th><th>Periode</th><th>Harga</th>{canWrite && <th></th>}</tr>
+            <tr>{canDelete && <th className="hspk-check-col"><input type="checkbox" checked={rows.length > 0 && selectedIds.length === rows.length} onChange={toggleSelectAll} title="Pilih semua di halaman ini" /></th>}<th>Nama Item</th><th>Tipe</th><th>Satuan</th><th>Kategori</th><th>Grade</th><th>Periode</th><th>Harga</th>{canWrite && <th></th>}</tr>
           </thead>
           <tbody>
-            {loading ? <tr><td colSpan={8} className="hspk-empty">Memuat...</td></tr>
-              : rows.length === 0 ? <tr><td colSpan={8} className="hspk-empty">Belum ada item pada filter ini.</td></tr>
+            {loading ? <tr><td colSpan={canDelete ? 9 : 8} className="hspk-empty">Memuat...</td></tr>
+              : rows.length === 0 ? <tr><td colSpan={canDelete ? 9 : 8} className="hspk-empty">Belum ada item pada filter ini.</td></tr>
               : rows.map((row) => {
                 const cat = categoryById.get(row.workCategoryId);
                 return (
-                <tr key={row.id}>
+                <tr key={row.id} className={selectedIds.includes(row.id) ? 'hspk-row-selected' : ''}>
+                  {canDelete && <td className="hspk-check-col"><input type="checkbox" checked={selectedIds.includes(row.id)} onChange={() => toggleSelect(row.id)} /></td>}
                   <td>{row.name}</td>
                   <td>{row.type}</td>
                   <td>{row.unit}</td>

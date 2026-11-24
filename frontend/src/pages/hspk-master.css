@@ -106,3 +106,14 @@
   padding: 4px 10px; background: rgba(201, 162, 75, 0.08); border: 1px solid #322b1e;
   border-radius: 4px; font-size: 12px; color: #c9a24b; width: fit-content; margin-top: 4px;
 }
+
+/* Hapus massal item master (Bahan/Alat/Jasa) */
+.hspk-danger {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: transparent; border: 1px solid #5c2b26; color: #e74c3c;
+  border-radius: 4px; padding: 7px 12px; font-size: 13px; font-family: inherit; cursor: pointer;
+}
+.hspk-danger:hover { background: rgba(231, 76, 60, 0.12); }
+.hspk-check-col { width: 34px; text-align: center; }
+.hspk-check-col input { width: 15px; height: 15px; accent-color: #c9a24b; cursor: pointer; }
+.hspk-master-table tr.hspk-row-selected td { background: rgba(201, 162, 75, 0.07); }

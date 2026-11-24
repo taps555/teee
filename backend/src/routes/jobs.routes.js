@@ -374,6 +374,57 @@ router.put('/price-items/:id', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES),
   }
 });
 
+/** DELETE /price-items/bulk — hapus banyak item master sekaligus.
+ *  Item yang masih dipakai di komponen HSPK / RAB dilewati (bukan digagalkan),
+ *  supaya satu item bermasalah tidak membatalkan seluruh penghapusan. */
+router.delete('/price-items/bulk', verifyToken, authorizeRoles(...HSPK_DELETE_ROLES), async (req, res) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.filter(Boolean))] : [];
+    if (ids.length === 0) return res.status(400).json({ error: 'Tidak ada item yang dipilih untuk dihapus.' });
+
+    const rows = await prisma.priceItem.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, name: true },
+    });
+    const found = new Set(rows.map((row) => row.id));
+    const missing = ids.filter((id) => !found.has(id));
+
+    const usage = await prisma.jobComponent.groupBy({
+      by: ['priceItemId'],
+      where: { priceItemId: { in: rows.map((row) => row.id) } },
+      _count: { _all: true },
+    });
+    const rabUsage = await prisma.rabItemComponent.groupBy({
+      by: ['priceItemId'],
+      where: { priceItemId: { in: rows.map((row) => row.id) } },
+      _count: { _all: true },
+    });
+    const usedIds = new Set([
+      ...usage.map((row) => row.priceItemId),
+      ...rabUsage.map((row) => row.priceItemId),
+    ]);
+
+    const deletable = rows.filter((row) => !usedIds.has(row.id)).map((row) => row.id);
+    const skipped = rows
+      .filter((row) => usedIds.has(row.id))
+      .map((row) => ({ id: row.id, name: row.name, reason: 'Masih dipakai di komponen HSPK/RAB' }));
+
+    if (deletable.length > 0) {
+      await prisma.priceItem.deleteMany({ where: { id: { in: deletable } } });
+    }
+
+    const result = { deleted: deletable.length, skipped, missing };
+    await audit(req, 200, { message: 'PRICE_ITEM_BULK_DELETE', data: result });
+    res.json({
+      message: `${deletable.length} item master dihapus${skipped.length ? `, ${skipped.length} dilewati karena masih dipakai` : ''}.`,
+      data: result,
+    });
+  } catch (error) {
+    console.error('Error Bulk Delete PriceItem:', error);
+    res.status(500).json({ error: 'Terjadi kesalahan saat menghapus item master.' });
+  }
+});
+
 /** DELETE /price-items/:id — hapus item master (ditolak kalau masih dipakai) */
 router.delete('/price-items/:id', verifyToken, authorizeRoles(...HSPK_DELETE_ROLES), async (req, res) => {
   try {
@@ -492,18 +543,81 @@ router.put('/jobs/:id', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES), async 
 // 4. DELETE (DELETE)
 // ==========================================
 
-/** DELETE /jobs/:id — Hapus Jenis Pekerjaan beserta komponennya */
+/** DELETE /jobs/bulk — hapus permanen banyak item HSPK sekaligus.
+ *  Item yang masih terikat ke BV/RAB DILEWATI dan dilaporkan di data.skipped. */
+router.delete('/jobs/bulk', verifyToken, authorizeRoles(...HSPK_DELETE_ROLES), async (req, res) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.filter(Boolean))] : [];
+    if (ids.length === 0) return res.status(400).json({ error: 'Tidak ada item yang dipilih untuk dihapus.' });
+
+    const rows = await prisma.jobType.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, name: true },
+    });
+    const found = new Set(rows.map((row) => row.id));
+    const missing = ids.filter((id) => !found.has(id));
+    const rowIds = rows.map((row) => row.id);
+
+    const [bvUsage, rabUsage] = await Promise.all([
+      prisma.bvItem.groupBy({ by: ['sourceJobTypeId'], where: { sourceJobTypeId: { in: rowIds } }, _count: { _all: true } }),
+      prisma.rabItem.groupBy({ by: ['sourceJobTypeId'], where: { sourceJobTypeId: { in: rowIds } }, _count: { _all: true } }),
+    ]);
+    const bvMap = new Map(bvUsage.map((row) => [row.sourceJobTypeId, row._count._all]));
+    const rabMap = new Map(rabUsage.map((row) => [row.sourceJobTypeId, row._count._all]));
+
+    const deletable = [];
+    const skipped = [];
+    for (const row of rows) {
+      const bv = bvMap.get(row.id) || 0;
+      const rab = rabMap.get(row.id) || 0;
+      if (bv > 0 || rab > 0) {
+        skipped.push({ id: row.id, name: row.name, reason: `Masih terikat ke ${bv} baris BV dan ${rab} baris RAB` });
+      } else {
+        deletable.push(row.id);
+      }
+    }
+
+    if (deletable.length > 0) {
+      await prisma.jobType.deleteMany({ where: { id: { in: deletable } } });
+    }
+
+    const result = { deleted: deletable.length, skipped, missing };
+    await audit(req, 200, { message: 'JOB_BULK_DELETE', data: result });
+    res.json({
+      message: `${deletable.length} item HSPK dihapus permanen${skipped.length ? `, ${skipped.length} dilewati karena masih terikat BV/RAB` : ''}.`,
+      data: result,
+    });
+  } catch (error) {
+    console.error('Error Bulk Delete Job:', error);
+    res.status(500).json({ error: 'Terjadi kesalahan saat menghapus data.' });
+  }
+});
+
+/** DELETE /jobs/:id — hapus permanen item HSPK beserta komponennya.
+ *  DITOLAK kalau item masih terikat ke baris BV atau RAB. */
 router.delete('/jobs/:id', verifyToken, authorizeRoles(...HSPK_DELETE_ROLES), async (req, res) => {
   try {
     const { id } = req.params;
-    const existing = await prisma.jobType.findUnique({ where: { id }, include: { _count: { select: { bvItems: true } } } });
-    if (!existing) return res.status(404).json({ error: 'Gagal menonaktifkan: Pekerjaan tidak ditemukan.' });
-    const updated = await prisma.jobType.update({ where: { id }, data: { isActive: false } });
-    await audit(req, 200, updated);
-    return res.json({ message: 'Pekerjaan dinonaktifkan. Data BV/RAB lama tetap aman.', data: updated });
+    const existing = await prisma.jobType.findUnique({ where: { id }, select: { id: true, name: true } });
+    if (!existing) return res.status(404).json({ error: 'Gagal menghapus: pekerjaan tidak ditemukan.' });
+
+    const [bvCount, rabCount] = await Promise.all([
+      prisma.bvItem.count({ where: { sourceJobTypeId: id } }),
+      prisma.rabItem.count({ where: { sourceJobTypeId: id } }),
+    ]);
+    if (bvCount > 0 || rabCount > 0) {
+      return res.status(409).json({
+        error: `Item masih terikat ke ${bvCount} baris BV dan ${rabCount} baris RAB. Lepaskan keterikatan itu dulu sebelum menghapus.`,
+      });
+    }
+
+    // JobComponent ikut terhapus (onDelete: Cascade pada relasi jobType).
+    const deleted = await prisma.jobType.delete({ where: { id } });
+    await audit(req, 200, { message: 'JOB_DELETE', data: deleted });
+    return res.json({ message: 'Item HSPK dihapus permanen.', data: deleted });
   } catch (error) {
-    console.error('Error Archive Job:', error);
-    return res.status(500).json({ error: 'Terjadi kesalahan saat menonaktifkan data.' });
+    console.error('Error Delete Job:', error);
+    return res.status(500).json({ error: 'Terjadi kesalahan saat menghapus data.' });
   }
 });
 
