@@ -60,6 +60,11 @@ export const workCategoryService = {
   }),
   getJob: (id) => fetchAPI(`/jobs/${id}`),
   removeJob: (id) => fetchAPI(`/jobs/${id}`, { method: 'DELETE' }),
+  // Nonaktifkan banyak item HSPK sekaligus (arsip, bukan hapus permanen).
+  removeJobBulk: (ids = []) => fetchAPI('/jobs/bulk', {
+    method: 'DELETE',
+    body: JSON.stringify({ ids }),
+  }),
   getCodeOptions: (params = {}) => {
     const clean = {};
     for (const [key, value] of Object.entries(params)) {

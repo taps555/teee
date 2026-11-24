@@ -29,4 +29,12 @@ export const priceItemService = {
 
   remove: (id) =>
     fetchAPI(`/price-items/${id}`, { method: 'DELETE' }),
+
+  // Hapus banyak item master sekaligus. Item yang masih dipakai komponen
+  // HSPK/RAB dilewati oleh backend dan dilaporkan di data.skipped.
+  removeBulk: (ids = []) =>
+    fetchAPI('/price-items/bulk', {
+      method: 'DELETE',
+      body: JSON.stringify({ ids }),
+    }),
 };
