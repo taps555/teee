@@ -78,6 +78,32 @@ export const timeScheduleService = {
     return handleResponse(res);
   },
 
+  addItemScheduleColor: async (rabItemId, colorData) => {
+    const res = await fetch(`${API_BASE_URL}/rap-items/${rabItemId}/schedule/colors`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify(colorData),
+    });
+    return handleResponse(res);
+  },
+
+  updateItemScheduleColor: async (rabItemId, colorId, colorData) => {
+    const res = await fetch(`${API_BASE_URL}/rap-items/${rabItemId}/schedule/colors/${colorId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify(colorData),
+    });
+    return handleResponse(res);
+  },
+
+  deleteItemScheduleColor: async (rabItemId, colorId) => {
+    const res = await fetch(`${API_BASE_URL}/rap-items/${rabItemId}/schedule/colors/${colorId}`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    return handleResponse(res);
+  },
+
   exportExcel(projectId, filterValue) {
     const url = new URL(`${API_BASE_URL}/projects/${projectId}/time-schedule/export`);
     if (filterValue && filterValue !== 'General') {

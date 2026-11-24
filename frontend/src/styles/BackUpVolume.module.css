@@ -734,8 +734,10 @@
   background: #252118;
 }
 
-.bvTable td.left {
-  text-align: left;
+.bvTable td.left,
+.bvTable td:global(.left),
+.left {
+  text-align: left !important;
 }
 
 .bvTable td.subrowDetailCell {
@@ -752,7 +754,9 @@
   white-space: normal;
 }
 
-.bvTable td.num {
+.bvTable td.num,
+.bvTable td:global(.num),
+.num {
   text-align: right;
   font-family: 'JetBrains Mono', monospace;
   font-variant-numeric: tabular-nums;
@@ -1572,6 +1576,11 @@
 .historyDotUndone {
   background: #68645c;
   outline-color: #514d46;
+}
+
+.historyDotDelete {
+  background: #ef4444;
+  outline-color: #b91c1c;
 }
 
 .historyModuleTag {

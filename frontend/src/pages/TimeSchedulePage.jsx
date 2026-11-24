@@ -5,6 +5,7 @@ import TimeScheduleTable from "../components/TimeScheduleTable";
 import TimeScheduleCalendar from "../components/TimeScheduleCalendar";
 import ProjectSelector from "../components/ProjectSelector";
 import Header from "../components/Header";
+import DateInputDDMMYYYY from "../components/DateInputDDMMYYYY";
 import "../styles/TimeSchedulePage.css";
 import toast from "react-hot-toast";
 
@@ -264,11 +265,10 @@ function TimeSchedulePage({ projectId: initialProjectId = null }) {
             <div className="tsp-card tsp-control-card" style={{ marginLeft: '16px' }}>
               <h2 className="tsp-card-title">Tanggal Mulai Proyek</h2>
               <div className="tsp-control-row">
-                <input 
-                  type="date" 
-                  className="tsp-input" 
+                <DateInputDDMMYYYY 
                   value={startDateInput} 
-                  onChange={(e) => setStartDateInput(e.target.value)} 
+                  onChange={(val) => setStartDateInput(val)}
+                  style={{ width: '160px' }}
                 />
                 <button 
                   className="tsp-btn tsp-btn-primary" 
@@ -318,6 +318,7 @@ function TimeSchedulePage({ projectId: initialProjectId = null }) {
                   periods={periods} 
                   discipline={discipline}
                   projectStartDate={data?.startDate}
+                  onScheduleUpdated={() => fetchSchedule(projectId)}
                 />
               )}
               {activeTab === 'input' && (
@@ -331,6 +332,8 @@ function TimeSchedulePage({ projectId: initialProjectId = null }) {
                   busyItems={busyItems} 
                   handleSaveItemSchedule={handleSaveItemSchedule} 
                   handleDeleteItemSchedule={handleDeleteItemSchedule} 
+                  projectId={projectId}
+                  onScheduleUpdated={() => fetchSchedule(projectId)} 
                 />
               )}
             </div>

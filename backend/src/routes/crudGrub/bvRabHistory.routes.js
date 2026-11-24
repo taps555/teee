@@ -9,6 +9,7 @@ const {
   assertUndoActor,
   fetchEntitySnapshot,
   restoreSnapshot,
+  restoreDeletedEntity,
   projectAuditSnapshot,
   snapshotsEqual,
   actorFromRequest,
@@ -32,8 +33,8 @@ router.get(
       }
       const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
       const where = { projectId };
-      if (moduleFilter === "BV") where.entityType = "BV_ITEM";
-      if (moduleFilter === "RAB") where.entityType = "RAB_ITEM";
+      if (moduleFilter === "BV") where.entityType = { in: ["BV_ITEM", "RAB_GROUP"] };
+      if (moduleFilter === "RAB") where.entityType = { in: ["RAB_ITEM", "RAB_GROUP"] };
 
       const entries = await prisma.bvRabChangeHistory.findMany({
         where,
@@ -66,19 +67,26 @@ router.post(
           'SELECT pg_advisory_xact_lock(hashtext($1))::text AS locked',
           `${history.entityType}:${history.entityId}`,
         );
-        const latestApplied = await tx.bvRabChangeHistory.findFirst({
-          where: {
-            projectId: history.projectId,
-            entityType: history.entityType,
-            entityId: history.entityId,
-            status: "APPLIED",
-            action: { not: "UNDO" },
-          },
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          select: { id: true },
-        });
-        assertUndoable(history, { latestAppliedId: latestApplied?.id || null });
-        assertUndoActor(history, req.user?.userId || req.user?.id || null);
+        const isDeleteAction = history.action === "DELETE" || history.action === "BULK_DELETE";
+
+        if (isDeleteAction) {
+          assertUndoable(history);
+        } else {
+          const latestApplied = await tx.bvRabChangeHistory.findFirst({
+            where: {
+              projectId: history.projectId,
+              entityType: history.entityType,
+              entityId: history.entityId,
+              status: "APPLIED",
+              action: { not: "UNDO" },
+            },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            select: { id: true },
+          });
+          assertUndoable(history, { latestAppliedId: latestApplied?.id || null });
+        }
+
+        assertUndoActor(history, req.user?.userId || req.user?.id || null, req.user?.role);
 
         const claimed = await tx.bvRabChangeHistory.updateMany({
           where: { id: history.id, status: "APPLIED" },
@@ -93,6 +101,38 @@ router.post(
           const error = new Error("Perubahan ini sudah dibatalkan atau tidak aktif.");
           error.statusCode = 409;
           throw error;
+        }
+
+        if (isDeleteAction) {
+          const restored = await restoreDeletedEntity(tx, history.entityType, history.beforeData, req.user?.role);
+          await tx.bvRabChangeHistory.create({
+            data: {
+              projectId: history.projectId,
+              entityType: history.entityType,
+              entityId: restored.id || history.entityId,
+              itemName: history.itemName,
+              action: "RESTORE",
+              status: "APPLIED",
+              beforeData: history.beforeData || {},
+              afterData: history.entityType === "RAB_GROUP"
+                ? {
+                    id: restored.id,
+                    name: restored.name,
+                    groupsCount: restored.groupsCount || 1,
+                    bvCount: restored.bvCount || 0,
+                    rabCount: restored.rabCount || 0,
+                  }
+                : {
+                    count: restored.count || 1,
+                    items: restored.items
+                      ? restored.items.map((it) => projectAuditSnapshot(it, history.entityType))
+                      : [projectAuditSnapshot(restored, history.entityType)],
+                  },
+              changes: [{ field: "status", before: "DELETED", after: "RESTORED" }],
+              ...actorFromRequest(req),
+            },
+          });
+          return { ...restored, isRestored: true };
         }
 
         const current = await fetchEntitySnapshot(tx, history.entityType, history.entityId);
@@ -118,7 +158,11 @@ router.post(
         return restored;
       });
 
-      res.json({ message: "Perubahan berhasil dibatalkan.", itemId: result.id });
+      res.json({
+        message: result.isRestored ? "Item berhasil dipulihkan ke proyek." : "Perubahan berhasil dibatalkan.",
+        itemId: result.id,
+        isRestored: Boolean(result.isRestored),
+      });
     } catch (error) {
       console.error("Error Undo BV/RAB History:", error);
       const clientError = /tidak dapat dibatalkan|sudah dibatalkan|perubahan terbaru|Snapshot perubahan|Data item sudah berubah/i.test(error.message || "");

@@ -16,7 +16,7 @@ const {
   collectBvSubtreeIds,
 } = require("../../services/bvCalculationService");
 const { computeAhspPricing, normalizeAhspOverhead } = require("../../services/ahspPricingService");
-const { recordChange } = require("../../services/bvRabAuditService");
+const { recordChange, recordDelete, recordBulkDelete } = require("../../services/bvRabAuditService");
 const { assertProjectEditable } = require("../../services/bvRabApprovalService");
 const { normalizeOhDefinitions } = require("../../services/rabOhService");
 const ExcelJS = require("exceljs");
@@ -634,13 +634,7 @@ router.put(
           ...(isHeaderOnly !== undefined
             ? { isHeaderOnly: finalIsHeaderOnly }
             : {}),
-          ...(finalGroupId !== undefined
-            ? {
-                groupId: finalGroupId,
-                // Baris BV dipasang ke group lagi: snapshot group lama tidak berlaku.
-                ...(finalGroupId ? { detachedGroupName: null, detachedGroupOrder: null } : {}),
-              }
-            : {}),
+          ...(finalGroupId !== undefined ? { groupId: finalGroupId } : {}),
           ...(disciplineLabel !== undefined || workCategoryId !== undefined || selectedParent
             ? { disciplineLabel: finalDisciplineLabel }
             : {}),
@@ -779,7 +773,7 @@ router.delete(
   try {
     const item = await prisma.bvItem.findUnique({
       where: { id: req.params.id },
-      select: { linkedRabItemId: true },
+      include: { breakdowns: true },
     });
     if (!item) return res.status(404).json({ error: "Item BV tidak ditemukan." });
     if (item.linkedRabItemId) {
@@ -794,7 +788,33 @@ router.delete(
         error: "Item BV atau turunannya masih terhubung ke RAB/group. Unlink dahulu sebelum menghapus.",
       });
     }
-    await prisma.bvItem.delete({ where: { id: req.params.id } });
+
+    const allItems = await prisma.bvItem.findMany({
+      where: { id: { in: subtreeIds } },
+      include: { breakdowns: true },
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+    });
+
+    if (allItems.length > 1) {
+      await recordBulkDelete(prisma, {
+        entityType: "BV_ITEM",
+        projectId: item.projectId,
+        itemName: `${item.name || "Item BV"} (dan ${allItems.length - 1} sub-item)`,
+        items: allItems,
+        req,
+      });
+    } else {
+      await recordDelete(prisma, {
+        entityType: "BV_ITEM",
+        entityId: item.id,
+        projectId: item.projectId,
+        itemName: item.name,
+        beforeData: { items: allItems },
+        req,
+      });
+    }
+
+    await prisma.bvItem.deleteMany({ where: { id: { in: subtreeIds } } });
     res.json({ message: "Item BV berhasil dihapus." });
   } catch (error) {
     if (error.code === "P2025")
@@ -842,10 +862,23 @@ router.delete(
       });
     }
 
-    // Eksekusi hapus massal (Prisma akan menghapus semua ID yang ada di dalam array)
+    const allItems = await prisma.bvItem.findMany({
+      where: { id: { in: subtreeIds } },
+      include: { breakdowns: true },
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+    });
+
+    await recordBulkDelete(prisma, {
+      entityType: "BV_ITEM",
+      projectId: allItems[0]?.projectId || existing[0]?.projectId,
+      items: allItems,
+      req,
+    });
+
+    // Eksekusi hapus massal untuk seluruh subtree
     const deleted = await prisma.bvItem.deleteMany({
       where: {
-        id: { in: uniqueItemIds },
+        id: { in: subtreeIds },
       },
     });
 
@@ -1061,12 +1094,7 @@ router.patch(
               ...(it.parentBvItemId !== undefined
                 ? { parentBvItemId: it.parentBvItemId || null }
                 : {}),
-              ...(it.groupId !== undefined
-                ? {
-                    groupId: nextGroupId,
-                    ...(nextGroupId ? { detachedGroupName: null, detachedGroupOrder: null } : {}),
-                  }
-                : {}),
+              ...(it.groupId !== undefined ? { groupId: nextGroupId } : {}),
             },
           });
 

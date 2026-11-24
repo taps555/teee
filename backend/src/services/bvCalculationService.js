@@ -163,25 +163,42 @@ function withStatus(it) {
     let same = false;
     const linkedParentId = it.linkedRabItem.parentId || null;
     const linkedGroupId = it.linkedRabItem.groupId || null;
+    const effectiveBvGroupId = it.groupId || it.linkedGroupId || null;
+
+    const sameGroup = !effectiveBvGroupId || !linkedGroupId
+      ? (effectiveBvGroupId || null) === (linkedGroupId || null)
+      : linkedGroupId === effectiveBvGroupId;
+
     const sameStructure =
       linkedParentId === (it.parentBvItem?.linkedRabItemId || null) &&
-      linkedGroupId === (it.groupId || null);
+      sameGroup;
+
+    const normUnit = (u) => (u == null || u === "" || u === "-" ? "-" : String(u).trim().toLowerCase());
+    const normName = (n) => String(n || "").trim();
+
+    const bvDiscipline = it.workCategoryId
+      ? null
+      : ((it.disciplineLabel === "GENERAL" ? null : it.disciplineLabel) || null);
+    const rabDiscipline = it.linkedRabItem.workCategoryId
+      ? null
+      : (it.linkedRabItem.discipline || null);
+    const sameDiscipline = !bvDiscipline || !rabDiscipline || bvDiscipline === rabDiscipline;
 
     const sameMetadata =
       Boolean(it.isHeaderOnly) === Boolean(it.linkedRabItem.isHeaderOnly) &&
       (it.sourceJobTypeId || null) === (it.linkedRabItem.sourceJobTypeId || null) &&
       (it.workCategoryId || null) === (it.linkedRabItem.workCategoryId || null) &&
       (it.workSubCategoryId || null) === (it.linkedRabItem.workSubCategoryId || null) &&
-      ((it.disciplineLabel === "GENERAL" ? null : it.disciplineLabel) || null) ===
-        (it.linkedRabItem.discipline || null);
+      sameDiscipline;
 
     if (it.isHeaderOnly) {
-      same = it.name === it.linkedRabItem.name && sameStructure && sameMetadata;
+      same = normName(it.name) === normName(it.linkedRabItem.name) && sameStructure && sameMetadata;
     } else {
+      const volDiff = Math.abs(Number(it.totalVolume || 0) - Number(it.linkedRabItem.volume || 0));
       same =
-        Number(it.totalVolume) === Number(it.linkedRabItem.volume) &&
-        it.name === it.linkedRabItem.name &&
-        it.paymentUnit === it.linkedRabItem.paymentUnit &&
+        volDiff < 0.0001 &&
+        normName(it.name) === normName(it.linkedRabItem.name) &&
+        normUnit(it.paymentUnit) === normUnit(it.linkedRabItem.paymentUnit) &&
         sameStructure &&
         sameMetadata;
     }
