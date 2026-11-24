@@ -242,10 +242,24 @@ router.delete("/rab-groups/:id", protectRapWrite, async (req, res) => {
 
       // FIX: Saat group di RAB dihapus, JANGAN hapus BvItem.
       // Cukup lepaskan ikatan (unlinked) agar data BackUp Volume tetap aman.
-      await tx.bvItem.updateMany({
-        where: { groupId: { in: allGroupIds } },
-        data: { groupId: null, linkedRabItemId: null },
+      // Nama & urutan group disimpan sebagai snapshot di baris BV supaya di BV
+      // baris tetap tampil dengan judul group aslinya pada posisi semula
+      // (tidak jatuh ke bagian paling bawah).
+      const groupRows = await tx.rabGroup.findMany({
+        where: { id: { in: allGroupIds } },
+        select: { id: true, name: true, order: true },
       });
+      for (const gr of groupRows) {
+        await tx.bvItem.updateMany({
+          where: { groupId: gr.id },
+          data: {
+            groupId: null,
+            linkedRabItemId: null,
+            detachedGroupName: gr.name,
+            detachedGroupOrder: gr.order,
+          },
+        });
+      }
 
       // hapus RabItem (RabItemComponent ikut cascade otomatis)
       await tx.rabItem.deleteMany({ where: { groupId: { in: allGroupIds } } });

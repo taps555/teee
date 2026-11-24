@@ -634,7 +634,13 @@ router.put(
           ...(isHeaderOnly !== undefined
             ? { isHeaderOnly: finalIsHeaderOnly }
             : {}),
-          ...(finalGroupId !== undefined ? { groupId: finalGroupId } : {}),
+          ...(finalGroupId !== undefined
+            ? {
+                groupId: finalGroupId,
+                // Baris BV dipasang ke group lagi: snapshot group lama tidak berlaku.
+                ...(finalGroupId ? { detachedGroupName: null, detachedGroupOrder: null } : {}),
+              }
+            : {}),
           ...(disciplineLabel !== undefined || workCategoryId !== undefined || selectedParent
             ? { disciplineLabel: finalDisciplineLabel }
             : {}),
@@ -1055,7 +1061,12 @@ router.patch(
               ...(it.parentBvItemId !== undefined
                 ? { parentBvItemId: it.parentBvItemId || null }
                 : {}),
-              ...(it.groupId !== undefined ? { groupId: nextGroupId } : {}),
+              ...(it.groupId !== undefined
+                ? {
+                    groupId: nextGroupId,
+                    ...(nextGroupId ? { detachedGroupName: null, detachedGroupOrder: null } : {}),
+                  }
+                : {}),
             },
           });
 

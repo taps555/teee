@@ -1504,7 +1504,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
 
   // ===== Drag & drop sub-group (anak header pindah parent) =====
   const handleSubGroupDragStart = (event, sg) => {
-    if (approvalLocked || sg.id === 'none') {
+    if (approvalLocked || isDetachedGroupId(sg.id)) {
       event.preventDefault();
       return;
     }
@@ -1594,7 +1594,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
 
   // Drop sub-group ke header group (header lain): jadikan anak header tersebut
   const handleSubGroupDragOverGroup = (event, g) => {
-    if (!draggedSubGroupId || g.id === 'none') return;
+    if (!draggedSubGroupId || isDetachedGroupId(g.id)) return;
     const source = flatGroups.find((grp) => grp.id === draggedSubGroupId);
     if (!source || source.parentId === g.id) return;
     event.preventDefault();
@@ -1609,7 +1609,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     const sourceId = draggedSubGroupId || (event.dataTransfer.getData('text/plain') || '').replace(/^subgroup:/, '');
     setDraggedSubGroupId(null);
     setDragOverGroupHeadId(null);
-    if (!sourceId || g.id === 'none') return;
+    if (!sourceId || isDetachedGroupId(g.id)) return;
     const source = flatGroups.find((grp) => grp.id === sourceId);
     if (!source || source.parentId === g.id) return;
 
@@ -1664,7 +1664,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     }
 
     const currentGroupId = sourceItem.groupId || null;
-    const nextGroupId = targetGroupId === 'none' ? null : targetGroupId;
+    const nextGroupId = isDetachedGroupId(targetGroupId) ? null : targetGroupId;
     if (currentGroupId === nextGroupId && !sourceItem.parentBvItemId) return;
 
     const movedCount = sourceItem.children?.length || 0;
@@ -1694,7 +1694,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
 
   // ===== Drag & drop group =====
   const handleGroupDragStart = (event, group) => {
-    if (approvalLocked || group.id === 'none') {
+    if (approvalLocked || isDetachedGroupId(group.id)) {
       event.preventDefault();
       return;
     }
@@ -1704,7 +1704,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   };
 
   const handleGroupDragOver = (event, group) => {
-    if (!draggedGroupId || draggedGroupId === group.id || group.id === 'none') return;
+    if (!draggedGroupId || draggedGroupId === group.id || isDetachedGroupId(group.id)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     setDragOverGroupId(group.id);
@@ -1718,7 +1718,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     setDraggedGroupId(null);
     if (!sourceId || sourceId === targetGroup.id) return;
 
-    const editable = orderedGroups.filter((group) => group.id !== 'none');
+    const editable = orderedGroups.filter((group) => !isDetachedGroupId(group.id));
     const fromIndex = editable.findIndex((group) => group.id === sourceId);
     const toIndex = editable.findIndex((group) => group.id === targetGroup.id);
     if (fromIndex === -1 || toIndex === -1) return;
@@ -1746,7 +1746,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
 
   // Duplikasi satu group beserta sub-group, seluruh baris BV, dan rinciannya.
   const handleCloneGroup = async (group) => {
-    if (!group || group.id === 'none') return;
+    if (!group || isDetachedGroupId(group.id)) return;
     const totalRows = (bvByGroup[group.id] || []).length
       + (group.children || []).reduce((sum, sg) => sum + (bvByGroup[sg.id] || []).length, 0);
     if (!window.confirm(
@@ -2163,10 +2163,33 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
       toast.error(err.message || `Gagal export BV ${exportLabel}`);
     }
   };
+  const isDetachedGroupId = (id) => typeof id === 'string' && id.startsWith('none');
   const sortedGroups = [...groups].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const groupsWithDetachedBv = bvByGroup.none?.length > 0
-    ? [...sortedGroups, { id: 'none', name: 'BV Tanpa Group (Terlepas dari RAB)', children: [], order: Number.MAX_SAFE_INTEGER }]
-    : sortedGroups;
+
+  // Baris BV yang sudah terlepas dari group RAB (group-nya dihapus di RAB)
+  // tetap tampil dengan judul group aslinya (snapshot) dan pada urutan
+  // semula — bukan menumpuk di bagian paling bawah.
+  const detachedSections = [];
+  if (bvByGroup.none?.length > 0) {
+    const buckets = new Map();
+    bvByGroup.none.forEach((it) => {
+      const name = (it.detachedGroupName || 'BV Tanpa Group (Terlepas dari RAB)').trim();
+      const order = Number.isFinite(it.detachedGroupOrder) ? it.detachedGroupOrder : Number.MAX_SAFE_INTEGER;
+      const key = `${order}::${name}`;
+      if (!buckets.has(key)) {
+        buckets.set(key, { id: `none::${key}`, name, order, items: [] });
+      }
+      buckets.get(key).items.push(it);
+    });
+    buckets.forEach((bucket) => {
+      bvByGroup[bucket.id] = bucket.items;
+      detachedSections.push({ id: bucket.id, name: bucket.name, children: [], order: bucket.order });
+    });
+    delete bvByGroup.none;
+  }
+
+  const groupsWithDetachedBv = [...sortedGroups, ...detachedSections]
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const visibleGroups = groupsWithDetachedBv.filter(g => {
     if (activeFilter === ALL_CATEGORY_FILTER) return true;
     return bvByGroup[g.id]?.length > 0;
@@ -2447,7 +2470,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                     role="button"
                     tabIndex={0}
                     aria-expanded={isExpanded}
-                    draggable={!approvalLocked && g.id !== 'none'}
+                    draggable={!approvalLocked && !isDetachedGroupId(g.id)}
                     onDragStart={(e) => handleGroupDragStart(e, g)}
                     onDragOver={(e) => {
                       if (draggedSubGroupId) { handleSubGroupDragOverGroup(e, g); return; }
@@ -2480,10 +2503,10 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                       <span>{g.name}</span>
                     </div>
                     <div className={styles.groupActions} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} aria-disabled={approvalLocked} style={approvalLocked ? { pointerEvents: 'none', opacity: 0.5 } : undefined}>
-                      <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenAddBv(g.id === 'none' ? null : g.id, null)} title={g.id === 'none' ? 'Tambah Baris (unassigned)' : 'Tambah Baris'}>
+                      <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenAddBv(isDetachedGroupId(g.id) ? null : g.id, null)} title={isDetachedGroupId(g.id) ? 'Tambah Baris (unassigned)' : 'Tambah Baris'}>
                         <Plus size={14} /> Baris
                       </button>
-                      {g.id !== 'none' && (
+                      {!isDetachedGroupId(g.id) && (
                         <>
                           <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenEditGroup(g)} title="Edit">
                             <Pencil size={14} />

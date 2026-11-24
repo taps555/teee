@@ -26,6 +26,7 @@ import { useRabItems } from "../hooks/useRabItems";
 import toast from "react-hot-toast";
 import { workCategoryService } from "../services/workCategoryService";
 import { priceItemService } from "../services/priceItemService";
+import { bvService } from "../services/bvService";
 import {
   buildRabSwitchClassification,
   getWorkClassificationLabel,
@@ -210,6 +211,50 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const { rabGroups: groups, loadingGroups, errorGroups: fetchError, refreshGroups, createGroup, deleteGroup } = useRabGroups(projectId, activeDiscipline, activeWorkCategoryId);
   const { deleteRabItem, updateRabItem, deleteBulk, bulkPrice, bulkSwitchJob, switchJob, loading: loadingItems } = useRabItems(projectId);
 
+  // Penanda group RAB yang sudah ter-link ke BV (dipakai untuk menyembunyikan
+  // group yang belum ter-link dari BV).
+  const [linkedGroupIds, setLinkedGroupIds] = useState(() => new Set());
+  const [linkedRabItemIds, setLinkedRabItemIds] = useState(() => new Set());
+  const [bvLinkReady, setBvLinkReady] = useState(false);
+  const [bvLinkError, setBvLinkError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!projectId) {
+      setLinkedGroupIds(new Set());
+      setLinkedRabItemIds(new Set());
+      setBvLinkReady(false);
+      setBvLinkError(false);
+      return () => { cancelled = true; };
+    }
+    setBvLinkReady(false);
+    setBvLinkError(false);
+    bvService.getByProjectId(projectId)
+      .then((rows) => {
+        if (cancelled) return;
+        const gids = new Set();
+        const rids = new Set();
+        (Array.isArray(rows) ? rows : []).forEach((row) => {
+          if (row.groupId) gids.add(row.groupId);
+          if (row.linkedGroupId) gids.add(row.linkedGroupId);
+          if (row.linkedRabItemId) rids.add(row.linkedRabItemId);
+        });
+        setLinkedGroupIds(gids);
+        setLinkedRabItemIds(rids);
+        setBvLinkReady(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setBvLinkError(true);
+        setBvLinkReady(true);
+      });
+    return () => { cancelled = true; };
+  }, [projectId]);
+
+  // Group yang baru dibuat tetap ditampilkan walau belum ada item, supaya
+  // bisa langsung diisi. Setelah ada item / di-reload, aturan sembunyi berlaku.
+  const [freshGroupIds, setFreshGroupIds] = useState(() => new Set());
+
   // State untuk Tambah Group
   const [groupModal, setGroupModal] = useState(null);
 
@@ -267,9 +312,24 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     [categoryGroups, activeSubCategoryId],
   );
 
+  // Group hanya tampil kalau sudah ter-link ke BV (BV item menunjuk group ini,
+  // atau item RAB di dalamnya sudah terhubung ke baris BV). Group baru dibuat
+  // tetap tampil sampai diisi. Murni di tampilan — data & urutan dari backend
+  // tidak diubah.
+  const keepLinkedGroups = (groupList) => (groupList || [])
+    .map((group) => ({ ...group, children: keepLinkedGroups(group.children) }))
+    .filter((group) => {
+      if (freshGroupIds.has(group.id)) return true;
+      if (bvLinkError) return true;            // BV gagal dimuat: jangan sembunyikan semua
+      if (!bvLinkReady) return false;          // masih memuat data BV
+      const linked = linkedGroupIds.has(group.id)
+        || (group.items || []).some((item) => item.bvItem || linkedRabItemIds.has(item.id));
+      return linked || group.children.length > 0;
+    });
+
   const visibleGroups = useMemo(() => {
-    return filterGroups(subcategoryGroups, search.trim().toLowerCase());
-  }, [subcategoryGroups, search]);
+    return keepLinkedGroups(filterGroups(subcategoryGroups, search.trim().toLowerCase()));
+  }, [subcategoryGroups, search, freshGroupIds, linkedGroupIds, linkedRabItemIds, bvLinkReady, bvLinkError]);
 
   const allItems = useMemo(() => flattenItems(categoryGroups), [categoryGroups]);
   const visibleAllItems = useMemo(() => flattenItems(visibleGroups), [visibleGroups]);
@@ -381,17 +441,21 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
     if (!groupModal?.name?.trim()) return toast.error("Nama wajib diisi.");
     
-    toast.promise(createGroup({
-      name: groupModal.name.trim(),
-      reference: groupModal.reference.trim() || null,
-      parentId: groupModal.parentId,
-    }), {
-      loading: 'Menyimpan group...',
-      success: 'Group berhasil disimpan!',
-      error: 'Gagal menyimpan group.'
-    }).then(() => {
+    try {
+      const created = await createGroup({
+        name: groupModal.name.trim(),
+        reference: groupModal.reference.trim() || null,
+        parentId: groupModal.parentId,
+      });
+      if (created?.id) {
+        setFreshGroupIds((prev) => new Set(prev).add(created.id));
+      }
+      toast.success('Group berhasil disimpan!');
       setGroupModal(null);
-    }).catch(error => console.error(error));
+    } catch (error) {
+      console.error(error);
+      toast.error('Gagal menyimpan group.');
+    }
   };
 
   // ==========================================================
