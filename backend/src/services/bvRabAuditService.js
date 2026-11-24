@@ -532,7 +532,7 @@ async function restoreSingleRabItem(db, snapshot, role) {
       volume,
       category: snapshot.category || null,
       reference: snapshot.reference || null,
-      discipline: snapshot.discipline || "SIPIL",
+      discipline: snapshot.discipline || null,
       grade: snapshot.grade || null,
       workCategoryId,
       workSubCategoryId,

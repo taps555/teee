@@ -19,7 +19,7 @@ export const useRabGroups = (projectId, discipline = '', workCategoryId = null) 
     setLoadingGroups(true);
     setErrorGroups(null);
     try {
-      const data = await groupService.getByProjectId(projectId, discipline, workCategoryId);
+      const data = await groupService.getByProjectId(projectId, discipline, workCategoryId, 'RAB');
       if (scopeRef.current !== requestScope) return;
       setRabGroups(Array.isArray(data) ? data : []);
     } catch (err) {
@@ -53,7 +53,7 @@ export const useRabGroups = (projectId, discipline = '', workCategoryId = null) 
 
   const deleteGroup = useCallback(async (id) => {
     try {
-      await groupService.delete(id);
+      await groupService.delete(id, 'RAB');
       await fetchGroups();
     } catch (err) {
       throw new Error(err.message || 'Gagal menghapus grup RAB');
