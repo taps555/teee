@@ -20,6 +20,7 @@ import { countItemsBySubCategory, filterItemTreeBySubCategory } from '../utils/w
 import { Pencil, Trash2, Plus, RefreshCw, Download, Eye, ChevronDown, History, Copy } from 'lucide-react';
 import BvRabHistoryPanel from '../components/BvRabHistoryPanel';
 import BvRabApprovalBar from '../components/BvRabApprovalBar';
+import { useUndoAction } from '../hooks/useUndoAction';
 import toast from 'react-hot-toast';
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV'];
@@ -904,6 +905,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   }, [activeFilter, activeSubCategoryId, selectedProjectId]);
 
   const { bvItems, loading: loadingBv, refresh, deleteBvItem, deleteBulk, linkToRab, linkToRabBulk, syncBvItem, syncBulk, cloneBulk, reorderItems, reorderGroups, cloneGroup } = useBvItems(selectedProjectId);
+  const { pendingIds, scheduleDelete } = useUndoAction();
 
   const [groups, setGroups] = useState([]);
   // Flat semua group (root + sub-group nested) — tree dari API tidak bisa
@@ -1199,23 +1201,42 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     }
   };
 
-  const handleBulkDelete = async () => {
+  const handleDeleteSingle = (it) => {
+    if (approvalLocked) {
+      toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
+      return;
+    }
+    const treeIds = getAllIdsFromTable([it]);
+    scheduleDelete({
+      itemIds: treeIds,
+      title: `Item "${it.name || 'Pekerjaan'}" dihapus`,
+      onExecute: async () => {
+        if (treeIds.length > 1) {
+          await deleteBulk(treeIds);
+        } else {
+          await deleteBvItem(it.id);
+        }
+        await fetchGroups();
+      },
+    });
+  };
+
+  const handleBulkDelete = () => {
     if (approvalLocked) {
       toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
       return;
     }
     if (checkedIds.length === 0) return;
-    if (!window.confirm(`Yakin ingin menghapus ${checkedIds.length} item secara permanen?`)) return;
-    
-    toast.promise(deleteBulk(checkedIds), {
-      loading: 'Menghapus item terpilih...',
-      success: 'Berhasil menghapus item terpilih!',
-      error: 'Gagal menghapus item.'
-    }).then(() => {
-      setCheckedIds([]);
-      fetchGroups();
-    }).catch((err) => {
-      console.error(err);
+    const targetIds = [...checkedIds];
+    setCheckedIds([]);
+
+    scheduleDelete({
+      itemIds: targetIds,
+      title: `${targetIds.length} item pekerjaan dihapus`,
+      onExecute: async () => {
+        await deleteBulk(targetIds);
+        await fetchGroups();
+      },
     });
   };
 
@@ -2025,7 +2046,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                     <Plus size={14} /> Sub
                   </button>
                 )}
-                <button type="button" className={styles.btnDanger} disabled={approvalLocked} onClick={() => deleteBvItem(it.id).catch((err) => toast.error(err.message || 'Gagal menghapus item BV.'))} title="Hapus">
+                <button type="button" className={styles.btnDanger} disabled={approvalLocked} onClick={() => handleDeleteSingle(it)} title="Hapus">
                   <Trash2 size={14} />
                 </button>
               </div>
@@ -2064,7 +2085,12 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     });
   };
 
-  const categoryFilteredBvItems = filterBvByCategory(bvItems, selectedFilterCategory);
+  const activeBvItems = React.useMemo(() => {
+    if (!pendingIds || pendingIds.size === 0) return bvItems;
+    return bvItems.filter((item) => !pendingIds.has(item.id));
+  }, [bvItems, pendingIds]);
+
+  const categoryFilteredBvItems = filterBvByCategory(activeBvItems, selectedFilterCategory);
   const filteredBvItems = activeSubCategoryId
     ? filterItemTreeBySubCategory(categoryFilteredBvItems, activeSubCategoryId)
     : categoryFilteredBvItems;
