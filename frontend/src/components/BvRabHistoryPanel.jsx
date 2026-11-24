@@ -77,13 +77,32 @@ export default function BvRabHistoryPanel({ projectId, module, open, onClose, on
   }, [open, refresh, onClose]);
 
   const handleUndo = async (entry) => {
-    if (!window.confirm(`Batalkan perubahan terakhir pada “${entry.itemName || 'item'}”?`)) return;
+    const isDelete = entry.action === 'DELETE' || entry.action === 'BULK_DELETE';
+    const isGroup = entry.entityType === 'RAB_GROUP';
+    const isBulk = entry.action === 'BULK_DELETE' || (Array.isArray(entry.beforeData?.items) && entry.beforeData.items.length > 1);
+    const count = entry.beforeData?.items?.length || 1;
+    const confirmMsg = isDelete
+      ? isGroup
+        ? `Pulihkan kembali group “${entry.itemName || 'pekerjaan'}” beserta seluruh isinya ke proyek?`
+        : isBulk
+          ? `Pulihkan kembali ${count} item pekerjaan (“${entry.itemName || 'pekerjaan'}”) ke proyek?`
+          : `Pulihkan kembali item “${entry.itemName || 'pekerjaan'}” ke proyek?`
+      : `Batalkan perubahan terakhir pada “${entry.itemName || 'item'}”?`;
+    if (!window.confirm(confirmMsg)) return;
     try {
       await undo(entry.id);
       await onUndone?.();
-      toast.success('Perubahan berhasil dibatalkan.');
+      toast.success(
+        isDelete
+          ? isGroup
+            ? `Group “${entry.itemName || 'pekerjaan'}” beserta isinya berhasil dipulihkan.`
+            : isBulk
+              ? `Berhasil memulihkan ${count} item pekerjaan.`
+              : `Item “${entry.itemName || 'pekerjaan'}” berhasil dipulihkan.`
+          : 'Perubahan berhasil dibatalkan.'
+      );
     } catch (undoError) {
-      toast.error(undoError.message || 'Gagal membatalkan perubahan.');
+      toast.error(undoError.message || (isDelete ? 'Gagal memulihkan item/group.' : 'Gagal membatalkan perubahan.'));
     }
   };
 
@@ -118,41 +137,105 @@ export default function BvRabHistoryPanel({ projectId, module, open, onClose, on
           ) : entries.length === 0 ? (
             <div className={styles.historyState}>Belum ada perubahan yang tercatat.</div>
           ) : entries.map((entry) => {
+            const isDelete = entry.action === 'DELETE' || entry.action === 'BULK_DELETE';
+            const isGroup = entry.entityType === 'RAB_GROUP';
+            const isBulk = entry.action === 'BULK_DELETE' || (Array.isArray(entry.beforeData?.items) && entry.beforeData.items.length > 1);
+            const count = entry.beforeData?.items?.length || 1;
+            const isOwnerOrAdmin = user?.role === 'OWNER' || user?.role === 'ADMIN';
+            const isActor = entry.actorId && entry.actorId === userId;
             const canUndo = entry.status === 'APPLIED'
               && entry.action !== 'UNDO'
-              && latestAppliedByItem.get(`${entry.entityType}:${entry.entityId}`) === entry.id
-              && entry.actorId
-              && entry.actorId === userId;
+              && entry.action !== 'RESTORE'
+              && (
+                isDelete
+                  ? (isActor || isOwnerOrAdmin)
+                  : (latestAppliedByItem.get(`${entry.entityType}:${entry.entityId}`) === entry.id && (isActor || isOwnerOrAdmin))
+              );
+
             return (
               <article key={entry.id} className={styles.historyEntry}>
                 <div className={styles.historyEntryTop}>
                   <div className={styles.historyEntryTitle}>
-                    <span className={`${styles.historyDot} ${entry.status === 'UNDONE' ? styles.historyDotUndone : ''}`} />
-                    <strong>{entry.itemName || 'Item tanpa nama'}</strong>
+                    <span className={`${styles.historyDot} ${isDelete ? styles.historyDotDelete : entry.status === 'UNDONE' ? styles.historyDotUndone : ''}`} />
+                    <strong style={isDelete ? { color: '#f87171' } : {}}>{entry.itemName || 'Item tanpa nama'}</strong>
                   </div>
-                  <span className={styles.historyModuleTag}>{entry.entityType === 'BV_ITEM' ? 'BV' : 'RAB'}</span>
+                  <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
+                    <span className={styles.historyModuleTag}>
+                      {entry.entityType === 'BV_ITEM' ? 'BV' : entry.entityType === 'RAB_ITEM' ? 'RAB' : 'GRUP'}
+                    </span>
+                    {isDelete && (
+                      <span style={{ fontSize: '9px', padding: '1px 5px', borderRadius: '4px', background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.35)', fontWeight: 700, letterSpacing: '0.04em' }}>
+                        DIHAPUS
+                      </span>
+                    )}
+                    {entry.action === 'RESTORE' && (
+                      <span style={{ fontSize: '9px', padding: '1px 5px', borderRadius: '4px', background: 'rgba(34, 197, 94, 0.15)', color: '#22c55e', border: '1px solid rgba(34, 197, 94, 0.35)', fontWeight: 700, letterSpacing: '0.04em' }}>
+                        DIPULIHKAN
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className={styles.historyMeta}>
                   <span>{entry.actorName || 'Pengguna'}</span><span>·</span><span>{formatDate(entry.createdAt)}</span>
                 </div>
-                <div className={styles.historyChanges}>
-                  {(entry.changes || []).map((change) => (
-                    <div className={styles.historyChange} key={change.field}>
-                      <span>{FIELD_LABELS[change.field] || change.field}</span>
-                      <div><del>{formatValue(change.field, change.before)}</del><b>→</b><strong>{formatValue(change.field, change.after)}</strong></div>
+                {isDelete ? (
+                  <div className={styles.historyChanges}>
+                    <div className={styles.historyChange}>
+                      <span>Rincian Item</span>
+                      <div style={{ fontSize: '11.5px', color: '#cbd5e1' }}>
+                        {isGroup ? (
+                          <>
+                            <strong>{entry.beforeData?.groups?.length || 1} group pekerjaan</strong>
+                            {entry.beforeData?.bvItems?.length > 0 && ` · ${entry.beforeData.bvItems.length} item BV`}
+                            {entry.beforeData?.rabItems?.length > 0 && ` · ${entry.beforeData.rabItems.length} item RAB`}
+                            {' '}(seluruh grup dan item di dalamnya dipulihkan serentak)
+                          </>
+                        ) : isBulk ? (
+                          <>
+                            <strong>{count} item pekerjaan</strong> (struktur induk & sub-pekerjaan dipulihkan serentak)
+                          </>
+                        ) : entry.entityType === 'BV_ITEM' ? (
+                          <>
+                            Volume: <strong>{entry.beforeData?.items?.[0]?.totalVolume || entry.beforeData?.totalVolume || '0'} {entry.beforeData?.items?.[0]?.paymentUnit || entry.beforeData?.paymentUnit || ''}</strong>
+                            {((entry.beforeData?.items?.[0]?.breakdowns || entry.beforeData?.breakdowns)?.length > 0) && ` · ${(entry.beforeData?.items?.[0]?.breakdowns || entry.beforeData?.breakdowns).length} rincian breakdown`}
+                          </>
+                        ) : (
+                          <>
+                            Volume: <strong>{entry.beforeData?.items?.[0]?.volume || entry.beforeData?.volume || '0'}</strong>
+                            {(entry.beforeData?.items?.[0]?.rapTotalPrice || entry.beforeData?.rapTotalPrice) && ` · Rp ${Number(entry.beforeData?.items?.[0]?.rapTotalPrice || entry.beforeData?.rapTotalPrice).toLocaleString('id-ID')}`}
+                            {((entry.beforeData?.items?.[0]?.components || entry.beforeData?.components)?.length > 0) && ` · ${(entry.beforeData?.items?.[0]?.components || entry.beforeData?.components).length} komponen`}
+                          </>
+                        )}
+                      </div>
                     </div>
-                  ))}
-                </div>
+                  </div>
+                ) : (
+                  <div className={styles.historyChanges}>
+                    {(entry.changes || []).map((change) => (
+                      <div className={styles.historyChange} key={change.field}>
+                        <span>{FIELD_LABELS[change.field] || change.field}</span>
+                        <div><del>{formatValue(change.field, change.before)}</del><b>→</b><strong>{formatValue(change.field, change.after)}</strong></div>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {entry.status === 'UNDONE' ? (
-                  <span className={styles.historyUndoneLabel}>Dibatalkan{entry.undoneByName ? ` oleh ${entry.undoneByName}` : ''}</span>
+                  <span className={styles.historyUndoneLabel}>
+                    {isDelete ? 'Telah dipulihkan kembali' : 'Dibatalkan'}{entry.undoneByName ? ` oleh ${entry.undoneByName}` : ''}
+                  </span>
                 ) : canUndo ? (
-                  <button type="button" className={styles.historyUndo} onClick={() => handleUndo(entry)}>
-                    <Undo2 size={14} /> Batalkan perubahan ini
+                  <button
+                    type="button"
+                    className={styles.historyUndo}
+                    style={isDelete ? { borderColor: '#22c55e', color: '#22c55e', background: 'rgba(34, 197, 94, 0.12)' } : {}}
+                    onClick={() => handleUndo(entry)}
+                  >
+                    <Undo2 size={14} /> {isDelete ? (isGroup ? 'Pulihkan group ini (Restore)' : isBulk ? `Pulihkan ${count} item ini (Restore)` : 'Pulihkan item ini (Restore)') : 'Batalkan perubahan ini'}
                   </button>
-                ) : entry.action === 'UNDO' ? (
-                  <span className={styles.historyUndoneLabel}>Catatan pembatalan perubahan</span>
+                ) : entry.action === 'UNDO' || entry.action === 'RESTORE' ? (
+                  <span className={styles.historyUndoneLabel}>Catatan riwayat pemulihan</span>
                 ) : entry.status === 'APPLIED' ? (
-                  <span className={styles.historyUndoneLabel}>Undo tersedia untuk perubahan terakhir oleh pembuatnya</span>
+                  <span className={styles.historyUndoneLabel}>Undo tersedia untuk pembuat atau Admin</span>
                 ) : null}
               </article>
             );

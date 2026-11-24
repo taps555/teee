@@ -5,6 +5,7 @@ import { Toaster } from 'react-hot-toast';
 // --- Komponen Autentikasi (dimuat langsung: gerbang utama) ---
 import { useAuth } from "./hooks/useAuth";
 import { AccessProvider, PageGuard } from "./contexts/AccessContext";
+import ErrorBoundary from "./components/ErrorBoundary";
 import AuthPage from "./pages/AuthPage";
 import "./styles/Auth.css";
 
@@ -158,8 +159,9 @@ function App() {
 
         {/* Konten Utama berdasarkan tab yang aktif */}
         <main className="flex-1 h-screen overflow-y-auto relative w-full">
-          <PageGuard tab={activeTab}>
-          <Suspense fallback={<RouteLoader />}>
+          <ErrorBoundary>
+            <PageGuard tab={activeTab}>
+            <Suspense fallback={<RouteLoader />}>
             {activeTab === "dashboard" && (
               <Dashboard
                 onCreateBv={(projectId) => {
@@ -247,6 +249,7 @@ function App() {
             {activeTab === "settings" && <SettingsPage currentUser={user} onUserUpdated={updateUser} />}
           </Suspense>
           </PageGuard>
+          </ErrorBoundary>
         </main>
       </div>
     </NavContext.Provider>

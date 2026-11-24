@@ -5,6 +5,7 @@ const { verifyToken } = require("../../middleware/auth");
 const { redactSellingFields, validateJobTypeForProject, buildWorkCategoryItemWhere } = require("../../services/bvCalculationService");
 const { assertProjectEditable } = require("../../services/bvRabApprovalService");
 const { normalizeOhDefinitions } = require("../../services/rabOhService");
+const { recordDelete, collectBvSubtreeIds } = require("../../services/bvRabAuditService");
 const router = express.Router();
 
 const redactSellingResponse = (req, res, next) => {
@@ -98,7 +99,8 @@ router.post("/projects/:projectId/rab-groups", protectRapWrite, async (req, res)
 router.get("/projects/:projectId/rab-groups", async (req, res) => {
   try {
     const { projectId } = req.params;
-    const { discipline, workCategoryId } = req.query;
+    const { discipline, workCategoryId, module: moduleParam } = req.query;
+    const isRabView = (moduleParam || "").toUpperCase() === "RAB";
     const project = await prisma.project.findUnique({
       where: { id: projectId },
       select: { ohDefinitions: true },
@@ -121,6 +123,7 @@ router.get("/projects/:projectId/rab-groups", async (req, res) => {
     const groups = await prisma.rabGroup.findMany({
       where: { projectId },
       include: {
+        _count: { select: { bvItems: true } },
         items: {
           where: itemWhere,
           // Tie-breaker wajib: banyak baris punya `order` kembar (data lama),
@@ -139,6 +142,7 @@ router.get("/projects/:projectId/rab-groups", async (req, res) => {
     });
     const byId = new Map(groups.map((g) => [g.id, {
       ...g,
+      bvCount: g._count?.bvItems || 0,
       items: (g.items || []).map((item) => ({ ...item, ohDefinitions })),
       children: [],
     }]));
@@ -150,6 +154,28 @@ router.get("/projects/:projectId/rab-groups", async (req, res) => {
         roots.push(g);
       }
     }
+
+    if (isRabView) {
+      function hasRabItems(node) {
+        if ((node.items || []).length > 0) return true;
+        return (node.children || []).some(hasRabItems);
+      }
+      function hasBvItems(node) {
+        if ((node.bvCount || 0) > 0) return true;
+        return (node.children || []).some(hasBvItems);
+      }
+      function prune(node) {
+        const validChildren = (node.children || []).map(prune).filter(Boolean);
+        node.children = validChildren;
+        if (hasRabItems(node)) return node;
+        // Jika tidak ada item RAB sama sekali tapi memiliki item BV, sembunyikan dari view RAB
+        if (hasBvItems(node)) return null;
+        // Jika murni grup kosong yang dibuat di RAB (bvCount 0), tetap tampilkan
+        return node;
+      }
+      return res.json(roots.map(prune).filter(Boolean));
+    }
+
     res.json(roots);
   } catch (error) {
     console.error("Error List RabGroup:", error);
@@ -211,6 +237,7 @@ router.put("/rab-groups/:id", protectRapWrite, async (req, res) => {
 router.delete("/rab-groups/:id", protectRapWrite, async (req, res) => {
   try {
     const { id } = req.params;
+    const moduleParam = (req.query.module || "").toUpperCase();
 
     const group = await prisma.rabGroup.findUnique({ where: { id } });
     if (!group)
@@ -218,42 +245,183 @@ router.delete("/rab-groups/:id", protectRapWrite, async (req, res) => {
 
     await assertProjectEditable(prisma, group.projectId);
 
-    async function collectGroupIds(groupId) {
-      const children = await prisma.rabGroup.findMany({
-        where: { parentId: groupId },
-        select: { id: true },
-      });
-      let ids = [groupId];
-      for (const c of children) {
-        ids = ids.concat(await collectGroupIds(c.id));
+    async function collectGroupHierarchy(rootGroupId) {
+      const root = await prisma.rabGroup.findUnique({ where: { id: rootGroupId } });
+      if (!root) return [];
+      const list = [root];
+      const visited = new Set([rootGroupId]);
+      let frontier = [rootGroupId];
+      while (frontier.length > 0) {
+        const children = await prisma.rabGroup.findMany({
+          where: { parentId: { in: frontier } },
+          orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+        });
+        const nextFrontier = [];
+        for (const c of children) {
+          if (!visited.has(c.id)) {
+            visited.add(c.id);
+            nextFrontier.push(c.id);
+            list.push(c);
+          }
+        }
+        frontier = nextFrontier;
       }
-      return ids;
+      return list;
     }
 
-    const allGroupIds = await collectGroupIds(id);
+    const allGroups = await collectGroupHierarchy(id);
+    const allGroupIds = allGroups.map((g) => g.id);
+
+    // KASUS 1: Hapus dari RAB (module = 'RAB')
+    // Aturan: Hanya hapus item RAB dan lepas tautan (unlink) item BV ke RAB.
+    // JANGAN hapus BvItem dan JANGAN hapus RabGroup jika masih terdapat BV item di dalamnya!
+    if (moduleParam === "RAB") {
+      const fullRabItems = await prisma.rabItem.findMany({
+        where: { groupId: { in: allGroupIds } },
+        include: { components: true, bvItem: { select: { id: true } } },
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+      });
+      const rabItemsWithBv = fullRabItems.map((it) => ({
+        ...it,
+        linkedBvItemId: it.bvItem?.id || null,
+      }));
+      const allRabItemIds = fullRabItems.map((it) => it.id);
+
+      const allBvCount = await prisma.bvItem.count({
+        where: {
+          OR: [
+            { groupId: { in: allGroupIds } },
+            { linkedGroupId: { in: allGroupIds } },
+          ],
+        },
+      });
+
+      const result = await prisma.$transaction(async (tx) => {
+        // 1. Simpan riwayat audit sebelum item RAB dihapus / di-unlink
+        await recordDelete(tx, {
+          entityType: "RAB_GROUP",
+          entityId: group.id,
+          projectId: group.projectId,
+          itemName: `Group "${group.name}"`,
+          beforeData: {
+            groups: allGroups,
+            bvItems: [],
+            rabItems: rabItemsWithBv,
+          },
+          req,
+        });
+
+        // 2. Lepaskan tautan (unlink) BvItem yang terhubung ke RabItem dalam grup ini
+        if (allRabItemIds.length > 0) {
+          await tx.bvItem.updateMany({
+            where: { linkedRabItemId: { in: allRabItemIds } },
+            data: { linkedRabItemId: null },
+          });
+        }
+
+        // Lepas linkedGroupId (jika ada sub-group header otomatis)
+        await tx.bvItem.updateMany({
+          where: { linkedGroupId: { in: allGroupIds } },
+          data: { linkedGroupId: null },
+        });
+
+        // 3. Hapus item RAB
+        await tx.rabItem.deleteMany({ where: { groupId: { in: allGroupIds } } });
+
+        // 4. Jika grup ini TIDAK memiliki BV item sama sekali (misal grup murni dibuat di RAB),
+        //    maka grup bisa dihapus permanen dari DB.
+        //    Namun jika grup masih dipakai oleh BV item, JANGAN hapus RabGroup agar BV tetap aman!
+        if (allBvCount === 0) {
+          await tx.rabGroup.delete({ where: { id } });
+        }
+
+        return { rabCount: fullRabItems.length, bvCount: 0 };
+      });
+
+      return res.json({
+        message: `Group berhasil dihapus dari RAB (${result.rabCount} item RAB dihapus/di-unlink). Data BV tetap aman.`,
+        data: result,
+      });
+    }
+
+    // KASUS 2: Hapus dari BV (module = 'BV' atau default)
+    const linkedBvCount = await prisma.bvItem.count({
+      where: {
+        groupId: { in: allGroupIds },
+        linkedRabItemId: { not: null },
+      },
+    });
+    if (linkedBvCount > 0) {
+      return res.status(409).json({
+        error: `Grup ini tidak dapat dihapus karena masih terdapat ${linkedBvCount} item BV didalamnya yang terhubung ke RAB. Unlink item terlebih dahulu.`,
+      });
+    }
+
+    const initialBvItems = await prisma.bvItem.findMany({
+      where: {
+        OR: [
+          { groupId: { in: allGroupIds } },
+          { linkedGroupId: { in: allGroupIds } },
+        ],
+      },
+      select: { id: true },
+    });
+    const bvSubtreeIds = await collectBvSubtreeIds(prisma, initialBvItems.map((it) => it.id));
+    const fullBvItems = await prisma.bvItem.findMany({
+      where: { id: { in: bvSubtreeIds } },
+      include: { breakdowns: true },
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+    });
+
+    const fullRabItems = await prisma.rabItem.findMany({
+      where: { groupId: { in: allGroupIds } },
+      include: { components: true, bvItem: { select: { id: true } } },
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+    });
+    const rabItemsWithBv = fullRabItems.map((it) => ({
+      ...it,
+      linkedBvItemId: it.bvItem?.id || null,
+    }));
+    const allRabItemIds = fullRabItems.map((it) => it.id);
 
     const result = await prisma.$transaction(async (tx) => {
-      const rabCount = await tx.rabItem.count({
-        where: { groupId: { in: allGroupIds } },
-      });
-      const bvCount = await tx.bvItem.count({
-        where: { groupId: { in: allGroupIds } },
+      // 1. Simpan riwayat audit sebelum grup & isinya dihapus
+      await recordDelete(tx, {
+        entityType: "RAB_GROUP",
+        entityId: group.id,
+        projectId: group.projectId,
+        itemName: `Group "${group.name}"`,
+        beforeData: {
+          groups: allGroups,
+          bvItems: fullBvItems,
+          rabItems: rabItemsWithBv,
+        },
+        req,
       });
 
-      // FIX: Saat group di RAB dihapus, JANGAN hapus BvItem.
-      // Cukup lepaskan ikatan (unlinked) agar data BackUp Volume tetap aman.
-      await tx.bvItem.updateMany({
-        where: { groupId: { in: allGroupIds } },
-        data: { groupId: null, linkedRabItemId: null },
-      });
+      // 2. Hapus BvItem di dalam grup dan turunannya (bukan cuma di-unlink)
+      //    agar tidak muncul menjadi "BV Tanpa Group". Data tetap aman di riwayat.
+      if (bvSubtreeIds.length > 0) {
+        await tx.bvItem.deleteMany({
+          where: { id: { in: bvSubtreeIds } },
+        });
+      }
 
-      // hapus RabItem (RabItemComponent ikut cascade otomatis)
+      // Lepaskan tautan linkedRabItemId pada BvItem lain (jika ada) yang terhubung ke RabItem di grup ini
+      if (allRabItemIds.length > 0) {
+        await tx.bvItem.updateMany({
+          where: { linkedRabItemId: { in: allRabItemIds } },
+          data: { linkedRabItemId: null },
+        });
+      }
+
+      // 3. Hapus RabItem (RabItemComponent ikut cascade otomatis)
       await tx.rabItem.deleteMany({ where: { groupId: { in: allGroupIds } } });
 
-      // hapus group (sub-group ikut cascade otomatis krn onDelete: Cascade di parentId)
+      // 4. Hapus group (sub-group ikut cascade otomatis krn onDelete: Cascade di parentId)
       await tx.rabGroup.delete({ where: { id } });
 
-      return { rabCount, bvCount };
+      return { rabCount: fullRabItems.length, bvCount: fullBvItems.length };
     });
 
     res.json({
@@ -578,21 +746,32 @@ router.post("/rab-groups/:id/clone", protectRapWrite, async (req, res) => {
 router.get("/rab-groups/:id/delete-preview", async (req, res) => {
   try {
     const { id } = req.params;
+    const moduleParam = (req.query.module || "").toUpperCase();
 
     const group = await prisma.rabGroup.findUnique({ where: { id } });
     if (!group)
       return res.status(404).json({ error: "Group tidak ditemukan." });
 
-    async function collectGroupIds(groupId) {
-      const children = await prisma.rabGroup.findMany({
-        where: { parentId: groupId },
-        select: { id: true },
-      });
-      let ids = [groupId];
-      for (const c of children) {
-        ids = ids.concat(await collectGroupIds(c.id));
+    async function collectGroupIds(rootGroupId) {
+      const list = [rootGroupId];
+      const visited = new Set([rootGroupId]);
+      let frontier = [rootGroupId];
+      while (frontier.length > 0) {
+        const children = await prisma.rabGroup.findMany({
+          where: { parentId: { in: frontier } },
+          select: { id: true },
+        });
+        const nextFrontier = [];
+        for (const c of children) {
+          if (!visited.has(c.id)) {
+            visited.add(c.id);
+            nextFrontier.push(c.id);
+            list.push(c.id);
+          }
+        }
+        frontier = nextFrontier;
       }
-      return ids;
+      return list;
     }
 
     const allGroupIds = await collectGroupIds(id);
@@ -601,7 +780,7 @@ router.get("/rab-groups/:id/delete-preview", async (req, res) => {
     const rabCount = await prisma.rabItem.count({
       where: { groupId: { in: allGroupIds } },
     });
-    const bvCount = await prisma.bvItem.count({
+    const bvCount = moduleParam === "RAB" ? 0 : await prisma.bvItem.count({
       where: { groupId: { in: allGroupIds } },
     });
 

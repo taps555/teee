@@ -8,10 +8,11 @@ const authHeaders = () => {
 
 export const groupService = {
   // Ambil tree group untuk project tertentu
-  getByProjectId: (projectId, discipline = '', workCategoryId = null) => {
+  getByProjectId: (projectId, discipline = '', workCategoryId = null, module = '') => {
     const params = new URLSearchParams();
     if (workCategoryId) params.set('workCategoryId', workCategoryId);
     else if (discipline) params.set('discipline', discipline);
+    if (module) params.set('module', module);
     const query = params.toString();
     return fetchAPI(`/projects/${projectId}/rab-groups${query ? `?${query}` : ''}`, { headers: authHeaders() });
   },
@@ -33,10 +34,14 @@ export const groupService = {
     }),
 
   // Preview hapus Group
-  deletePreview: (id) =>
-    fetchAPI(`/rab-groups/${id}/delete-preview`, { headers: authHeaders() }),
+  deletePreview: (id, module = '') => {
+    const query = module ? `?module=${encodeURIComponent(module)}` : '';
+    return fetchAPI(`/rab-groups/${id}/delete-preview${query}`, { headers: authHeaders() });
+  },
 
   // Hapus Group
-  delete: (id) =>
-    fetchAPI(`/rab-groups/${id}`, { method: 'DELETE', headers: authHeaders() }),
+  delete: (id, module = '') => {
+    const query = module ? `?module=${encodeURIComponent(module)}` : '';
+    return fetchAPI(`/rab-groups/${id}${query}`, { method: 'DELETE', headers: authHeaders() });
+  },
 };

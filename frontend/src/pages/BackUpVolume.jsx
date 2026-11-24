@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ProjectSelector from '../components/ProjectSelector';
 import styles from '../styles/BackUpVolume.module.css';
 import Header from '../components/Header';
@@ -20,6 +20,7 @@ import { countItemsBySubCategory, filterItemTreeBySubCategory } from '../utils/w
 import { Pencil, Trash2, Plus, RefreshCw, Download, Eye, ChevronDown, History, Copy } from 'lucide-react';
 import BvRabHistoryPanel from '../components/BvRabHistoryPanel';
 import BvRabApprovalBar from '../components/BvRabApprovalBar';
+import { useUndoAction } from '../hooks/useUndoAction';
 import toast from 'react-hot-toast';
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV'];
@@ -904,6 +905,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   }, [activeFilter, activeSubCategoryId, selectedProjectId]);
 
   const { bvItems, loading: loadingBv, refresh, deleteBvItem, deleteBulk, linkToRab, linkToRabBulk, syncBvItem, syncBulk, cloneBulk, reorderItems, reorderGroups, cloneGroup } = useBvItems(selectedProjectId);
+  const { pendingIds, scheduleDelete } = useUndoAction();
 
   const [groups, setGroups] = useState([]);
   // Flat semua group (root + sub-group nested) — tree dari API tidak bisa
@@ -1038,7 +1040,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
       const requestProjectId = selectedProjectId;
       setLoadingGroups(true);
       try {
-        const res = await groupService.getByProjectId(requestProjectId);
+        const res = await groupService.getByProjectId(requestProjectId, '', null, 'BV');
         // Abaikan respons jika proyek sudah berganti saat request berjalan.
         if (projectRef.current !== requestProjectId) return;
         setGroups(Array.isArray(res) ? res : []);
@@ -1106,28 +1108,98 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     setIsGroupModalOpen(true);
   };
 
-  const handleDeleteGroup = async (groupId) => {
-      if (approvalLocked) {
-        toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
-        return;
+  // Kumpulan ID group/sub-group yang memiliki baris terhubung ke RAB (langsung atau via turunannya)
+  const linkedGroupIds = React.useMemo(() => {
+    const directGroupIds = new Set();
+    const walkItems = (list) => {
+      for (const it of list || []) {
+        if (!it) continue;
+        const isLinked = Boolean(it.linkedRabItemId) || it.linkStatus === 'SUDAH_DILINK' || it.linkStatus === 'BELUM_SINKRON';
+        if (isLinked) {
+          if (it.groupId) directGroupIds.add(it.groupId);
+          if (it.linkedGroupId) directGroupIds.add(it.linkedGroupId);
+        }
+        if (it.children?.length) walkItems(it.children);
       }
-      try {
-      const preview = await groupService.deletePreview(groupId);
+    };
+    walkItems(bvItems);
+
+    const parentMap = new Map();
+    for (const g of flatGroups || []) {
+      if (g?.id) parentMap.set(g.id, g.parentId || null);
+    }
+
+    const allLinkedGroupIds = new Set(directGroupIds);
+    for (const gid of directGroupIds) {
+      let cur = gid;
+      while (cur && parentMap.has(cur)) {
+        const pId = parentMap.get(cur);
+        if (pId && !allLinkedGroupIds.has(pId)) {
+          allLinkedGroupIds.add(pId);
+          cur = pId;
+        } else {
+          break;
+        }
+      }
+    }
+    return allLinkedGroupIds;
+  }, [bvItems, flatGroups]);
+
+  const groupHasLinkedItems = useCallback((groupId) => {
+    if (!groupId || groupId === 'none') return false;
+    return linkedGroupIds.has(groupId);
+  }, [linkedGroupIds]);
+
+  function isItemOrChildrenLinked(it) {
+    if (!it) return false;
+    const isDirectLinked = it.linkStatus === 'SUDAH_DILINK' || it.linkStatus === 'BELUM_SINKRON' || Boolean(it.linkedRabItemId);
+    if (isDirectLinked) return true;
+    if (Array.isArray(it.children) && it.children.length > 0) {
+      return it.children.some(isItemOrChildrenLinked);
+    }
+    return false;
+  }
+
+  const handleDeleteGroup = async (groupId) => {
+    if (approvalLocked) {
+      toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
+      return;
+    }
+    if (groupHasLinkedItems(groupId)) {
+      toast.error('Grup tidak dapat dihapus karena masih ada item didalamnya yang terhubung ke RAB. Unlink item terlebih dahulu.');
+      return;
+    }
+    try {
+      const preview = await groupService.deletePreview(groupId, 'BV');
+      const groupObj = (flatGroups || []).find((g) => g?.id === groupId) || (groups || []).find((g) => g?.id === groupId);
+      const groupName = groupObj?.name || 'Group';
       const msg = `Group ini beserta ${preview.subGroupCount} sub-group, ${preview.bvCount} item BV, dan ${preview.rabCount} item RAB di dalamnya akan terhapus. Lanjutkan?`;
       if (!window.confirm(msg)) return;
-      
-      toast.promise(groupService.delete(groupId), {
-        loading: 'Menghapus group...',
-        success: 'Berhasil menghapus group!',
-        error: 'Gagal menghapus group.'
-      }).then(() => {
-        fetchGroups();
-        refresh();
-      }).catch(err => {
-        console.error(err);
+
+      const allBvItemIdsInGroup = [];
+      const collectBvIds = (items) => {
+        for (const it of items || []) {
+          if (!it) continue;
+          if (it.groupId === groupId || it.linkedGroupId === groupId) {
+            allBvItemIdsInGroup.push(it.id);
+          }
+          if (it.children?.length) collectBvIds(it.children);
+        }
+      };
+      collectBvIds(bvItems);
+      const allItemIdsToHide = [groupId, ...allBvItemIdsInGroup];
+
+      scheduleDelete({
+        itemIds: allItemIdsToHide,
+        title: `Group "${groupName}" dihapus`,
+        onExecute: async () => {
+          await groupService.delete(groupId, 'BV');
+          await fetchGroups();
+          await refresh();
+        },
       });
     } catch (err) {
-      toast.error(err.message);
+      toast.error(err.message || 'Gagal menghapus group.');
     }
   };
 
@@ -1199,23 +1271,63 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     }
   };
 
-  const handleBulkDelete = async () => {
+  const handleDeleteSingle = (it) => {
+    if (approvalLocked) {
+      toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
+      return;
+    }
+    if (isItemOrChildrenLinked(it)) {
+      toast.error('Item BV masih terhubung ke RAB. Unlink terlebih dahulu sebelum menghapus.');
+      return;
+    }
+    const treeIds = getAllIdsFromTable([it]);
+    scheduleDelete({
+      itemIds: treeIds,
+      title: `Item "${it.name || it.keterangan || 'Pekerjaan'}" dihapus`,
+      onExecute: async () => {
+        if (treeIds.length > 1) {
+          await deleteBulk(treeIds);
+        } else {
+          await deleteBvItem(it.id);
+        }
+        await fetchGroups();
+      },
+    });
+  };
+
+  const handleBulkDelete = () => {
     if (approvalLocked) {
       toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
       return;
     }
     if (checkedIds.length === 0) return;
-    if (!window.confirm(`Yakin ingin menghapus ${checkedIds.length} item secara permanen?`)) return;
-    
-    toast.promise(deleteBulk(checkedIds), {
-      loading: 'Menghapus item terpilih...',
-      success: 'Berhasil menghapus item terpilih!',
-      error: 'Gagal menghapus item.'
-    }).then(() => {
-      setCheckedIds([]);
-      fetchGroups();
-    }).catch((err) => {
-      console.error(err);
+    const targetIds = [...checkedIds];
+
+    const allItemsMap = new Map();
+    const collectAll = (items) => {
+      for (const i of items || []) {
+        if (!i) continue;
+        allItemsMap.set(i.id, i);
+        if (i.children?.length) collectAll(i.children);
+      }
+    };
+    collectAll(bvItems);
+
+    const linkedCount = targetIds.filter((id) => isItemOrChildrenLinked(allItemsMap.get(id))).length;
+    if (linkedCount > 0) {
+      toast.error(`${linkedCount} item terpilih masih terhubung ke RAB. Unlink terlebih dahulu sebelum menghapus.`);
+      return;
+    }
+
+    setCheckedIds([]);
+
+    scheduleDelete({
+      itemIds: targetIds,
+      title: `${targetIds.length} item pekerjaan dihapus`,
+      onExecute: async () => {
+        await deleteBulk(targetIds);
+        await fetchGroups();
+      },
     });
   };
 
@@ -1933,7 +2045,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             <td>{subcategoryLabel}</td>
             <td>{it.paymentUnit || ''}</td>
             <td className="num">{it.isHeaderOnly ? '' : renderBvVolume(it.totalVolume)}</td>
-            <td className="left">{ketText}</td>
+            <td className={`${styles.left} left`} style={{ textAlign: 'left' }}>{ketText}</td>
 
             {hasSingleBreakdown ? (
               <>
@@ -2025,7 +2137,14 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                     <Plus size={14} /> Sub
                   </button>
                 )}
-                <button type="button" className={styles.btnDanger} disabled={approvalLocked} onClick={() => deleteBvItem(it.id).catch((err) => toast.error(err.message || 'Gagal menghapus item BV.'))} title="Hapus">
+                <button
+                  type="button"
+                  className={styles.btnDanger}
+                  disabled={approvalLocked || isItemOrChildrenLinked(it)}
+                  onClick={() => handleDeleteSingle(it)}
+                  title={isItemOrChildrenLinked(it) ? "Unlink terlebih dahulu dari RAB untuk menghapus item ini" : "Hapus"}
+                  style={isItemOrChildrenLinked(it) ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+                >
                   <Trash2 size={14} />
                 </button>
               </div>
@@ -2041,7 +2160,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                 <td></td>
                 <td></td>
                 <td colSpan={2}></td>
-                <td className="left">{b.keterangan || ''}</td>
+                <td className={`${styles.left} left`} style={{ textAlign: 'left' }}>{b.keterangan || ''}</td>
                 <td className="num">{b.isPChecked ? '☑ ' : ''}{renderBvNumber(b.panjang)}</td>
                 <td className="num">{b.isLChecked ? '☑ ' : ''}{renderBvNumber(b.lebar)}</td>
                 <td className="num">{b.isTChecked ? '☑ ' : ''}{renderBvNumber(b.tinggi)}</td>
@@ -2064,7 +2183,12 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     });
   };
 
-  const categoryFilteredBvItems = filterBvByCategory(bvItems, selectedFilterCategory);
+  const activeBvItems = React.useMemo(() => {
+    if (!pendingIds || pendingIds.size === 0) return bvItems;
+    return bvItems.filter((item) => !pendingIds.has(item.id));
+  }, [bvItems, pendingIds]);
+
+  const categoryFilteredBvItems = filterBvByCategory(activeBvItems, selectedFilterCategory);
   const filteredBvItems = activeSubCategoryId
     ? filterItemTreeBySubCategory(categoryFilteredBvItems, activeSubCategoryId)
     : categoryFilteredBvItems;
@@ -2168,6 +2292,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     ? [...sortedGroups, { id: 'none', name: 'BV Tanpa Group (Terlepas dari RAB)', children: [], order: Number.MAX_SAFE_INTEGER }]
     : sortedGroups;
   const visibleGroups = groupsWithDetachedBv.filter(g => {
+    if (pendingIds && pendingIds.has(g.id)) return false;
     if (activeFilter === ALL_CATEGORY_FILTER) return true;
     return bvByGroup[g.id]?.length > 0;
   });
@@ -2491,7 +2616,14 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                           <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleCloneGroup(g)} title="Duplikasi group beserta seluruh barisnya">
                             <Copy size={14} />
                           </button>
-                          <button type="button" className={[styles.btnSmall, styles.btnDanger].join(' ')} disabled={approvalLocked} onClick={() => handleDeleteGroup(g.id)} title="Hapus">
+                          <button
+                            type="button"
+                            className={[styles.btnSmall, styles.btnDanger].join(' ')}
+                            disabled={approvalLocked || linkedGroupIds.has(g.id)}
+                            onClick={() => handleDeleteGroup(g.id)}
+                            title={linkedGroupIds.has(g.id) ? "Grup tidak dapat dihapus karena ada item yang terhubung ke RAB" : "Hapus"}
+                            style={linkedGroupIds.has(g.id) ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+                          >
                             <Trash2 size={14} />
                           </button>
                         </>
@@ -2522,7 +2654,14 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                             <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenEditGroup(sg)} title="Edit">
                               <Pencil size={14} />
                             </button>
-                            <button type="button" className={styles.btnDanger} disabled={approvalLocked} onClick={() => handleDeleteGroup(sg.id)} title="Hapus">
+                            <button
+                              type="button"
+                              className={styles.btnDanger}
+                              disabled={approvalLocked || linkedGroupIds.has(sg.id)}
+                              onClick={() => handleDeleteGroup(sg.id)}
+                              title={linkedGroupIds.has(sg.id) ? "Sub-group tidak dapat dihapus karena ada item yang terhubung ke RAB" : "Hapus"}
+                              style={linkedGroupIds.has(sg.id) ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+                            >
                               <Trash2 size={14} />
                             </button>
                           </div>
@@ -2613,7 +2752,10 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
         module="BV"
         open={historyOpen && !approvalLocked}
         onClose={() => setHistoryOpen(false)}
-        onUndone={() => refresh()}
+        onUndone={async () => {
+          await fetchGroups();
+          await refresh();
+        }}
       />
 
       <GroupModal

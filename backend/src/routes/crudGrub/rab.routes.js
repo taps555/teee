@@ -8,7 +8,7 @@ const { verifyToken, authorizeRoles } = require("../../middleware/auth");
 const { attachSellingAccess } = require("../../middleware/moduleAccess");
 const { redactSellingFields, validateJobTypeForProject, buildWorkCategoryItemWhere, resolveRabSwitchJobClassification } = require("../../services/bvCalculationService");
 const { normalizeAhspOverhead } = require("../../services/ahspPricingService");
-const { recordChange } = require("../../services/bvRabAuditService");
+const { recordChange, recordDelete, recordBulkDelete, collectRabSubtreeIds } = require("../../services/bvRabAuditService");
 const { assertProjectEditable } = require("../../services/bvRabApprovalService");
 const { resolveOhBreakdown, calculateRabOh, normalizeOhDefinitions, alignOhComponents, DEFAULT_OH_DEFINITIONS } = require("../../services/rabOhService");
 const { findMasterMatch, propagatePriceToActiveRab } = require("../../services/priceItemPropagationService");
@@ -400,12 +400,46 @@ router.put("/rab-items/:id", async (req, res, next) => {
   }
 });
 /** DELETE /rab-items/:id */
-router.delete("/rab-items/:id", async (req, res) => {
+router.delete("/rab-items/:id", verifyToken, async (req, res) => {
   try {
-    const existing = await prisma.rabItem.findUnique({ where: { id: req.params.id }, select: { id: true, projectId: true } });
-    if (!existing) return res.status(404).json({ error: "Item RAB tidak ditemukan." });
-    await assertProjectEditable(prisma, existing.projectId);
-    await prisma.rabItem.delete({ where: { id: req.params.id } });
+    const fullItem = await prisma.rabItem.findUnique({
+      where: { id: req.params.id },
+      include: { components: true, bvItem: { select: { id: true } } },
+    });
+    if (!fullItem) return res.status(404).json({ error: "Item RAB tidak ditemukan." });
+    await assertProjectEditable(prisma, fullItem.projectId);
+
+    const subtreeIds = await collectRabSubtreeIds(prisma, [req.params.id]);
+    const allItems = await prisma.rabItem.findMany({
+      where: { id: { in: subtreeIds } },
+      include: { components: true, bvItem: { select: { id: true } } },
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+    });
+    const itemsWithBv = allItems.map((it) => ({
+      ...it,
+      linkedBvItemId: it.bvItem?.id || null,
+    }));
+
+    if (itemsWithBv.length > 1) {
+      await recordBulkDelete(prisma, {
+        entityType: "RAB_ITEM",
+        projectId: fullItem.projectId,
+        itemName: `${fullItem.name || "Item RAB"} (dan ${itemsWithBv.length - 1} sub-item)`,
+        items: itemsWithBv,
+        req,
+      });
+    } else {
+      await recordDelete(prisma, {
+        entityType: "RAB_ITEM",
+        entityId: fullItem.id,
+        projectId: fullItem.projectId,
+        itemName: fullItem.name,
+        beforeData: { items: itemsWithBv },
+        req,
+      });
+    }
+
+    await prisma.rabItem.deleteMany({ where: { id: { in: subtreeIds } } });
     res.json({ message: "Item RAB berhasil dihapus." });
   } catch (error) {
     if (error.code === "P2025") {
@@ -606,16 +640,30 @@ router.post(
           .json({ error: "Tidak ada ID yang dikirim untuk dihapus." });
       }
 
-      const existingItems = await prisma.rabItem.findMany({
-        where: { id: { in: ids } },
-        select: { id: true, projectId: true },
+      const subtreeIds = await collectRabSubtreeIds(prisma, ids);
+      const allItems = await prisma.rabItem.findMany({
+        where: { id: { in: subtreeIds } },
+        include: { components: true, bvItem: { select: { id: true } } },
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
       });
-      await assertRabItemsEditable(existingItems, ids);
+      await assertRabItemsEditable(allItems, subtreeIds);
 
-      // SAPU JAGAT DELETE: Prisma langsung menghapus semua ID yang ada di dalam array
+      const itemsWithBv = allItems.map((it) => ({
+        ...it,
+        linkedBvItemId: it.bvItem?.id || null,
+      }));
+
+      await recordBulkDelete(prisma, {
+        entityType: "RAB_ITEM",
+        projectId: itemsWithBv[0]?.projectId,
+        items: itemsWithBv,
+        req,
+      });
+
+      // SAPU JAGAT DELETE: Prisma langsung menghapus semua subtree
       const deleted = await prisma.rabItem.deleteMany({
         where: {
-          id: { in: ids },
+          id: { in: subtreeIds },
         },
       });
 

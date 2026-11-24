@@ -23,6 +23,7 @@ import Header from "../components/Header";
 import { useProjects } from "../hooks/useProjects";
 import { useRabGroups } from "../hooks/useRabGroups";
 import { useRabItems } from "../hooks/useRabItems";
+import { useUndoAction } from "../hooks/useUndoAction";
 import toast from "react-hot-toast";
 import { workCategoryService } from "../services/workCategoryService";
 import { priceItemService } from "../services/priceItemService";
@@ -209,6 +210,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
 
   const { rabGroups: groups, loadingGroups, errorGroups: fetchError, refreshGroups, createGroup, deleteGroup } = useRabGroups(projectId, activeDiscipline, activeWorkCategoryId);
   const { deleteRabItem, updateRabItem, deleteBulk, bulkPrice, bulkSwitchJob, switchJob, loading: loadingItems } = useRabItems(projectId);
+  const { pendingIds, scheduleDelete } = useUndoAction();
 
   // State untuk Tambah Group
   const [groupModal, setGroupModal] = useState(null);
@@ -259,7 +261,21 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   // Backend sudah memfilter berdasarkan kategori; tidak perlu filter lokal ganda.
   const filterGroupByDiscipline = (groupList, label) => groupList;
 
-  const categoryGroups = groups;
+  const filterGroupsExcludingPending = (groupList, pendingSet) => {
+    if (!pendingSet || pendingSet.size === 0) return groupList;
+    return (groupList || []).map((group) => {
+      const filteredItems = (group.items || []).filter((it) => !pendingSet.has(it.id));
+      const filteredChildren = filterGroupsExcludingPending(group.children, pendingSet);
+      return { ...group, items: filteredItems, children: filteredChildren };
+    });
+  };
+
+  const activeGroups = useMemo(
+    () => filterGroupsExcludingPending(groups, pendingIds),
+    [groups, pendingIds]
+  );
+
+  const categoryGroups = activeGroups;
   const subcategoryGroups = useMemo(
     () => (activeSubCategoryId
       ? filterGroupTreeBySubCategory(categoryGroups, activeSubCategoryId)
@@ -402,12 +418,28 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
       return;
     }
+    const groupObj = groups.find(g => g.id === id);
+    const groupName = groupObj?.name || 'Group';
     if (!window.confirm("Hapus group ini? Semua sub-group dan baris pekerjaan di dalamnya akan ikut terhapus.")) return;
-    toast.promise(deleteGroup(id), {
-      loading: 'Menghapus group...',
-      success: 'Group berhasil dihapus!',
-      error: 'Gagal menghapus group.'
-    }).catch(error => console.error(error));
+
+    const collectRabItemIds = (grp) => {
+      let ids = (grp?.items || []).map((i) => i.id);
+      for (const child of grp?.children || []) {
+        ids = ids.concat(collectRabItemIds(child));
+      }
+      return ids;
+    };
+    const relatedItemIds = groupObj ? collectRabItemIds(groupObj) : [];
+    const allIdsToHide = [id, ...relatedItemIds];
+
+    scheduleDelete({
+      itemIds: allIdsToHide,
+      title: `Group "${groupName}" dihapus`,
+      onExecute: async () => {
+        await deleteGroup(id);
+        await refreshGroups();
+      },
+    });
   };
 
   const deleteItem = async (id) => {
@@ -415,12 +447,23 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
       return;
     }
-    if (!window.confirm("Hapus baris pekerjaan ini?")) return;
-    toast.promise(deleteRabItem(id).then(() => refreshGroups()), {
-      loading: 'Menghapus item...',
-      success: 'Item berhasil dihapus!',
-      error: 'Gagal menghapus item.'
-    }).catch(error => console.error(error));
+    const targetItem = allItems.find((it) => it.id === id);
+    const itemName = targetItem?.name || 'Pekerjaan';
+    const childIds = allItems.filter((it) => it.parentId === id).map((it) => it.id);
+    const allIds = [id, ...childIds];
+
+    scheduleDelete({
+      itemIds: allIds,
+      title: `Item "${itemName}" dihapus`,
+      onExecute: async () => {
+        if (allIds.length > 1) {
+          await deleteBulk(allIds);
+        } else {
+          await deleteRabItem(id);
+        }
+        await refreshGroups();
+      },
+    });
   };
 
   const toggleSelection = (id) => {
@@ -438,22 +481,23 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     }
   };
 
-  const handleBulkDelete = async () => {
+  const handleBulkDelete = () => {
     if (approvalLocked) {
       toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
       return;
     }
     if (selectedItemIds.length === 0) return;
-    if (!window.confirm(`Hapus ${selectedItemIds.length} item secara permanen?`)) return;
-    
-    toast.promise(deleteBulk(selectedItemIds).then(() => {
-      setSelectedItemIds([]);
-      return refreshGroups();
-    }), {
-      loading: 'Menghapus item terpilih...',
-      success: 'Berhasil menghapus item terpilih!',
-      error: 'Gagal menghapus item.'
-    }).catch(error => console.error(error));
+    const targetIds = [...selectedItemIds];
+    setSelectedItemIds([]);
+
+    scheduleDelete({
+      itemIds: targetIds,
+      title: `${targetIds.length} item pekerjaan dihapus`,
+      onExecute: async () => {
+        await deleteBulk(targetIds);
+        await refreshGroups();
+      },
+    });
   };
 
   // ==========================================================
