@@ -9,7 +9,7 @@ import DateInputDDMMYYYY from "../components/DateInputDDMMYYYY";
 import "../styles/TimeSchedulePage.css";
 import toast from "react-hot-toast";
 
-function TimeSchedulePage({ projectId: initialProjectId = null }) {
+function TimeSchedulePage({ initialProjectId = null, projectId: propProjectId = null, onProjectChange }) {
   const {
     projectId, setProjectId, projectList, loadingProjects, projectError, fetchProjects, fetchSchedule,
     data, loading, error, notice, showNotice, 
@@ -19,15 +19,17 @@ function TimeSchedulePage({ projectId: initialProjectId = null }) {
     startDateInput, setStartDateInput, savingStartDate, setSavingStartDate,
     editDrafts, setEditDrafts, busyItems, setBusyItems, hoverPoint, setHoverPoint, 
     periods, items, scheduledCount, lastProgress, groupedItems, chart
-  } = useTimeSchedule(initialProjectId);
+  } = useTimeSchedule(initialProjectId ?? propProjectId);
 
   const [activeTab, setActiveTab] = useState("input"); // "input" | "chart"
   const [savingBatch, setSavingBatch] = useState(false);
 
   const handleProjectChange = (e) => {
-    setProjectId(e.target.value || null);
+    const nextProjectId = e.target.value || null;
+    setProjectId(nextProjectId);
     setEditDrafts({});
     setHoverPoint(null);
+    onProjectChange?.(nextProjectId);
   };
 
   const handleSaveStartDate = async () => {
@@ -119,14 +121,14 @@ function TimeSchedulePage({ projectId: initialProjectId = null }) {
   };
 
   React.useEffect(() => {
-    if (loadingProjects || loading) {
-      toast.loading('Memuat data Time Schedule...', { id: 'loading-ts' });
-    } else {
-      toast.dismiss('loading-ts');
-      if (error || projectError) {
-        toast.error(error || projectError);
-      }
+    toast.dismiss('loading-ts');
+    if (!loadingProjects && !loading && (error || projectError)) {
+      toast.error(error || projectError, { id: 'error-ts' });
     }
+    return () => {
+      toast.dismiss('loading-ts');
+      toast.dismiss('error-ts');
+    };
   }, [loadingProjects, loading, error, projectError]);
 
   if (!loadingProjects && projectList.length === 0 && projectError) {

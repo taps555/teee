@@ -237,8 +237,18 @@ function App() {
             {activeTab === "invoice-operasional" && <InvoiceOperasionalPage />}
             {activeTab === "laporan-harian" && <LaporanHarianPage />}
             {activeTab === "global-schedule" && <GlobalSchedulePage />}
-            {activeTab === "time-schedule" && <TimeSchedulePage />}
-            {activeTab === "join-opname" && <JoinOpnamePage />}
+            {activeTab === "time-schedule" && (
+              <TimeSchedulePage
+                initialProjectId={globalProjectId}
+                onProjectChange={setGlobalProjectId}
+              />
+            )}
+            {activeTab === "join-opname" && (
+              <JoinOpnamePage
+                initialProjectId={globalProjectId}
+                onProjectChange={setGlobalProjectId}
+              />
+            )}
             {activeTab === "bast" && <BastPage />}
             {activeTab === "complain" && <ComplaintPage />}
             {activeTab === "item-tracking" && <ItemTrackingPage onNavigate={setActiveTab} />}

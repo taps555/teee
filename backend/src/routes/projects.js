@@ -214,7 +214,7 @@ router.get("/:id", async (req, res, next) => {
 // GET /api/projects — daftar semua project
 router.get("/", async (req, res, next) => {
   try {
-    const { clientId, discipline, grade } = req.query;
+    const { clientId, discipline, grade, includeProgress } = req.query;
     const where = {};
     if (req.projectScope) where.id = { in: req.projectScope };
     if (clientId) where.clientId = clientId;
@@ -226,6 +226,9 @@ router.get("/", async (req, res, next) => {
       include: { client: true, workCategories: { include: { workCategory: true } } },
       orderBy: { createdAt: "desc" },
     });
+    if (includeProgress === "false") {
+      return res.json(projects);
+    }
     const withProgress = await attachProjectProgress(projects);
     res.json(withProgress);
   } catch (err) {

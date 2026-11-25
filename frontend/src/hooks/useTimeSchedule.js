@@ -47,7 +47,7 @@ export function useTimeSchedule(initialProjectId) {
     } finally {
       setLoadingProjects(false);
     }
-  }, [projectId]);
+  }, []);
 
   // Muat subkategori saat kategori aktif berubah (hierarki: Kategori -> Subkategori)
   useEffect(() => {
@@ -112,6 +112,7 @@ export function useTimeSchedule(initialProjectId) {
     }
   }, [projectId, discipline, activeSubCategoryId]);
 
+  useEffect(() => { if (initialProjectId) setProjectId(initialProjectId); }, [initialProjectId]);
   useEffect(() => { fetchProjects(); }, [fetchProjects]);
   useEffect(() => {
     if (projectId) fetchSchedule(projectId, discipline, activeSubCategoryId);

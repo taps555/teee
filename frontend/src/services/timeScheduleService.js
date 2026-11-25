@@ -17,7 +17,7 @@ async function handleResponse(res) {
 
 export const timeScheduleService = {
   getProjects: async () => {
-    const res = await fetch(`${API_BASE_URL}/projects`, { headers: authHeaders() });
+    const res = await fetch(`${API_BASE_URL}/projects?includeProgress=false`, { headers: authHeaders() });
     return handleResponse(res);
   },
 

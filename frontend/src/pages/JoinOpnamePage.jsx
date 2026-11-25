@@ -10,7 +10,7 @@ import "../styles/JoinOpname.css";
 import "../styles/TimeSchedulePage.css";
 import toast from "react-hot-toast";
 
-function JoinOpnamePage({ initialProjectId = null }) {
+function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
   const dailyTableWrapperRef = React.useRef(null);
 
   const {
@@ -23,17 +23,17 @@ function JoinOpnamePage({ initialProjectId = null }) {
     activeSubCategoryId, setActiveSubCategoryId,
     filterSubcategories, loadingFilterSubcategories, subCategoryCounts,
     unsavedChanges, savingBatch, handleSaveAllProgress
-  } = useJoinOpname(initialProjectId);
+  } = useJoinOpname(initialProjectId, onProjectChange);
 
   React.useEffect(() => {
-    if (loadingProjects || loading) {
-      toast.loading('Memuat data Join Opname...', { id: 'loading-jo' });
-    } else {
-      toast.dismiss('loading-jo');
-      if (error || projectError) {
-        toast.error(error || projectError);
-      }
+    toast.dismiss('loading-jo');
+    if (!loadingProjects && !loading && (error || projectError)) {
+      toast.error(error || projectError, { id: 'error-jo' });
     }
+    return () => {
+      toast.dismiss('loading-jo');
+      toast.dismiss('error-jo');
+    };
   }, [loadingProjects, loading, error, projectError]);
 
   React.useEffect(() => {
