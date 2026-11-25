@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("fs");
+const { toRoman } = require("../../services/romanNumeral");
 const path = require("path");
 const express = require("express");
 const prisma = require("../../lib/prisma");
@@ -41,23 +42,6 @@ function divesLogoHtml() {
   return `<img src="${dataUri}" alt="DIVES">`;
 }
 
-const ROMAN = [
-  "I",
-  "II",
-  "III",
-  "IV",
-  "V",
-  "VI",
-  "VII",
-  "VIII",
-  "IX",
-  "X",
-  "XI",
-  "XII",
-  "XIII",
-  "XIV",
-  "XV",
-];
 
 function renderBudgetHtml(project, groups, mode, categoryCode) {
   const unitKey = mode === "RAB" ? "rabUnitPrice" : "rapUnitPrice";
@@ -68,7 +52,7 @@ function renderBudgetHtml(project, groups, mode, categoryCode) {
   let rowsHtml = "";
 
   groups.forEach((group, idx) => {
-    rowsHtml += `<tr class="group-row"><td>${ROMAN[idx] || idx + 1}</td><td colspan="6">${escapeHtml(String(group.name || "").toUpperCase())}</td></tr>`;
+    rowsHtml += `<tr class="group-row"><td>${toRoman(idx + 1)}</td><td colspan="6">${escapeHtml(String(group.name || "").toUpperCase())}</td></tr>`;
     let n = 1;
     const parentIds = buildRabParentItemIds(group);
 

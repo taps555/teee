@@ -1,27 +1,11 @@
 "use strict";
 
 const fs = require("fs");
+const { toRoman } = require("./romanNumeral");
 const path = require("path");
 const prisma = require("../lib/prisma");
 const { buildWorkCategoryItemWhere } = require("./bvCalculationService");
 
-const ROMAN = [
-  "I",
-  "II",
-  "III",
-  "IV",
-  "V",
-  "VI",
-  "VII",
-  "VIII",
-  "IX",
-  "X",
-  "XI",
-  "XII",
-  "XIII",
-  "XIV",
-  "XV",
-];
 
 function fmt(cell) {
   cell.numFmt = "#,##0;(#,##0);-";
@@ -623,7 +607,7 @@ async function buildRabSheet(
   }
 
   groups.forEach((group, idx) => {
-    ws.getCell(`B${r}`).value = ROMAN[idx] || String(idx + 1);
+    ws.getCell(`B${r}`).value = toRoman(idx + 1);
     ws.getCell(`C${r}`).value = group.name.toUpperCase();
     ws.getRow(r).font = { bold: true };
     r++;
@@ -991,7 +975,7 @@ async function buildRekapSheet(ws, projectId, project, options = {}) {
     const no = ws.getCell(r, 1);
     const name = ws.getCell(r, 2);
     const amount = ws.getCell(r, LAST);
-    no.value = ROMAN[i] || String(i + 1);
+    no.value = toRoman(i + 1);
     name.value = row.name;
     amount.value = Math.round(row.total * 100) / 100;
     amount.numFmt = REKAP_RP_FMT;

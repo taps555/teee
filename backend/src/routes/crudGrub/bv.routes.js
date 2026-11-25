@@ -1,6 +1,7 @@
 "use strict";
 
 const express = require("express");
+const { toRoman } = require("../../services/romanNumeral");
 const prisma = require("../../lib/prisma");
 const { calculateJobPrice } = require("../../services/calculateService");
 const {
@@ -2169,7 +2170,6 @@ router.post("/bv-items/:id/unlink", verifyToken, authorizeRoles("OWNER", "ADMIN"
 // =========================================================
 // EXPORT BACKUP VOLUME + RAB KE EXCEL (6 SHEET dengan ExcelJS)
 // =========================================================
-const ROMAN = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV","XV"];
 
 function fmtRp(cell) { cell.numFmt = "#,##0"; }
 function fmtVol(cell) { cell.numFmt = "#,##0.00"; }
@@ -2237,7 +2237,7 @@ async function buildBvSheetXLSX(ws, projectId, project, labelFilter) {
     const gBv = filterBv(group.bvItems || []);
     const cBv = (group.children || []).flatMap(sub => filterBv(sub.bvItems || []));
     if (gBv.length === 0 && cBv.length === 0) continue;
-    ws.getCell(`A${r}`).value = ROMAN[gi] || String(gi+1);
+    ws.getCell(`A${r}`).value = toRoman(gi + 1);
     ws.getCell(`B${r}`).value = (group.name || "").toUpperCase();
     ws.getRow(r).font = { bold: true, size: 10, name: "Arial" };
     for (let c = 1; c <= 6; c++) ws.getCell(r, c).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8E8E8" } };
@@ -2428,7 +2428,7 @@ async function buildBqSheetXLSX(ws, projectId, project, discFilter) {
     const cGroups = (group.children || []).filter(sub => filterItems(sub.items || []).length > 0);
     if (gItems.length === 0 && cGroups.length === 0) continue;
     // Header kategori (Roman numeral)
-    ws.getCell(`B${r}`).value = ROMAN[gi] || String(gi+1);
+    ws.getCell(`B${r}`).value = toRoman(gi + 1);
     ws.getCell(`C${r}`).value = (group.name || "").toUpperCase();
     ws.mergeCells(`C${r}:F${r}`);
     ws.getRow(r).font = { bold: true, size: 10, name: "Arial" };
@@ -2620,8 +2620,7 @@ async function buildBvSheetFiltered(
 
 // Versi buildBvSheet yang accept data sudah difilter (format sama persis dengan bvExportHelper)
 async function buildBvSheetFromData(ws, groups, project) {
-  const ROMAN = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV","XV"];
-  function autoFitColumn(ws, colLetter, minWidth = 1, maxWidth = 60) {
+    function autoFitColumn(ws, colLetter, minWidth = 1, maxWidth = 60) {
     const col = ws.getColumn(colLetter);
     let maxLen = minWidth;
     col.eachCell({ includeEmpty: false }, (cell) => {
@@ -2791,7 +2790,7 @@ async function buildBvSheetFromData(ws, groups, project) {
 
   groups.forEach((group, idx) => {
     if (idx > 0) r++;
-    ws.getCell(`B${r}`).value = ROMAN[idx] || String(idx + 1);
+    ws.getCell(`B${r}`).value = toRoman(idx + 1);
     colRange("B", "S").forEach((col) => {
       ws.getCell(`${col}${r}`).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD9D9D9" } };
     });

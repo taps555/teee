@@ -1,24 +1,8 @@
 "use strict";
 
 const prisma = require("../lib/prisma");
+const { toRoman } = require("./romanNumeral");
 
-const ROMAN = [
-  "I",
-  "II",
-  "III",
-  "IV",
-  "V",
-  "VI",
-  "VII",
-  "VIII",
-  "IX",
-  "X",
-  "XI",
-  "XII",
-  "XIII",
-  "XIV",
-  "XV",
-];
 
 function fmt(cell) {
   cell.numFmt = "#,##0.00";
@@ -417,7 +401,7 @@ async function buildBvSheet(ws, projectId, project, discipline) {
 
   groups.forEach((group, idx) => {
     if (idx > 0) r++;
-    ws.getCell(`B${r}`).value = ROMAN[idx] || String(idx + 1);
+    ws.getCell(`B${r}`).value = toRoman(idx + 1);
     colRange("B", "S").forEach((idx) => {
       const cells = ws.getCell(`${idx}${r}`);
       cells.fill = {

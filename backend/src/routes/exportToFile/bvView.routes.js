@@ -1,6 +1,7 @@
 "use strict";
 
 const express = require("express");
+const { toRoman } = require("../../services/romanNumeral");
 const fs = require("fs");
 const path = require("path");
 const prisma = require("../../lib/prisma");
@@ -46,23 +47,6 @@ function activityName(project) {
   return "Pekerjaan Civil & Interior";
 }
 
-const ROMAN = [
-  "I",
-  "II",
-  "III",
-  "IV",
-  "V",
-  "VI",
-  "VII",
-  "VIII",
-  "IX",
-  "X",
-  "XI",
-  "XII",
-  "XIII",
-  "XIV",
-  "XV",
-];
 
 // Finite recursive include for BV items. Current project data reaches depth 2
 // (root -> child -> grandchild), so all descendants are loaded for the View.
@@ -249,7 +233,7 @@ function buildRows(groups) {
   groups.forEach((group, idx) => {
     if (idx > 0) r++;
     const groupRow = getRow(r);
-    const groupReference = ROMAN[idx] || String(idx + 1);
+    const groupReference = toRoman(idx + 1);
     groupRow.no = groupReference;
     groupRow.uraian = stripGroupPrefix(
       group.name,

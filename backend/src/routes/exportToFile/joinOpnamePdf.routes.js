@@ -1,5 +1,6 @@
 "use strict";
 const express = require("express");
+const { toRoman } = require("../../services/romanNumeral");
 const router = express.Router();
 const { PrismaClient } = require("@prisma/client");
 const PDFDocument = require("pdfkit");
@@ -534,10 +535,7 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
         });
 
         let groupRomanCounter = 1;
-        const getRoman = (num) => {
-          const romans = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV","XV","XVI","XVII","XVIII","XIX","XX"];
-          return romans[num - 1] || String(num);
-        };
+        const getRoman = (num) => toRoman(num);
 
         Array.from(grouped.entries()).forEach(([gName, gItems]) => {
           // Draw Sub-Group Row
