@@ -15,7 +15,7 @@ export const joinOpnameService = {
     return token ? { 'Authorization': `Bearer ${token}` } : {};
   },
   getProjects: async () => {
-    const response = await fetch(buildApiUrl(API_BASE_URL, "/projects"), {
+    const response = await fetch(buildApiUrl(API_BASE_URL, "/projects", { includeProgress: "false" }), {
       headers: joinOpnameService.getAuthHeaders()
     });
     return handleResponse(response);

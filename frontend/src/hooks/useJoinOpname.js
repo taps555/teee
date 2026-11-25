@@ -5,7 +5,7 @@ import { workCategoryService } from "../services/workCategoryService";
 import toast from "react-hot-toast";
 import { toInputDate } from "../services/utils";
 
-export function useJoinOpname(initialProjectId) {
+export function useJoinOpname(initialProjectId, onProjectChange) {
   const [projectId, setProjectId] = useState(initialProjectId || "");
   const [projectList, setProjectList] = useState([]);
   const [loadingProjects, setLoadingProjects] = useState(true);
@@ -75,7 +75,7 @@ export function useJoinOpname(initialProjectId) {
     } finally {
       setLoadingProjects(false);
     }
-  }, [projectId]);
+  }, []);
 
   // Muat subkategori saat kategori aktif berubah (hierarki: Kategori -> Subkategori)
   useEffect(() => {
@@ -153,10 +153,13 @@ export function useJoinOpname(initialProjectId) {
   }, [projectId, discipline, activeSubCategoryId, fetchJoinOpname]);
 
   const handleProjectChange = (e) => {
-    if (unsavedChanges.size > 0 && !window.confirm("Ada pekerjaan yang belum disimpan! Yakin ingin pindah project?")) return;
-    setProjectId(e.target.value);
+    if (unsavedChanges.size > 0 && !window.confirm("Ada pekerjaan yang belum disimpan! Yakin ingin pindah project?")) return false;
+    const nextProjectId = e.target.value;
+    setProjectId(nextProjectId);
     setData(null); setError(null); setProgressInputs({}); setSelectedDate("");
     setUnsavedChanges(new Set());
+    onProjectChange?.(nextProjectId || null);
+    return true;
   };
 
   const handleDateChange = (e) => {
