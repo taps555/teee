@@ -29,7 +29,7 @@ jobs:
             set -euo pipefail
 
             echo "=================================================="
-            echo " [1/5] Navigasi & Sinkronisasi Git Repository... "
+            echo " [1/6] Navigasi & Sinkronisasi Git Repository... "
             echo "=================================================="
             cd /opt/divescorp-app
             git reset --hard HEAD
@@ -37,18 +37,24 @@ jobs:
             git pull origin main
 
             echo "=================================================="
-            echo " [2/5] Build dan Jalankan Container Docker...     "
+            echo " [2/6] Pre-Deploy Database Backup (5 Terakhir)..."
+            echo "=================================================="
+            chmod +x scripts/vps-backup.sh scripts/vps-restore-db.sh
+            ./scripts/vps-backup.sh predeploy
+
+            echo "=================================================="
+            echo " [3/6] Build dan Jalankan Container Docker...     "
             echo "=================================================="
             docker compose up -d --build
 
             echo "=================================================="
-            echo " [3/5] Jalankan Migrasi Database Prisma...       "
+            echo " [4/6] Jalankan Migrasi Database Prisma...       "
             echo "=================================================="
             # Menjalankan migrasi secara otomatis & tercatat resmi di CI/CD
             docker compose exec -T backend npx prisma migrate deploy
 
             echo "=================================================="
-            echo " [4/5] Verifikasi Status Layanan (Health Check)..."
+            echo " [5/6] Verifikasi Status Layanan (Health Check)..."
             echo "=================================================="
             docker compose ps
             # Tunggu 3 detik dan verifikasi endpoint kesehatan API backend (1 baris agar tidak dipecah SSH action)
@@ -56,7 +62,7 @@ jobs:
             docker compose exec -T backend node -e "fetch('http://localhost:3000/health').then(r => { if (!r.ok) process.exit(1); console.log('Backend Health OK (HTTP ' + r.status + ')'); }).catch(e => { console.error('Health Check Failed:', e.message); process.exit(1); })"
 
             echo "=================================================="
-            echo " [5/5] Membersihkan Docker Image Lama...          "
+            echo " [6/6] Membersihkan Docker Image Lama...          "
             echo "=================================================="
             docker image prune -f
 

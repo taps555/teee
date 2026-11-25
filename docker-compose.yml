@@ -32,6 +32,7 @@ services:
       - "3000"
     volumes:
       - ./backend_uploads:/app/public/uploads
+      - ./backend_storage:/app/storage
     networks:
       - divescorp_net
 
