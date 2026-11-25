@@ -558,6 +558,10 @@ model RabItemComponent {
   lineTotal   Decimal      @db.Decimal(18, 4)
   grade       String       @default("A")
 
+  // Urutan tampil komponen (0..n-1). Tanpa ini urutan berubah setiap reload
+  // karena Postgres bebas mengembalikan baris tanpa ORDER BY.
+  order       Int          @default(0)
+
   // Link opsional ke master PriceItem: kalau terisi, perubahan harga master
   // otomatis menjalar ke RAB aktif lewat service propagasi.
   priceItemId String?

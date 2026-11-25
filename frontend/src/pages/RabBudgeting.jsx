@@ -25,6 +25,7 @@ import { useRabGroups } from "../hooks/useRabGroups";
 import { useRabItems } from "../hooks/useRabItems";
 import { useUndoAction } from "../hooks/useUndoAction";
 import toast from "react-hot-toast";
+import { fetchAPI } from "../services/api";
 import { workCategoryService } from "../services/workCategoryService";
 import { priceItemService } from "../services/priceItemService";
 import {
@@ -503,14 +504,34 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   // ==========================================================
   // EDIT ITEM INDIVIDUAL
   // ==========================================================
-  const openEdit = (item, itemNumber = "") => {
+  const openEdit = async (item, itemNumber = "") => {
     if (approvalLocked) {
       toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
       return;
     }
 
-    const existingComps = Array.isArray(item.components) && item.components.length > 0
-      ? item.components.map((c) => ({
+    // List RAB tidak mengirim komponen (payload 75% lebih kecil), jadi ambil
+    // komponen item ini saja saat modal dibuka.
+    let itemComponents = item.components;
+    // Selalu ambil dari server kalau list belum membawa komponen (satu request
+    // kecil per item, bukan per halaman). Jangan bergantung pada componentCount
+    // karena sebagian jalur data bisa tidak membawanya.
+    // Baris non-header selalu minta komponen ke server kalau belum ada di state
+    // (list RAB tidak lagi mengirim komponen). Satu request kecil per modal.
+    const needsFetch = !item.isHeaderOnly
+      && (!Array.isArray(itemComponents) || itemComponents.length === 0);
+    if (needsFetch) {
+      try {
+        const res = await fetchAPI(`/rab-items/${item.id}/components`);
+        itemComponents = res?.components || res?.data?.components || [];
+      } catch (err) {
+        toast.error(err?.message || 'Gagal memuat komponen item.');
+        itemComponents = [];
+      }
+    }
+
+    const existingComps = Array.isArray(itemComponents) && itemComponents.length > 0
+      ? itemComponents.map((c) => ({
           name: c.name,
           unit: c.unit,
           section: c.section,
@@ -2412,7 +2433,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
 function getItemSource(item) {
   if (item.isByOwner) return { key: "owner", label: "By Owner" };
   if (item.isStip) return { key: "stip", label: "Stip" };
-  if (Array.isArray(item.components) && item.components.length > 0) return { key: "komp", label: "Komponen" };
+  if ((item.componentCount || 0) > 0 || (Array.isArray(item.components) && item.components.length > 0)) {
+    return { key: "komp", label: "Komponen" };
+  }
   if (item.sourceJobTypeId) return { key: "ahsp", label: "AHSP" };
   return { key: "manual", label: "Manual" };
 }

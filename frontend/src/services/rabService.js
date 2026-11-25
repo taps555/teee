@@ -17,6 +17,10 @@ export const rabService = {
   },
 
   // Update RAB item (modal, overhead %, rincian komponen)
+  // Komponen AHSP satu item RAB (list tidak lagi mengirim komponen).
+  getComponents: (id) =>
+    fetchAPI(`/rab-items/${id}/components`, { headers: authHeaders() }),
+
   update: (id, data) =>
     fetchAPI(`/rab-items/${id}`, {
       method: 'PUT',

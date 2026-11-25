@@ -99,13 +99,45 @@ router.get("/projects/:projectId/rab-items", async (req, res) => {
     }
     const items = await prisma.rabItem.findMany({
       where: { projectId, ...itemWhere },
-      include: { components: true, workCategory: true, workSubCategory: true },
+      include: {
+        _count: { select: { components: true } },
+        workCategory: true,
+        workSubCategory: true,
+      },
       orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     });
-    res.json(items.map((item) => ({ ...item, ohDefinitions })));
+    res.json(items.map((item) => ({
+      ...item,
+      ohDefinitions,
+      componentCount: item._count?.components || 0,
+      _count: undefined,
+    })));
   } catch (error) {
     console.error("Error List RabItem:", error);
     res.status(500).json({ error: "Terjadi kesalahan pada server." });
+  }
+});
+
+/**
+ * GET /rab-items/:id/components — komponen AHSP satu item RAB.
+ * Dipakai modal edit (list RAB tidak lagi mengirim komponen).
+ */
+router.get("/rab-items/:id/components", verifyToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const item = await prisma.rabItem.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        projectId: true,
+        components: { orderBy: [{ order: "asc" }, { id: "asc" }] },
+      },
+    });
+    if (!item) return res.status(404).json({ error: "Item RAB tidak ditemukan." });
+    return res.json({ itemId: item.id, components: item.components });
+  } catch (error) {
+    console.error("Error RabItem Components:", error);
+    return res.status(500).json({ error: "Terjadi kesalahan pada server." });
   }
 });
 
@@ -190,7 +222,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
           req,
         });
         return updated;
-      });
+      }, { timeout: 120000, maxWait: 15000 });
 
       return res.json({
         message: "Item berhasil diperbarui (Disimpan sebagai Judul/Induk).",
@@ -320,7 +352,9 @@ router.put("/rab-items/:id", async (req, res, next) => {
       }
       if (componentUpdate) {
         await tx.rabItemComponent.deleteMany({ where: { rabItemId: id } });
-        for (const row of componentUpdate.create || []) {
+        const componentRowsToCreate = componentUpdate.create || [];
+        for (let rowIndex = 0; rowIndex < componentRowsToCreate.length; rowIndex += 1) {
+          const row = componentRowsToCreate[rowIndex];
           await tx.rabItemComponent.create({
             data: {
               rabItemId: id,
@@ -332,6 +366,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
               lineTotal: row.lineTotal,
               grade: row.grade,
               priceItemId: row.priceItemId || null,
+              order: rowIndex,
             },
           });
         }
@@ -368,7 +403,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
         req,
       });
       return saved;
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     // Popup "Simpan ke master?": dorong harga/nama komponen ke PriceItem
     // yang di-link, lalu propagasikan ke RAB aktif lain (tanpa approval baru).
@@ -610,7 +645,7 @@ router.put("/rab-items/:id/switch-job", verifyToken, authorizeRoles("OWNER", "AD
         req,
       });
       return saved;
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     res.json({
       message: "Suntik harga AHSP berhasil dan akurat!",
@@ -774,7 +809,7 @@ router.put("/rab-items/bulk-price", async (req, res) => {
           req,
         });
         return saved;
-      });
+      }, { timeout: 120000, maxWait: 15000 });
 
       if (shouldClearComponents) clearedComponents.push(existing.id);
       results.push(updated);
@@ -959,7 +994,7 @@ router.put("/rab-items/bulk-switch-job", verifyToken, authorizeRoles("OWNER", "A
           req,
         });
         return saved;
-      });
+      }, { timeout: 120000, maxWait: 15000 });
 
       results.push(updated);
     }
@@ -1040,7 +1075,7 @@ router.put(
           savedItems.push(saved);
         }
         return savedItems;
-      });
+      }, { timeout: 120000, maxWait: 15000 });
 
       res.json({
         message: `Berhasil update harga untuk ${updatedItems.length} item "${name}"`,
@@ -1300,7 +1335,7 @@ router.post(
         where: { id: projectId },
         data: { rabStatus: "LOCKED" },
       });
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     res.json({ message: "Berhasil! Data dikirim dengan judul bersih." });
   } catch (error) {
@@ -1410,7 +1445,7 @@ router.post(
           where: { id: projectId },
           data: { rabStatus: "DRAFT" },
         });
-      });
+      }, { timeout: 120000, maxWait: 15000 });
 
       res.json({
         message: "Batal Kirim Berhasil! RAB kembali terbuka (DRAFT) tanpa mereset data procurement.",

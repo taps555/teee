@@ -132,7 +132,9 @@ router.get("/projects/:projectId/rab-groups", async (req, res) => {
           orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
           include: {
             bvItem: { select: { id: true, parentBvItemId: true } }, // <-- tambah
-            components: true,
+            // Komponen AHSP TIDAK ikut di list: 75% ukuran payload dan hanya
+            // dipakai saat modal edit dibuka (GET /rab-items/:id/components).
+            _count: { select: { components: true } },
             workCategory: true,
             workSubCategory: true,
           },
@@ -143,7 +145,12 @@ router.get("/projects/:projectId/rab-groups", async (req, res) => {
     const byId = new Map(groups.map((g) => [g.id, {
       ...g,
       bvCount: g._count?.bvItems || 0,
-      items: (g.items || []).map((item) => ({ ...item, ohDefinitions })),
+      items: (g.items || []).map((item) => ({
+        ...item,
+        ohDefinitions,
+        componentCount: item._count?.components || 0,
+        _count: undefined,
+      })),
       children: [],
     }]));
     const roots = [];
@@ -336,7 +343,7 @@ router.delete("/rab-groups/:id", protectRapWrite, async (req, res) => {
         }
 
         return { rabCount: fullRabItems.length, bvCount: 0 };
-      });
+      }, { timeout: 120000, maxWait: 15000 });
 
       return res.json({
         message: `Group berhasil dihapus dari RAB (${result.rabCount} item RAB dihapus/di-unlink). Data BV tetap aman.`,
@@ -422,7 +429,7 @@ router.delete("/rab-groups/:id", protectRapWrite, async (req, res) => {
       await tx.rabGroup.delete({ where: { id } });
 
       return { rabCount: fullRabItems.length, bvCount: fullBvItems.length };
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     res.json({
       message: `Group beserta isinya berhasil dihapus (${result.rabCount} item RAB, ${result.bvCount} item BV).`,
@@ -730,7 +737,7 @@ router.post("/rab-groups/:id/clone", protectRapWrite, async (req, res) => {
       await copyBv(null, clonedGroup.id);
 
       return { groupId: clonedGroup.id, bvCopied };
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     res.status(201).json({
       message: `Group berhasil diduplikasi beserta ${result.bvCopied} item BV.`,

@@ -143,6 +143,11 @@ async function computeAhspPricing({
     rapUnitPrice = finiteBvPrice(baseTotal, "RAP harga satuan");
   }
 
+  // Urutan komponen mengikuti urutan payload (dipakai modal edit RAB).
+  if (Array.isArray(componentRows)) {
+    componentRows = componentRows.map((row, index) => ({ ...row, order: index }));
+  }
+
   const rabUnitPrice = finiteBvPrice(
     rapUnitPrice + rapUnitPrice * (overheadPct / 100),
     "RAB harga satuan",

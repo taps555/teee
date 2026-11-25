@@ -353,24 +353,33 @@ router.get("/projects/:projectId/bv-items", verifyToken, async (req, res) => {
     // GET = baca. Template PELAKSANA bv:MANAGE boleh baca (guard tulis tetap via authorizeRoles di PUT/POST/DELETE).
     // ensureBvRole khusus mutasi — jangan blokir baca di sini.
     const { projectId } = req.params;
+    // Include minimal: relasi hanya diambil kolom yang dipakai UI/withStatus.
+    // Versi lama memakai `true` (seluruh baris) sehingga payload BV membengkak
+    // ~3.3 KB per baris; field di bawah ini cukup untuk tabel, filter, status
+    // link, dan modal edit.
+    const bvInclude = {
+      breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
+      linkedRabItem: {
+        select: {
+          id: true, parentId: true, groupId: true, name: true, volume: true,
+          paymentUnit: true, isHeaderOnly: true, sourceJobTypeId: true,
+          workCategoryId: true, workSubCategoryId: true, discipline: true,
+        },
+      },
+      parentBvItem: { select: { linkedRabItemId: true } },
+      sourceJobType: {
+        select: { id: true, name: true, reference: true, paymentUnit: true, grade: true },
+      },
+      workCategory: { select: { id: true, code: true, name: true } },
+      workSubCategory: { select: { id: true, code: true, name: true } },
+    };
+
     const items = await prisma.bvItem.findMany({
       where: { projectId, parentBvItemId: null },
       include: {
-        breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
-        linkedRabItem: true,
-        parentBvItem: { select: { linkedRabItemId: true } },
-        sourceJobType: true,
-        workCategory: true,
-        workSubCategory: true,
+        ...bvInclude,
         children: {
-          include: {
-            breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
-            linkedRabItem: true,
-            parentBvItem: { select: { linkedRabItemId: true } },
-            sourceJobType: true,
-            workCategory: true,
-            workSubCategory: true,
-          },
+          include: bvInclude,
           orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
         },
       },
@@ -748,7 +757,7 @@ router.put(
       });
 
       return saved;
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     const responseData = req.user?.role === "OWNER" ? updated : redactSellingFields(updated);
     res.json({ message: "Item BV berhasil diperbarui", data: responseData });
@@ -1038,7 +1047,7 @@ router.post(
             }
           }
         }
-      });
+      }, { timeout: 120000, maxWait: 15000 });
 
       res.status(201).json({
         message: `Berhasil menduplikasi ${sourceItems.length} item BV beserta relasinya.`,
@@ -1165,7 +1174,7 @@ router.patch(
             }
           }
         }
-      });
+      }, { timeout: 120000, maxWait: 15000 });
 
       res.json({ message: "Urutan baris BV berhasil disimpan." });
     } catch (error) {
@@ -1638,7 +1647,7 @@ router.post("/bv-items/:id/link-to-rab", verifyToken, authorizeRoles("OWNER", "A
       });
 
       return { rabItem, bvItem: updatedBv };
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     const responseData = req.user?.role === "OWNER" ? result : redactSellingFields(result);
     res
@@ -1807,7 +1816,7 @@ router.post("/bv-items-bulk/link-to-rab", verifyToken, authorizeRoles("OWNER", "
       }
 
       return linkedCount;
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     res.json({
       message: `${results} Item BV berhasil di-link ke RAB dengan struktur yang rapi!`,
@@ -1937,7 +1946,7 @@ router.post("/bv-items-bulk/sync", verifyToken, authorizeRoles("OWNER", "ADMIN",
       }
 
       return syncedCount;
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     res.json({
       message: `Sukses! ${results} item BV berhasil disinkronkan kembali ke RAB.`,
@@ -2072,7 +2081,7 @@ router.post("/bv-items/:id/sync", verifyToken, authorizeRoles("OWNER", "ADMIN", 
       await rapikanAnak(tx, id);
 
       return hasil;
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     const responseData = req.user?.role === "OWNER" ? updated : redactSellingFields(updated);
     res.json({
@@ -2147,7 +2156,7 @@ router.post("/bv-items/:id/unlink", verifyToken, authorizeRoles("OWNER", "ADMIN"
         where: { id },
         data: { linkedRabItemId: null },
       });
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     res.json({ message: "Berhasil Unlink! Item dikembalikan ke Modul BV." });
   } catch (error) {
