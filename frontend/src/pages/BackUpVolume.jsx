@@ -860,6 +860,9 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   const [loadingFilterSubcategories, setLoadingFilterSubcategories] = useState(false);
   const filterSubcategoryRequestRef = useRef(0);
   const [groupPage, setGroupPage] = useState(1);
+  // Saat ada drag berjalan, semua group dirender (pagination dimatikan) supaya
+  // baris/group bisa dipindah ke halaman lain tanpa harus ganti halaman dulu.
+  const [dragMode, setDragMode] = useState(false);
   const [expandedGroupIds, setExpandedGroupIds] = useState(() => new Set());
   const GROUPS_PER_PAGE = 10;
 
@@ -871,6 +874,31 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
       return next;
     });
   };
+
+  // Reset mode drag untuk semua jenis drag (baris, sub-group, group) walau
+  // handler onDragEnd elemennya tidak terpanggil (mis. elemen ter-unmount).
+  useEffect(() => {
+    if (!dragMode) return undefined;
+    const clear = () => setDragMode(false);
+    window.addEventListener('dragend', clear);
+    window.addEventListener('drop', clear);
+    return () => {
+      window.removeEventListener('dragend', clear);
+      window.removeEventListener('drop', clear);
+    };
+  }, [dragMode]);
+
+  // Auto-scroll saat menyeret di dekat tepi atas/bawah layar.
+  useEffect(() => {
+    if (!dragMode) return undefined;
+    const onDragOver = (event) => {
+      const y = event.clientY;
+      if (y < 110) window.scrollBy(0, -20);
+      else if (y > window.innerHeight - 110) window.scrollBy(0, 20);
+    };
+    window.addEventListener('dragover', onDragOver);
+    return () => window.removeEventListener('dragover', onDragOver);
+  }, [dragMode]);
 
   // Sinkronkan filter dengan hash URL
   useEffect(() => {
@@ -1432,6 +1460,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
       return;
     }
     setDraggedItemId(item.id);
+    setDragMode(true);
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', item.id);
   };
@@ -1606,6 +1635,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   };
 
   const handleRowDragEnd = () => {
+    setDragMode(false);
     setDraggedItemId(null);
     setDragOverItemId(null);
     setDragOverGroupHeadId(null);
@@ -1621,6 +1651,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
       return;
     }
     setDraggedSubGroupId(sg.id);
+    setDragMode(true);
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', `subgroup:${sg.id}`);
   };
@@ -1811,6 +1842,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
       return;
     }
     setDraggedGroupId(group.id);
+    setDragMode(true);
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', `group:${group.id}`);
   };
@@ -1852,6 +1884,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   };
 
   const handleGroupDragEnd = () => {
+    setDragMode(false);
     setDraggedGroupId(null);
     setDragOverGroupId(null);
   };
@@ -2298,7 +2331,10 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
   });
   const totalGroupPages = Math.max(1, Math.ceil(visibleGroups.length / GROUPS_PER_PAGE));
   const safeGroupPage = Math.min(groupPage, totalGroupPages);
-  const pagedGroups = visibleGroups.slice((safeGroupPage - 1) * GROUPS_PER_PAGE, safeGroupPage * GROUPS_PER_PAGE);
+  const groupPageOffset = dragMode ? 0 : (safeGroupPage - 1) * GROUPS_PER_PAGE;
+  const pagedGroups = dragMode
+    ? visibleGroups
+    : visibleGroups.slice((safeGroupPage - 1) * GROUPS_PER_PAGE, safeGroupPage * GROUPS_PER_PAGE);
 
   if (rabBusyMessage) {
     return (
@@ -2554,7 +2590,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             {pagedGroups.map((g, idx) => {
               const counter = { n: 1 };
               const groupItems = bvByGroup[g.id] || [];
-              const groupOrdinal = ((safeGroupPage - 1) * GROUPS_PER_PAGE) + idx;
+              const groupOrdinal = groupPageOffset + idx;
               const isExpanded = expandedGroupIds.has(g.id);
 
               return (
@@ -2720,27 +2756,35 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
               );
             })}
             {visibleGroups.length > GROUPS_PER_PAGE && (
-              <div className={styles.pagination}>
-                <button
-                  type="button"
-                  className={styles.btnOutline}
-                  disabled={safeGroupPage <= 1}
-                  onClick={() => setGroupPage(p => p - 1)}
-                >
-                  Prev
-                </button>
-                <span style={{ color: '#ccc', fontSize: 12 }}>
-                  Halaman {safeGroupPage} dari {totalGroupPages}
-                </span>
-                <button
-                  type="button"
-                  className={styles.btnOutline}
-                  disabled={safeGroupPage >= totalGroupPages}
-                  onClick={() => setGroupPage(p => p + 1)}
-                >
-                  Next
-                </button>
-              </div>
+              dragMode ? (
+                <div className={styles.pagination}>
+                  <span style={{ color: '#e8b04b', fontSize: 12 }}>
+                    Mode pindah aktif — semua {visibleGroups.length} group ditampilkan, lepaskan di posisi tujuan.
+                  </span>
+                </div>
+              ) : (
+                <div className={styles.pagination}>
+                  <button
+                    type="button"
+                    className={styles.btnOutline}
+                    disabled={safeGroupPage <= 1}
+                    onClick={() => setGroupPage(p => p - 1)}
+                  >
+                    Prev
+                  </button>
+                  <span style={{ color: '#ccc', fontSize: 12 }}>
+                    Halaman {safeGroupPage} dari {totalGroupPages}
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.btnOutline}
+                    disabled={safeGroupPage >= totalGroupPages}
+                    onClick={() => setGroupPage(p => p + 1)}
+                  >
+                    Next
+                  </button>
+                </div>
+              )
             )}
             </>
           )}
