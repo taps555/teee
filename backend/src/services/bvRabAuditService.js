@@ -29,7 +29,7 @@ function actorFromRequest(req) {
 }
 
 function snapshotInclude(entityType) {
-  return entityType === "BV_ITEM" ? { breakdowns: true } : { components: true };
+  return entityType === "BV_ITEM" ? { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } } : { components: true };
 }
 
 function projectAuditSnapshot(value, entityType) {
@@ -387,7 +387,7 @@ async function restoreSnapshot(db, entityType, snapshot, changedFields, role) {
     return db.bvItem.update({
       where: { id: snapshot.id },
       data,
-      include: { breakdowns: true },
+      include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
     });
   }
   if (entityType === "RAB_ITEM") {
@@ -491,7 +491,7 @@ async function restoreSingleBvItem(db, snapshot, role) {
       linkedGroupId: linkedGroupId || null,
       ...(breakdownsData.length > 0 ? { breakdowns: { create: breakdownsData } } : {}),
     },
-    include: { breakdowns: true },
+    include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
   });
 }
 

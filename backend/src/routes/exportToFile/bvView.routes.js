@@ -67,7 +67,7 @@ const ROMAN = [
 // Finite recursive include for BV items. Current project data reaches depth 2
 // (root -> child -> grandchild), so all descendants are loaded for the View.
 const bvItemLeafInclude = {
-  breakdowns: true,
+  breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
   sourceJobType: true,
   workCategory: true,
 };

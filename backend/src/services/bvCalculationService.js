@@ -118,7 +118,7 @@ function sumBreakdownSubtotals(rows) {
  * sekalian hitung subTotal tiap baris. Dipindah persis dari bv.routes.js.
  */
 function buildBreakdownRows(breakdowns) {
-  return breakdowns.map((b) => {
+  return breakdowns.map((b, index) => {
     const subTotal = calcBreakdownSubtotal(b);
     return {
       keterangan: b.keterangan || null,
@@ -147,6 +147,7 @@ function buildBreakdownRows(breakdowns) {
       waste: ensureInRange(normalizeBvNumber(b.waste, { field: "Waste", defaultValue: 0 }), "Waste", BV_LIMITS.waste),
 
       subTotal,
+      order: index,
     };
   });
 }

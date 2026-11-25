@@ -326,11 +326,11 @@ router.post(
         breakdowns: { create: breakdownRows },
       },
       include: {
-        breakdowns: true,
+        breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
         sourceJobType: true,
         workCategory: true,
         workSubCategory: true,
-        children: { include: { breakdowns: true } },
+        children: { include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } } },
       },
     });
 
@@ -356,7 +356,7 @@ router.get("/projects/:projectId/bv-items", verifyToken, async (req, res) => {
     const items = await prisma.bvItem.findMany({
       where: { projectId, parentBvItemId: null },
       include: {
-        breakdowns: true,
+        breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
         linkedRabItem: true,
         parentBvItem: { select: { linkedRabItemId: true } },
         sourceJobType: true,
@@ -364,7 +364,7 @@ router.get("/projects/:projectId/bv-items", verifyToken, async (req, res) => {
         workSubCategory: true,
         children: {
           include: {
-            breakdowns: true,
+            breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
             linkedRabItem: true,
             parentBvItem: { select: { linkedRabItemId: true } },
             sourceJobType: true,
@@ -413,7 +413,7 @@ router.put(
     const existing = await prisma.bvItem.findUnique({
       where: { id },
       include: {
-        breakdowns: true,
+        breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
         linkedRabItem: { select: { discipline: true } },
       },
     });
@@ -649,7 +649,7 @@ router.put(
           totalVolume,
           ...(breakdownUpdate ? { breakdowns: breakdownUpdate } : {}),
         },
-        include: { breakdowns: true, sourceJobType: true },
+        include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] }, sourceJobType: true },
       });
 
       // A linked non-header leaf owns its RAB row's classification. Any change
@@ -773,7 +773,7 @@ router.delete(
   try {
     const item = await prisma.bvItem.findUnique({
       where: { id: req.params.id },
-      include: { breakdowns: true },
+      include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
     });
     if (!item) return res.status(404).json({ error: "Item BV tidak ditemukan." });
     if (item.linkedRabItemId) {
@@ -791,7 +791,7 @@ router.delete(
 
     const allItems = await prisma.bvItem.findMany({
       where: { id: { in: subtreeIds } },
-      include: { breakdowns: true },
+      include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
       orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     });
 
@@ -864,7 +864,7 @@ router.delete(
 
     const allItems = await prisma.bvItem.findMany({
       where: { id: { in: subtreeIds } },
-      include: { breakdowns: true },
+      include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
       orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     });
 
@@ -914,9 +914,9 @@ router.post(
       const sourceItems = await prisma.bvItem.findMany({
         where: { id: { in: uniqueIds } },
         include: {
-          breakdowns: true,
+          breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
           children: {
-            include: { breakdowns: true },
+            include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
             orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
           },
         },
@@ -942,7 +942,7 @@ router.post(
           const nextOrder = (maxOrderAgg._max.order ?? item.order) + 1;
 
           // Siapkan baris breakdown bersih
-          const clonedBreakdowns = (item.breakdowns || []).map((b) => ({
+          const clonedBreakdowns = (item.breakdowns || []).map((b, bIdx) => ({
             keterangan: b.keterangan,
             panjang: b.panjang,
             isPChecked: b.isPChecked,
@@ -961,6 +961,7 @@ router.post(
             jumlahBh: b.jumlahBh,
             waste: b.waste,
             subTotal: b.subTotal,
+            order: bIdx,
           }));
 
           const clonedItem = await tx.bvItem.create({
@@ -991,7 +992,7 @@ router.post(
           if (Array.isArray(item.children) && item.children.length > 0) {
             for (let cIdx = 0; cIdx < item.children.length; cIdx++) {
               const child = item.children[cIdx];
-              const childBreakdowns = (child.breakdowns || []).map((b) => ({
+              const childBreakdowns = (child.breakdowns || []).map((b, bIdx) => ({
                 keterangan: b.keterangan,
                 panjang: b.panjang,
                 isPChecked: b.isPChecked,
@@ -1010,6 +1011,7 @@ router.post(
                 jumlahBh: b.jumlahBh,
                 waste: b.waste,
                 subTotal: b.subTotal,
+                order: bIdx,
               }));
 
               await tx.bvItem.create({
@@ -2184,8 +2186,8 @@ async function buildBvSheetXLSX(ws, projectId, project, labelFilter) {
   const groups = await prisma.rabGroup.findMany({
     where: { projectId, parentId: null },
     include: {
-      bvItems: { where: { parentBvItemId: null }, include: { breakdowns: true, children: { include: { breakdowns: true }, orderBy: { createdAt: "asc" } } }, orderBy: { createdAt: "asc" } },
-      children: { include: { bvItems: { where: { parentBvItemId: null }, include: { breakdowns: true, children: { include: { breakdowns: true }, orderBy: { createdAt: "asc" } } }, orderBy: { createdAt: "asc" } } } },
+      bvItems: { where: { parentBvItemId: null }, include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] }, children: { include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } }, orderBy: { createdAt: "asc" } } }, orderBy: { createdAt: "asc" } },
+      children: { include: { bvItems: { where: { parentBvItemId: null }, include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] }, children: { include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } }, orderBy: { createdAt: "asc" } } }, orderBy: { createdAt: "asc" } } } },
     },
     orderBy: { order: "asc" },
   });
@@ -2536,10 +2538,10 @@ async function buildBvSheetFiltered(
       bvItems: {
         where: { parentBvItemId: null },
         include: {
-          breakdowns: true,
+          breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
           sourceJobType: true,
           children: {
-            include: { breakdowns: true, sourceJobType: true },
+            include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] }, sourceJobType: true },
             orderBy: { createdAt: "asc" },
           },
         },
@@ -2550,10 +2552,10 @@ async function buildBvSheetFiltered(
           bvItems: {
             where: { parentBvItemId: null },
             include: {
-              breakdowns: true,
+              breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
               sourceJobType: true,
               children: {
-                include: { breakdowns: true, sourceJobType: true },
+                include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] }, sourceJobType: true },
                 orderBy: { createdAt: "asc" },
               },
             },

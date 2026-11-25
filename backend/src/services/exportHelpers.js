@@ -318,10 +318,10 @@
 //   const groups = await prisma.rabGroup.findMany({
 //     where: { projectId, parentId: null },
 //     include: {
-//       bvItems: { include: { breakdowns: true, sourceJobType: true } },
+//       bvItems: { include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] }, sourceJobType: true } },
 //       children: {
 //         include: {
-//           bvItems: { include: { breakdowns: true, sourceJobType: true } },
+//           bvItems: { include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] }, sourceJobType: true } },
 //         },
 //       },
 //     },

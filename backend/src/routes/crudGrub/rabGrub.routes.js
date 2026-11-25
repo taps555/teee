@@ -369,7 +369,7 @@ router.delete("/rab-groups/:id", protectRapWrite, async (req, res) => {
     const bvSubtreeIds = await collectBvSubtreeIds(prisma, initialBvItems.map((it) => it.id));
     const fullBvItems = await prisma.bvItem.findMany({
       where: { id: { in: bvSubtreeIds } },
-      include: { breakdowns: true },
+      include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
       orderBy: [{ order: "asc" }, { createdAt: "asc" }],
     });
 
@@ -544,7 +544,7 @@ router.post("/rab-groups/:id/clone", protectRapWrite, async (req, res) => {
             parentBvItemId: parentBvItemId || null,
             ...(parentBvItemId ? {} : { groupId: id }),
           },
-          include: { breakdowns: true },
+          include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
           orderBy: [{ order: "asc" }, { createdAt: "asc" }],
         });
 
@@ -602,7 +602,7 @@ router.post("/rab-groups/:id/clone", protectRapWrite, async (req, res) => {
       async function copyChildrenOf(sourceParentId, targetParentId) {
         const children = await tx.bvItem.findMany({
           where: { parentBvItemId: sourceParentId },
-          include: { breakdowns: true },
+          include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
           orderBy: [{ order: "asc" }, { createdAt: "asc" }],
         });
         for (let i = 0; i < children.length; i++) {
@@ -673,7 +673,7 @@ router.post("/rab-groups/:id/clone", protectRapWrite, async (req, res) => {
         });
         const subItems = await tx.bvItem.findMany({
           where: { projectId: group.projectId, groupId: sg.id, parentBvItemId: null },
-          include: { breakdowns: true },
+          include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
           orderBy: [{ order: "asc" }, { createdAt: "asc" }],
         });
         for (let i = 0; i < subItems.length; i++) {

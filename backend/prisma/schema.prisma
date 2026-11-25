@@ -698,6 +698,10 @@ model BvBreakdown {
 
   subTotal Decimal @db.Decimal(14, 4)
 
+  // Urutan tampil baris breakdown (0..n-1). Tanpa ini Postgres mengembalikan
+  // baris dalam urutan tak tentu setiap kali item di-update (delete+create).
+  order Int @default(0)
+
   @@index([bvItemId])
 }
 

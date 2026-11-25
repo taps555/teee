@@ -114,7 +114,7 @@ function diffBaselineSnapshots(baseline, current, role) {
 async function loadBaselineSnapshot(db, projectId) {
   const [groups, bvItems, rabItems] = await Promise.all([
     db.rabGroup.findMany({ where: { projectId }, orderBy: [{ order: "asc" }, { id: "asc" }] }),
-    db.bvItem.findMany({ where: { projectId }, include: { breakdowns: true }, orderBy: { id: "asc" } }),
+    db.bvItem.findMany({ where: { projectId }, include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } }, orderBy: { id: "asc" } }),
     db.rabItem.findMany({ where: { projectId }, include: { components: true }, orderBy: [{ order: "asc" }, { id: "asc" }] }),
   ]);
   return buildBaselineSnapshot({ groups, bvItems, rabItems });
