@@ -1,6 +1,5 @@
 "use strict";
 
-const ROMAN = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV","XV"];
 const ITEM_COLORS = ["FFFFE6E6", "FFE6F3FF", "FFE6FFE6", "FFFFF2E6", "FFF2E6FF", "FFE6FFFF", "FFFFF9E6", "FFFFE6F9"];
 
 function fmt2(cell) { cell.numFmt = "#,##0.00"; }
@@ -274,7 +273,7 @@ function drawTable(ws, title, groups, project, periods, startRow, themeColor = "
   };
 
   groups.forEach((group, idx) => {
-    ws.getCell(`B${r}`).value = ROMAN[idx] || String(idx + 1);
+    ws.getCell(`B${r}`).value = toRoman(idx + 1);
     colRange("B", lastPeriodCol).forEach((col) => fillSolid(ws.getCell(`${col}${r}`), themeColor));
     ws.getCell(`C${r}`).value = group.name.toUpperCase();
     ws.getRow(r).font = { bold: true };

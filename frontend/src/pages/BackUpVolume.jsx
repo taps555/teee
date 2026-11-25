@@ -23,7 +23,23 @@ import BvRabApprovalBar from '../components/BvRabApprovalBar';
 import { useUndoAction } from '../hooks/useUndoAction';
 import toast from 'react-hot-toast';
 
-const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV'];
+// Konversi angka ke romawi (mendukung nilai berapa pun, bukan cuma 1-15).
+const toRoman = (value) => {
+  let rest = Math.max(1, Math.floor(Number(value) || 0));
+  if (rest > 3999) return String(rest);
+  const table = [
+    [1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
+    [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
+  ];
+  let out = '';
+  for (const [amount, symbol] of table) {
+    while (rest >= amount) {
+      out += symbol;
+      rest -= amount;
+    }
+  }
+  return out;
+};
 
 // Fitur approval/baseline BV/RAB dinonaktifkan sementara. Komponen dan logika
 // tetap ada agar mudah diaktifkan kembali; saat false, tidak ada bar approval,
@@ -2641,7 +2657,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                   >
                     <div className={styles.groupTitle}>
                       <ChevronDown className={`${styles.groupChevron} ${isExpanded ? styles.groupChevronOpen : ''}`} size={17} />
-                      <span className={styles.groupIndex}>{ROMAN[groupOrdinal] || groupOrdinal + 1}</span>
+                      <span className={styles.groupIndex}>{toRoman(groupOrdinal + 1)}</span>
                       <span>{g.name}</span>
                     </div>
                     <div className={styles.groupActions} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} aria-disabled={approvalLocked} style={approvalLocked ? { pointerEvents: 'none', opacity: 0.5 } : undefined}>

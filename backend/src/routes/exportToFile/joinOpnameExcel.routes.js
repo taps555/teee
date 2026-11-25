@@ -1,5 +1,6 @@
 "use strict";
 const express = require("express");
+const { toRoman } = require("../../services/romanNumeral");
 const router = express.Router();
 const ExcelJS = require("exceljs");
 const { PrismaClient } = require("@prisma/client");
@@ -532,10 +533,7 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
         let globalItemIndex = 1;
         let dailyBobotSums = new Array(periods.length).fill(0);
 
-        const getRoman = (num) => {
-          const roman = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX"];
-          return roman[num - 1] || String(num);
-        };
+        const getRoman = (num) => toRoman(num);
 
         const drawRow = (isGroup, dataArray, isChild = false) => {
            const row = ws.getRow(currentRow++);

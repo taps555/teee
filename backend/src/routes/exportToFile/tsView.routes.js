@@ -1,6 +1,7 @@
 "use strict";
 
 const express = require("express");
+const { toRoman } = require("../../services/romanNumeral");
 const prisma = require("../../lib/prisma");
 
 const router = express.Router();
@@ -36,23 +37,6 @@ function fmtDate(d) {
   return `${dd}/${mm}/${yy}`;
 }
 
-const ROMAN = [
-  "I",
-  "II",
-  "III",
-  "IV",
-  "V",
-  "VI",
-  "VII",
-  "VIII",
-  "IX",
-  "X",
-  "XI",
-  "XII",
-  "XIII",
-  "XIV",
-  "XV",
-];
 
 const SUMMARY_ROW_STYLES = {
   "BOBOT RENCANA": "#ffe599",
@@ -232,7 +216,7 @@ function renderScheduleHtml(project, groups) {
   groups.forEach((group, idx) => {
     bodyHtml += `
       <tr class="group-row">
-        <td>${ROMAN[idx] || idx + 1}</td>
+        <td>${toRoman(idx + 1)}</td>
         <td colspan="${7 + maxWeek}">${escapeHtml(group.name.toUpperCase())}</td>
       </tr>
     `;
