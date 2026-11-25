@@ -29,7 +29,7 @@ function actorFromRequest(req) {
 }
 
 function snapshotInclude(entityType) {
-  return entityType === "BV_ITEM" ? { breakdowns: true } : { components: true };
+  return entityType === "BV_ITEM" ? { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } } : { components: true };
 }
 
 function projectAuditSnapshot(value, entityType) {
@@ -387,7 +387,7 @@ async function restoreSnapshot(db, entityType, snapshot, changedFields, role) {
     return db.bvItem.update({
       where: { id: snapshot.id },
       data,
-      include: { breakdowns: true },
+      include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
     });
   }
   if (entityType === "RAB_ITEM") {
@@ -491,7 +491,7 @@ async function restoreSingleBvItem(db, snapshot, role) {
       linkedGroupId: linkedGroupId || null,
       ...(breakdownsData.length > 0 ? { breakdowns: { create: breakdownsData } } : {}),
     },
-    include: { breakdowns: true },
+    include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
   });
 }
 
@@ -503,7 +503,7 @@ async function restoreSingleRabItem(db, snapshot, role) {
   const sourceJobTypeId = await safeForeignKey(db.jobType, snapshot.sourceJobTypeId);
 
   const VALID_SECTIONS = new Set(["UPAH", "BAHAN", "ALAT"]);
-  const componentsData = (snapshot.components || []).map(({ id, rabItemId, createdAt, updatedAt, ...row }) => ({
+  const componentsData = (snapshot.components || []).map(({ id, rabItemId, createdAt, updatedAt, ...row }, index) => ({
     name: row.name || "Komponen",
     unit: row.unit || "bh",
     section: VALID_SECTIONS.has(row.section) ? row.section : "BAHAN",
@@ -511,6 +511,7 @@ async function restoreSingleRabItem(db, snapshot, role) {
     unitPrice: row.unitPrice != null ? Number(row.unitPrice) : 0,
     lineTotal: row.lineTotal != null ? Number(row.lineTotal) : 0,
     grade: row.grade || "A",
+    order: row.order != null ? Number(row.order) : index,
   }));
 
   const existing = snapshot.id ? await db.rabItem.findUnique({ where: { id: snapshot.id }, select: { id: true } }) : null;

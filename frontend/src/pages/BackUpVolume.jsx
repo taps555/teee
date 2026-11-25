@@ -1538,7 +1538,11 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
 
     const nextGroupId = targetItem.groupId || null;
     try {
-      const nextOrder = targetItem.children?.length || 0;
+      // Pakai order terbesar + 1 (bukan jumlah anak) supaya tidak menabrak
+      // order anak yang sudah ada ketika ada celah/kembar.
+      const nextOrder = (targetItem.children || []).reduce(
+        (max, child) => Math.max(max, Number(child.order) || 0), -1,
+      ) + 1;
       await reorderItems([
         { id: sourceId, order: nextOrder, groupId: nextGroupId, parentBvItemId: targetItem.id },
       ]);

@@ -47,11 +47,11 @@ function colRange(startCol, endCol) {
 
 // include nested children BvItem (header -> sub-item -> breakdown)
 const bvItemInclude = {
-  breakdowns: true,
+  breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
   sourceJobType: true,
   children: {
     include: {
-      breakdowns: true,
+      breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
       sourceJobType: true,
     },
     orderBy: { createdAt: "asc" },

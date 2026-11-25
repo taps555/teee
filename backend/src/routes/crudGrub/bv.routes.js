@@ -326,11 +326,11 @@ router.post(
         breakdowns: { create: breakdownRows },
       },
       include: {
-        breakdowns: true,
+        breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
         sourceJobType: true,
         workCategory: true,
         workSubCategory: true,
-        children: { include: { breakdowns: true } },
+        children: { include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } } },
       },
     });
 
@@ -353,28 +353,37 @@ router.get("/projects/:projectId/bv-items", verifyToken, async (req, res) => {
     // GET = baca. Template PELAKSANA bv:MANAGE boleh baca (guard tulis tetap via authorizeRoles di PUT/POST/DELETE).
     // ensureBvRole khusus mutasi — jangan blokir baca di sini.
     const { projectId } = req.params;
+    // Include minimal: relasi hanya diambil kolom yang dipakai UI/withStatus.
+    // Versi lama memakai `true` (seluruh baris) sehingga payload BV membengkak
+    // ~3.3 KB per baris; field di bawah ini cukup untuk tabel, filter, status
+    // link, dan modal edit.
+    const bvInclude = {
+      breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
+      linkedRabItem: {
+        select: {
+          id: true, parentId: true, groupId: true, name: true, volume: true,
+          paymentUnit: true, isHeaderOnly: true, sourceJobTypeId: true,
+          workCategoryId: true, workSubCategoryId: true, discipline: true,
+        },
+      },
+      parentBvItem: { select: { linkedRabItemId: true } },
+      sourceJobType: {
+        select: { id: true, name: true, reference: true, paymentUnit: true, grade: true },
+      },
+      workCategory: { select: { id: true, code: true, name: true } },
+      workSubCategory: { select: { id: true, code: true, name: true } },
+    };
+
     const items = await prisma.bvItem.findMany({
       where: { projectId, parentBvItemId: null },
       include: {
-        breakdowns: true,
-        linkedRabItem: true,
-        parentBvItem: { select: { linkedRabItemId: true } },
-        sourceJobType: true,
-        workCategory: true,
-        workSubCategory: true,
+        ...bvInclude,
         children: {
-          include: {
-            breakdowns: true,
-            linkedRabItem: true,
-            parentBvItem: { select: { linkedRabItemId: true } },
-            sourceJobType: true,
-            workCategory: true,
-            workSubCategory: true,
-          },
-          orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+          include: bvInclude,
+          orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
         },
       },
-      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     });
 
     const result = items.map(withStatus);
@@ -413,7 +422,7 @@ router.put(
     const existing = await prisma.bvItem.findUnique({
       where: { id },
       include: {
-        breakdowns: true,
+        breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
         linkedRabItem: { select: { discipline: true } },
       },
     });
@@ -649,7 +658,7 @@ router.put(
           totalVolume,
           ...(breakdownUpdate ? { breakdowns: breakdownUpdate } : {}),
         },
-        include: { breakdowns: true, sourceJobType: true },
+        include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] }, sourceJobType: true },
       });
 
       // A linked non-header leaf owns its RAB row's classification. Any change
@@ -748,7 +757,7 @@ router.put(
       });
 
       return saved;
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     const responseData = req.user?.role === "OWNER" ? updated : redactSellingFields(updated);
     res.json({ message: "Item BV berhasil diperbarui", data: responseData });
@@ -773,7 +782,7 @@ router.delete(
   try {
     const item = await prisma.bvItem.findUnique({
       where: { id: req.params.id },
-      include: { breakdowns: true },
+      include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
     });
     if (!item) return res.status(404).json({ error: "Item BV tidak ditemukan." });
     if (item.linkedRabItemId) {
@@ -791,8 +800,8 @@ router.delete(
 
     const allItems = await prisma.bvItem.findMany({
       where: { id: { in: subtreeIds } },
-      include: { breakdowns: true },
-      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+      include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     });
 
     if (allItems.length > 1) {
@@ -864,8 +873,8 @@ router.delete(
 
     const allItems = await prisma.bvItem.findMany({
       where: { id: { in: subtreeIds } },
-      include: { breakdowns: true },
-      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+      include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     });
 
     await recordBulkDelete(prisma, {
@@ -914,13 +923,13 @@ router.post(
       const sourceItems = await prisma.bvItem.findMany({
         where: { id: { in: uniqueIds } },
         include: {
-          breakdowns: true,
+          breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
           children: {
-            include: { breakdowns: true },
-            orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+            include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
+            orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
           },
         },
-        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
       });
 
       if (sourceItems.length === 0) {
@@ -942,7 +951,7 @@ router.post(
           const nextOrder = (maxOrderAgg._max.order ?? item.order) + 1;
 
           // Siapkan baris breakdown bersih
-          const clonedBreakdowns = (item.breakdowns || []).map((b) => ({
+          const clonedBreakdowns = (item.breakdowns || []).map((b, bIdx) => ({
             keterangan: b.keterangan,
             panjang: b.panjang,
             isPChecked: b.isPChecked,
@@ -961,6 +970,7 @@ router.post(
             jumlahBh: b.jumlahBh,
             waste: b.waste,
             subTotal: b.subTotal,
+            order: bIdx,
           }));
 
           const clonedItem = await tx.bvItem.create({
@@ -991,7 +1001,7 @@ router.post(
           if (Array.isArray(item.children) && item.children.length > 0) {
             for (let cIdx = 0; cIdx < item.children.length; cIdx++) {
               const child = item.children[cIdx];
-              const childBreakdowns = (child.breakdowns || []).map((b) => ({
+              const childBreakdowns = (child.breakdowns || []).map((b, bIdx) => ({
                 keterangan: b.keterangan,
                 panjang: b.panjang,
                 isPChecked: b.isPChecked,
@@ -1010,6 +1020,7 @@ router.post(
                 jumlahBh: b.jumlahBh,
                 waste: b.waste,
                 subTotal: b.subTotal,
+                order: bIdx,
               }));
 
               await tx.bvItem.create({
@@ -1036,7 +1047,7 @@ router.post(
             }
           }
         }
-      });
+      }, { timeout: 120000, maxWait: 15000 });
 
       res.status(201).json({
         message: `Berhasil menduplikasi ${sourceItems.length} item BV beserta relasinya.`,
@@ -1075,7 +1086,7 @@ router.patch(
       const ids = items.map((it) => it.id);
       const existing = await prisma.bvItem.findMany({
         where: { id: { in: ids }, projectId },
-        select: { id: true, groupId: true, linkedRabItemId: true },
+        select: { id: true, groupId: true, parentBvItemId: true, linkedRabItemId: true },
       });
       const byId = new Map(existing.map((row) => [row.id, row]));
 
@@ -1126,7 +1137,44 @@ router.patch(
             }
           }
         }
-      });
+
+        // Rapikan `order` per scope (groupId + parentBvItemId) menjadi 0..n-1.
+        // Nilai `order` kembar membuat urutan berubah sendiri setiap reload,
+        // karena Postgres mengembalikan baris seri dalam urutan tak tentu.
+        const scopeKey = (groupId, parentId) => `${groupId || "null"}::${parentId || "null"}`;
+        const scopes = new Set();
+        for (const it of items) {
+          const current = byId.get(it.id);
+          if (!current) continue;
+          const nextGroupId = it.groupId !== undefined ? it.groupId || null : current.groupId ?? null;
+          const nextParentId = it.parentBvItemId !== undefined ? it.parentBvItemId || null : current.parentBvItemId ?? null;
+          scopes.add(scopeKey(nextGroupId, nextParentId));
+          scopes.add(scopeKey(current.groupId, current.parentBvItemId));
+        }
+
+        for (const scope of scopes) {
+          const [rawGroupId, rawParentId] = scope.split("::");
+          const groupId = rawGroupId === "null" ? null : rawGroupId;
+          const parentBvItemId = rawParentId === "null" ? null : rawParentId;
+          const scopeRows = await tx.bvItem.findMany({
+            where: { projectId, groupId, parentBvItemId },
+            select: { id: true, order: true, linkedRabItemId: true },
+            orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+          });
+          for (let index = 0; index < scopeRows.length; index += 1) {
+            const row = scopeRows[index];
+            if (row.order !== index) {
+              await tx.bvItem.update({ where: { id: row.id }, data: { order: index } });
+            }
+            if (row.linkedRabItemId) {
+              await tx.rabItem.updateMany({
+                where: { id: row.linkedRabItemId, projectId, order: { not: index } },
+                data: { order: index },
+              });
+            }
+          }
+        }
+      }, { timeout: 120000, maxWait: 15000 });
 
       res.json({ message: "Urutan baris BV berhasil disimpan." });
     } catch (error) {
@@ -1288,7 +1336,7 @@ async function rapikanAnak(tx, indukBvId) {
     where: { parentBvItemId: induk.id, linkedRabItemId: { not: null } },
     select: { linkedRabItemId: true },
     // Anak mengikuti urutan drag-and-drop BV, bukan urutan pembuatan.
-    orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
   if (anak.length === 0) return;
 
@@ -1344,7 +1392,7 @@ async function hitungInsertOrderDariBv(tx, bvItem, finalGroupId) {
       createdAt: true,
       linkedRabItem: { select: { order: true } },
     },
-    orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 
   const targetOrder = Number(bvItem.order) || 0;
@@ -1599,7 +1647,7 @@ router.post("/bv-items/:id/link-to-rab", verifyToken, authorizeRoles("OWNER", "A
       });
 
       return { rabItem, bvItem: updatedBv };
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     const responseData = req.user?.role === "OWNER" ? result : redactSellingFields(result);
     res
@@ -1648,7 +1696,7 @@ router.post("/bv-items-bulk/link-to-rab", verifyToken, authorizeRoles("OWNER", "
       // 1. Ambil semua data BV yang diceklis sekaligus, urut tampil BV.
       const bvItemsRaw = await tx.bvItem.findMany({
         where: { id: { in: uniqueItemIds } },
-        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
       });
 
       // 2. Pisahkan induk dan anak; induk wajib dibuat lebih dahulu.
@@ -1768,7 +1816,7 @@ router.post("/bv-items-bulk/link-to-rab", verifyToken, authorizeRoles("OWNER", "
       }
 
       return linkedCount;
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     res.json({
       message: `${results} Item BV berhasil di-link ke RAB dengan struktur yang rapi!`,
@@ -1817,7 +1865,7 @@ router.post("/bv-items-bulk/sync", verifyToken, authorizeRoles("OWNER", "ADMIN",
           linkedRabItemId: { not: null },
         },
         include: { linkedRabItem: true },
-        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
       });
 
       for (const bvItem of bvItems) {
@@ -1898,7 +1946,7 @@ router.post("/bv-items-bulk/sync", verifyToken, authorizeRoles("OWNER", "ADMIN",
       }
 
       return syncedCount;
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     res.json({
       message: `Sukses! ${results} item BV berhasil disinkronkan kembali ke RAB.`,
@@ -2033,7 +2081,7 @@ router.post("/bv-items/:id/sync", verifyToken, authorizeRoles("OWNER", "ADMIN", 
       await rapikanAnak(tx, id);
 
       return hasil;
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     const responseData = req.user?.role === "OWNER" ? updated : redactSellingFields(updated);
     res.json({
@@ -2108,7 +2156,7 @@ router.post("/bv-items/:id/unlink", verifyToken, authorizeRoles("OWNER", "ADMIN"
         where: { id },
         data: { linkedRabItemId: null },
       });
-    });
+    }, { timeout: 120000, maxWait: 15000 });
 
     res.json({ message: "Berhasil Unlink! Item dikembalikan ke Modul BV." });
   } catch (error) {
@@ -2147,8 +2195,8 @@ async function buildBvSheetXLSX(ws, projectId, project, labelFilter) {
   const groups = await prisma.rabGroup.findMany({
     where: { projectId, parentId: null },
     include: {
-      bvItems: { where: { parentBvItemId: null }, include: { breakdowns: true, children: { include: { breakdowns: true }, orderBy: { createdAt: "asc" } } }, orderBy: { createdAt: "asc" } },
-      children: { include: { bvItems: { where: { parentBvItemId: null }, include: { breakdowns: true, children: { include: { breakdowns: true }, orderBy: { createdAt: "asc" } } }, orderBy: { createdAt: "asc" } } } },
+      bvItems: { where: { parentBvItemId: null }, include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] }, children: { include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } }, orderBy: { createdAt: "asc" } } }, orderBy: { createdAt: "asc" } },
+      children: { include: { bvItems: { where: { parentBvItemId: null }, include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] }, children: { include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] } }, orderBy: { createdAt: "asc" } } }, orderBy: { createdAt: "asc" } } } },
     },
     orderBy: { order: "asc" },
   });
@@ -2499,10 +2547,10 @@ async function buildBvSheetFiltered(
       bvItems: {
         where: { parentBvItemId: null },
         include: {
-          breakdowns: true,
+          breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
           sourceJobType: true,
           children: {
-            include: { breakdowns: true, sourceJobType: true },
+            include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] }, sourceJobType: true },
             orderBy: { createdAt: "asc" },
           },
         },
@@ -2513,10 +2561,10 @@ async function buildBvSheetFiltered(
           bvItems: {
             where: { parentBvItemId: null },
             include: {
-              breakdowns: true,
+              breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] },
               sourceJobType: true,
               children: {
-                include: { breakdowns: true, sourceJobType: true },
+                include: { breakdowns: { orderBy: [{ order: "asc" }, { id: "asc" }] }, sourceJobType: true },
                 orderBy: { createdAt: "asc" },
               },
             },
