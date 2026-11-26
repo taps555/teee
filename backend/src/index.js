@@ -147,6 +147,7 @@ app.use("/api/work-categories", workCategoryRouter);
 
 app.use("/api", require("./routes/exportToFile/bvExport.routes"));
 app.use("/api", require("./routes/exportToFile/fullExport.routes"));
+app.use("/api", require("./routes/exportToFile/documentExport.routes"));
 
 app.use("/api", require("./routes/exportToFile/rabView.routes"));
 app.use("/api", require("./routes/exportToFile/bvView.routes"));

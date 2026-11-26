@@ -71,6 +71,8 @@ function resolveModule(pathname) {
   if (path.includes('/complaint') || path.includes('/bast')) return 'project';
   if (path.startsWith('/api/tasks')) return 'task_board';
   if (path.includes('lapangan')) return 'purchasing';
+  // Pusat unduh dokumen mengikuti akses RAB (isinya RAB/BV/TS).
+  if (path.includes('/document-export')) return 'rab';
   if (path.includes('/rab-items') || path.startsWith('/api/rab')) return 'rab';
   if (path.includes('/bv-items') || path.startsWith('/api/bv')) return 'bv';
   if (path.includes('/survey') || path.startsWith('/api/surveys')) return 'survey';
@@ -85,7 +87,11 @@ function resolveModule(pathname) {
 
 function isWrite(req) {
   const method = (req.method || 'GET').toUpperCase();
-  return method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
+  // Unduh dokumen memakai POST hanya untuk mengirim pilihan, sifatnya baca.
+  const path = String(req.originalUrl || req.url || '').toLowerCase();
+  if (path.includes('/document-export')) return false;
+  return true;
 }
 
 function accessFromKeys(module, grantedKeys) {

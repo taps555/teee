@@ -22,6 +22,7 @@ const BackUpVolume = lazy(() => import("./pages/BackUpVolume"));
 const DataSurvey = lazy(() => import("./pages/DataSurvey"));
 const RabBudgeting = lazy(() => import("./pages/RabBudgeting"));
 const SpkPage = lazy(() => import("./pages/SpkPage"));
+const DocumentExportPage = lazy(() => import("./pages/DocumentExportPage"));
 const GlobalSchedulePage = lazy(() => import("./pages/GlobalSchedulePage"));
 const TimeSchedulePage = lazy(() => import("./pages/TimeSchedulePage"));
 const JoinOpnamePage = lazy(() => import("./pages/JoinOpnamePage"));
@@ -69,7 +70,7 @@ function App() {
     const tabFromPath = path.split('/')[0];
     const validTabs = [
       'dashboard', 'project-board', 'task-board', 'upload-hspk', 'data-survey',
-      'bv', 'backup-volume', 'rab', 'spk-client', 'spk-subcon', 'finance', 'pembelian-siap-pakai', 'po-material', 'po-jasa', 'kelola-jasa',
+      'bv', 'backup-volume', 'rab', 'spk-client', 'spk-subcon', 'document-export', 'finance', 'pembelian-siap-pakai', 'po-material', 'po-jasa', 'kelola-jasa',
       'retur-pembelian', 'pengajuan-bayar', 'permintaan-bayar', 'pembayaran-supplier', 'invoice-supplier', 'pembayaran-jasa', 'invoice-jasa', 'pembayaran-finance', 'invoice-penjualan', 'invoice-operasional',
       'laporan-harian', 'global-schedule', 'time-schedule', 'join-opname', 'bast', 'complain',
       'item-tracking', 'habis-pakai', 'buku-besar', 'work-categories', 'hspk-editor', 'transfer-bank', 'laporan-laba', 'settings'
@@ -213,6 +214,7 @@ function App() {
             )}
             {activeTab === "spk-client" && <SpkPage key={`client-${globalProjectId || "none"}`} initialProjectId={globalProjectId} type="CLIENT" />}
             {activeTab === "spk-subcon" && <SpkPage key={`subcon-${globalProjectId || "none"}`} initialProjectId={globalProjectId} type="SUBCON" />}
+            {activeTab === "document-export" && <DocumentExportPage key={`docx-${globalProjectId || "none"}`} initialProjectId={globalProjectId} />}
             {activeTab === "finance" && <FinancePage key={globalProjectId || "none"} initialProjectId={globalProjectId} />}
             {activeTab === "pembelian-siap-pakai" && <FinancePage key={globalProjectId || "none"} initialProjectId={globalProjectId} />}
             {activeTab === "po-material" && <PurchaseOrderPage />}
