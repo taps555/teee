@@ -9,16 +9,39 @@ const multer = require("multer");
 const path = require("path");
 const fs = require("fs");
 
+const PROGRESS_UPLOAD_PREFIX = "/uploads/progress/";
+const PROGRESS_UPLOAD_DIR = path.resolve(process.cwd(), "public/uploads/progress");
+
+function resolveSafeProgressPhotoPath(photoUrl) {
+  if (typeof photoUrl !== "string") return null;
+  const trimmed = photoUrl.trim();
+  if (!trimmed.startsWith(PROGRESS_UPLOAD_PREFIX)) return null;
+  const relativeName = trimmed.slice(PROGRESS_UPLOAD_PREFIX.length);
+  if (
+    !relativeName ||
+    relativeName.includes("/") ||
+    relativeName.includes("\\") ||
+    relativeName.includes("..")
+  ) {
+    return null;
+  }
+  const resolved = path.resolve(PROGRESS_UPLOAD_DIR, relativeName);
+  const dirWithSep = PROGRESS_UPLOAD_DIR.endsWith(path.sep)
+    ? PROGRESS_UPLOAD_DIR
+    : PROGRESS_UPLOAD_DIR + path.sep;
+  if (!resolved.startsWith(dirWithSep)) return null;
+  return resolved;
+}
+
 // ==========================================
 // 2. TAMBAHKAN KONFIGURASI STORAGE DI SINI
 // ==========================================
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
-    const dir = "./public/uploads/progress";
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+    if (!fs.existsSync(PROGRESS_UPLOAD_DIR)) {
+      fs.mkdirSync(PROGRESS_UPLOAD_DIR, { recursive: true });
     }
-    cb(null, dir);
+    cb(null, PROGRESS_UPLOAD_DIR);
   },
   filename: function (req, file, cb) {
     const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
@@ -130,7 +153,82 @@ router.put(
     }
   },
 );
-module.exports = router;
+
+/** DELETE /rab-items/:id/progress/photo — hapus satu foto progress harian */
+router.delete("/rab-items/:id/progress/photo", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const rawDate = req.body?.date ?? req.query?.date;
+    const rawPhotoUrl = req.body?.photoUrl ?? req.query?.photoUrl;
+
+    if (!rawDate || !rawPhotoUrl) {
+      return res
+        .status(400)
+        .json({ error: "Field date dan photoUrl wajib diisi." });
+    }
+
+    const normalizedDate = new Date(rawDate);
+    if (Number.isNaN(normalizedDate.getTime())) {
+      return res.status(400).json({ error: "Format tanggal tidak valid." });
+    }
+    normalizedDate.setUTCHours(0, 0, 0, 0);
+
+    const photoUrl = String(rawPhotoUrl).trim();
+    const safeFilePath = resolveSafeProgressPhotoPath(photoUrl);
+    if (!safeFilePath) {
+      return res.status(400).json({ error: "URL foto tidak valid." });
+    }
+
+    const existingProgress = await prisma.dailyProgress.findUnique({
+      where: {
+        rabItemId_date: { rabItemId: id, date: normalizedDate },
+      },
+    });
+
+    if (!existingProgress) {
+      return res.status(404).json({
+        error: "Data progress pada tanggal tersebut tidak ditemukan.",
+      });
+    }
+
+    const currentPhotos = Array.isArray(existingProgress.photoUrls)
+      ? existingProgress.photoUrls
+      : [];
+
+    if (!currentPhotos.includes(photoUrl)) {
+      return res.status(404).json({
+        error: "Foto tidak ditemukan pada progress tanggal tersebut.",
+      });
+    }
+
+    const updatedPhotoUrls = currentPhotos.filter((u) => u !== photoUrl);
+
+    const updated = await prisma.dailyProgress.update({
+      where: { id: existingProgress.id },
+      data: { photoUrls: updatedPhotoUrls },
+    });
+
+    fs.unlink(safeFilePath, (err) => {
+      if (err && err.code !== "ENOENT") {
+        console.error(
+          "Gagal menghapus file foto progress:",
+          safeFilePath,
+          err.message,
+        );
+      }
+    });
+
+    return res.status(200).json({
+      message: "Foto berhasil dihapus.",
+      data: updated,
+    });
+  } catch (error) {
+    console.error("Error Delete Progress Photo:", error);
+    return res
+      .status(500)
+      .json({ error: error.message || "Terjadi kesalahan pada server." });
+  }
+});
 
 /** GET /projects/:projectId/join-opname — breakdown progress harian per item */
 router.get("/projects/:projectId/join-opname", async (req, res) => {

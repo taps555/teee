@@ -17,7 +17,7 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
     projectId, projectList, loadingProjects, projectError,
     data, loading, error, notice,
     selectedDate, progressInputs, busyItems,
-    handleProjectChange, handleDateChange, handleProgressChange, handleFileChange, handleSaveProgress,
+    handleProjectChange, handleDateChange, handleProgressChange, handleFileChange, handleRemovePendingFile, handleDeletePhoto, handleSaveProgress,
     items, days, totalDays, startDate, groupedItems, selectedDay, summary,
     discipline, setDiscipline, filterLabel, setFilterLabel,
     activeSubCategoryId, setActiveSubCategoryId,
@@ -258,6 +258,8 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                   selectedDate={selectedDate}
                   handleProgressChange={handleProgressChange}
                   handleFileChange={handleFileChange}
+                  handleRemovePendingFile={handleRemovePendingFile}
+                  handleDeletePhoto={handleDeletePhoto}
                   handleSaveProgress={handleSaveProgress}
                 />
               </div>

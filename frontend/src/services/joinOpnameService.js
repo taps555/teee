@@ -60,6 +60,18 @@ export const joinOpnameService = {
     return handleResponse(response);
   },
 
+  deleteProgressPhoto: async (rabItemId, date, photoUrl) => {
+    const response = await fetch(buildApiUrl(API_BASE_URL, `/rab-items/${rabItemId}/progress/photo`), {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        ...joinOpnameService.getAuthHeaders(),
+      },
+      body: JSON.stringify({ date, photoUrl }),
+    });
+    return handleResponse(response);
+  },
+
   exportPdf: (projectId, filterValue, date, type, workSubCategoryId) => {
     const url = new URL(`${API_BASE_URL}/projects/${projectId}/join-opname/export/pdf`);
     if (filterValue && filterValue !== "General") {

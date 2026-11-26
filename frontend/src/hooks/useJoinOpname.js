@@ -55,7 +55,7 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
 
       result[item.rabItemId] = {
         percent: defaultPercent,
-        files: null,
+        files: [],
         existingPhotoUrls: breakdown?.photoUrls || []
       };
     });
@@ -180,12 +180,97 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
     setUnsavedChanges(prev => new Set(prev).add(rabItemId));
   };
 
-  const handleFileChange = (rabItemId, files) => {
+  const handleFileChange = (rabItemId, fileList) => {
+    const newFiles = Array.from(fileList || []);
+    if (newFiles.length === 0) return;
+    setProgressInputs((prev) => {
+      const current = prev[rabItemId] || { percent: "0", files: [], existingPhotoUrls: [] };
+      return {
+        ...prev,
+        [rabItemId]: {
+          ...current,
+          files: [...(current.files || []), ...newFiles]
+        }
+      };
+    });
+    setUnsavedChanges(prev => new Set(prev).add(rabItemId));
+  };
+
+  const handleRemovePendingFile = (rabItemId, fileIndex) => {
+    const current = progressInputs[rabItemId];
+    if (!current || !Array.isArray(current.files)) return;
+    const nextFiles = current.files.filter((_, idx) => idx !== fileIndex);
     setProgressInputs((prev) => ({
       ...prev,
-      [rabItemId]: { ...prev[rabItemId], files: files }
+      [rabItemId]: { ...prev[rabItemId], files: nextFiles }
     }));
-    setUnsavedChanges(prev => new Set(prev).add(rabItemId));
+
+    if (nextFiles.length === 0) {
+      const item = (data?.items || []).find((it) => it.rabItemId === rabItemId);
+      const breakdown = (item?.dailyBreakdown || []).find((day) => toInputDate(day.date) === selectedDate);
+      const initialPercent = breakdown && breakdown.hasProgress ? String(breakdown.progress ?? 0) : "0";
+      if (String(current.percent ?? "0") === initialPercent) {
+        setUnsavedChanges((prev) => {
+          const next = new Set(prev);
+          next.delete(rabItemId);
+          return next;
+        });
+      }
+    }
+  };
+
+  const handleDeletePhoto = async (item, photoUrl) => {
+    if (!projectId || !selectedDate || !photoUrl) return;
+    if (!window.confirm("Yakin ingin menghapus foto ini?")) return;
+
+    setBusyItems((prev) => ({ ...prev, [item.rabItemId]: true }));
+
+    try {
+      await toast.promise(
+        joinOpnameService.deleteProgressPhoto(item.rabItemId, selectedDate, photoUrl),
+        {
+          loading: "Menghapus foto...",
+          success: "Foto berhasil dihapus.",
+          error: (err) => err.message || "Gagal menghapus foto."
+        }
+      );
+
+      setProgressInputs((prev) => {
+        const current = prev[item.rabItemId];
+        if (!current) return prev;
+        return {
+          ...prev,
+          [item.rabItemId]: {
+            ...current,
+            existingPhotoUrls: (current.existingPhotoUrls || []).filter((u) => u !== photoUrl)
+          }
+        };
+      });
+
+      setData((prev) => {
+        if (!prev?.items) return prev;
+        return {
+          ...prev,
+          items: prev.items.map((it) => {
+            if (it.rabItemId !== item.rabItemId) return it;
+            return {
+              ...it,
+              dailyBreakdown: (it.dailyBreakdown || []).map((day) => {
+                if (toInputDate(day.date) !== selectedDate) return day;
+                return {
+                  ...day,
+                  photoUrls: (day.photoUrls || []).filter((u) => u !== photoUrl)
+                };
+              })
+            };
+          })
+        };
+      });
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setBusyItems((prev) => ({ ...prev, [item.rabItemId]: false }));
+    }
   };
 
   const handleSaveProgress = async (item) => {
@@ -336,7 +421,7 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
     projectId, projectList, loadingProjects, projectError,
     data, loading, error, notice,
     selectedDate, progressInputs, busyItems,
-    handleProjectChange, handleDateChange, handleProgressChange, handleFileChange, handleSaveProgress,
+    handleProjectChange, handleDateChange, handleProgressChange, handleFileChange, handleRemovePendingFile, handleDeletePhoto, handleSaveProgress,
     items, days, totalDays, startDate, groupedItems, selectedDay, summary,
     discipline, setDiscipline, filterLabel, setFilterLabel,
     activeSubCategoryId, setActiveSubCategoryId,
