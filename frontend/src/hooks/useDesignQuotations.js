@@ -33,9 +33,27 @@ export const useDesignQuotations = (projectId) => {
     [projectId, fetchQuotations],
   );
 
+  const updateQuotation = useCallback(
+    async (id, payload) => {
+      const result = await designQuotationService.update(id, payload);
+      await fetchQuotations();
+      return result;
+    },
+    [fetchQuotations],
+  );
+
+  const removeQuotation = useCallback(
+    async (id) => {
+      const result = await designQuotationService.remove(id);
+      await fetchQuotations();
+      return result;
+    },
+    [fetchQuotations],
+  );
+
   useEffect(() => {
     fetchQuotations();
   }, [fetchQuotations]);
 
-  return { quotations, loading, error, refresh: fetchQuotations, createQuotation };
+  return { quotations, loading, error, refresh: fetchQuotations, createQuotation, updateQuotation, removeQuotation };
 };
