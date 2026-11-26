@@ -27,6 +27,7 @@ import {
   Banknote,
   ReceiptText,
   CalendarDays,
+  Download,
   Landmark,
   ArrowLeftRight,
   TrendingUp,
