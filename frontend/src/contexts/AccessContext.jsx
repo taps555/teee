@@ -59,8 +59,15 @@ export const AccessProvider = ({ children }) => {
   const value = useMemo(() => {
     const template = access?.template || null;
     const overrides = access?.overrides || {};
+    // OWNER & ADMIN punya akses penuh (ADMIN mengolah data operasional
+    // seperti OWNER; OWNER tetap punya kuasa lebih di level sistem).
+    const roleNow = access?.role || (() => {
+      try { return JSON.parse(localStorage.getItem('user'))?.role || null; } catch { return null; }
+    })();
+    const isFullAccess = roleNow === 'OWNER' || roleNow === 'ADMIN';
     const level = (module) => {
-      if (!template) return 'MANAGE'; // belum termuat / OWNER / fallback
+      if (isFullAccess) return 'MANAGE';
+      if (!template) return 'MANAGE'; // belum termuat / fallback
       return template[module] || 'NONE';
     };
     return {
@@ -70,7 +77,7 @@ export const AccessProvider = ({ children }) => {
       // True jika user ini punya pengecualian khusus di modul tsb.
       hasOverride: (module) => Object.keys(overrides).some((key) => key.startsWith(`${module}.`) && overrides[key]),
       projectScope: access?.projectScope ?? null,
-      role: access?.role ?? null,
+      role: roleNow,
       level,
       can: (module, min = 'READ') => {
         const rank = { NONE: 0, READ: 1, MANAGE: 2 };

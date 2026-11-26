@@ -10,7 +10,8 @@ const ACCESS_RANK = { NONE: 0, READ: 1, MANAGE: 2 };
 // rab.MANAGE atau ada baris Selling khusus (rab.SELLING).
 async function canSeeSellingPrice(user) {
   if (!user) return false;
-  if (user.role === 'OWNER') return true;
+  // ADMIN mengolah dokumen & harga seperti OWNER (keputusan pemilik sistem).
+  if (user.role === 'OWNER' || user.role === 'ADMIN') return true;
   const permissions = await prisma.permission.findMany({
     where: { module: 'rab' },
     select: { id: true, key: true },
@@ -95,7 +96,7 @@ function accessFromKeys(module, grantedKeys) {
 
 /**
  * Global enforcement RolePermission.
- * - OWNER selalu lolos.
+ * - OWNER & ADMIN selalu lolos.
  * - Template belum di-seed untuk role ini -> fail-open (guard lama per-route tetap jalan).
  * - Template terisi -> READ untuk GET, MANAGE untuk mutasi.
  */
@@ -107,7 +108,8 @@ function moduleAccessGuard() {
       req.projectScope = null;
       return next();
     }
-      if (req.user.role === 'OWNER') return next();
+      // OWNER & ADMIN punya akses penuh: keduanya mengolah data operasional.
+      if (req.user.role === 'OWNER' || req.user.role === 'ADMIN') return next();
 
       const module = resolveModule(req.originalUrl || req.url || '');
       if (!module) return next();

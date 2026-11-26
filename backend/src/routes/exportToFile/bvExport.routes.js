@@ -4,11 +4,12 @@ const express = require("express");
 const ExcelJS = require("exceljs");
 const prisma = require("../../lib/prisma");
 const { buildBvSheet } = require("../../services/bvExportHelper");
-const { verifyToken, authorizeRoles } = require("../../middleware/auth");
+const { verifyToken } = require("../../middleware/auth");
 
 const router = express.Router();
 
-router.get("/projects/:projectId/bv-items/export", verifyToken, authorizeRoles("ADMIN", "PERENCANA", "OWNER"), async (req, res) => {
+// Hak export mengikuti pengaturan akses modul bv (dijaga moduleAccessGuard).
+router.get("/projects/:projectId/bv-items/export", verifyToken, async (req, res) => {
   try {
     const { projectId } = req.params;
     const project = await prisma.project.findUnique({
@@ -43,7 +44,6 @@ router.get("/projects/:projectId/bv-items/export", verifyToken, authorizeRoles("
 router.get(
   "/projects/:projectId/bv-items/export-combined",
   verifyToken,
-  authorizeRoles("OWNER"),
   async (req, res) => {
     try {
       const { projectId } = req.params;

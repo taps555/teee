@@ -26,6 +26,7 @@ import { useRabItems } from "../hooks/useRabItems";
 import { useUndoAction } from "../hooks/useUndoAction";
 import toast from "react-hot-toast";
 import { fetchAPI } from "../services/api";
+import { useAccess } from "../contexts/AccessContext";
 import { workCategoryService } from "../services/workCategoryService";
 import { priceItemService } from "../services/priceItemService";
 import {
@@ -86,8 +87,15 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   // Overhead (%) adalah lever margin yang juga dipegang OWNER dan ADMIN di view RAB Selling.
   const canEditOverhead = ["OWNER", "ADMIN", "PERENCANA"].includes(user?.role) && !approvalLocked;
   const canManageOhComponents = Boolean(user?.role) && !approvalLocked;
-  const canExportRap = ["OWNER", "ADMIN", "PERENCANA"].includes(user?.role);
-  const canExportRAB = ["OWNER", "ADMIN"].includes(user?.role);
+  // Hak export mengikuti pengaturan akses (RBAC), bukan role hardcode:
+  // - RAP (harga modal)      : cukup akses modul rab.
+  // - RAB / RAP+RAB (jual)   : butuh Kelola RAB atau izin harga jual (override rab.*).
+  // - Back Up Volume         : cukup akses modul bv.
+  const { can, hasOverride } = useAccess();
+  const canExportRap = can("rab", "READ");
+  const canExportSelling = can("rab", "MANAGE") || hasOverride("rab");
+  const canExportBv = can("bv", "READ");
+  const canExportRAB = canExportSelling;
   const isSuperAdmin = user?.role === "OWNER" || user?.role === "ADMIN";
   const [showExportMenu, setShowExportMenu] = useState(false);
   const exportMenuRef = useRef(null);
@@ -1246,10 +1254,10 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   // ==========================================================
   const exportRabExcel = async (mode = "COMBINED") => {
     if (mode === "RAP" && !canExportRap) {
-      return toast.error("Export RAP hanya untuk OWNER, ADMIN, atau PERENCANA.");
+      return toast.error("Role ini belum punya akses modul RAB untuk export RAP.");
     }
-    if (mode !== "RAP" && !isSuperAdmin) {
-      return toast.error("Export RAB dan RAP + RAB hanya untuk OWNER.");
+    if (mode !== "RAP" && !canExportSelling) {
+      return toast.error("Export RAB / RAP+RAB memuat harga jual. Minta akses Kelola RAB atau izin harga jual kepada Owner.");
     }
     if (!projectId) return;
     try {
@@ -1271,6 +1279,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     }
   };
   const exportBvExcel = async () => {
+    if (!canExportBv) return toast.error("Role ini belum punya akses Back Up Volume.");
     if (!projectId) return;
     try {
       const params = new URLSearchParams();
@@ -1291,7 +1300,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     }
   };
   const exportFullExcel = async () => {
-    if (!isSuperAdmin) return toast.error("Hanya OWNER atau ADMIN yang dapat export lengkap.");
+    if (!canExportSelling) return toast.error("Export lengkap memuat harga jual. Minta akses Kelola RAB atau izin harga jual kepada Owner.");
     if (!projectId) return;
     const response = await fetch(`${API_BASE}/projects/${projectId}/export-all-tabs`, { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } });
     if (!response.ok) return toast.error("Gagal export lengkap.");
@@ -1307,8 +1316,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
   const openRabDocument = async ({ mode = "RAP" } = {}) => {
     if (!projectId) return;
-    if (mode === "RAB" && !isSuperAdmin) {
-      return toast.error("Hanya OWNER atau ADMIN yang dapat membuka RAB Selling.");
+    if (mode === "RAB" && !canExportSelling) {
+      return toast.error("Dokumen RAB Selling memuat harga jual. Minta akses Kelola RAB atau izin harga jual kepada Owner.");
     }
 
     const previewWindow = window.open("", "_blank");
@@ -1531,16 +1540,16 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                     padding: '6px 0'
                   }}>
                     {[
-                      ...((isSuperAdmin || canEditRap) ? [
+                      ...(canExportRap ? [
                         { label: `Ekspor RAP (Semua Kategori)`, action: () => exportRabExcel("RAP") },
                       ] : []),
-                      ...(isSuperAdmin ? [
+                      ...(canExportSelling ? [
                         { label: `Ekspor RAB (Semua Kategori)`, action: () => exportRabExcel("RAB") },
                         { label: `Ekspor RAP + RAB (Semua Kategori)`, action: () => exportRabExcel("COMBINED") },
                       ] : []),
-                      { label: `BackUp Volume (${activeCategoryLabel})`, action: exportBvExcel },
+                      ...(canExportBv ? [{ label: `BackUp Volume (${activeCategoryLabel})`, action: exportBvExcel }] : []),
                       { divider: true },
-                      ...(isSuperAdmin ? [{ label: 'Semua Label (Lengkap)', action: exportFullExcel }] : []),
+                      ...(canExportSelling ? [{ label: 'Semua Label (Lengkap)', action: exportFullExcel }] : []),
                       { label: 'Time Schedule', action: scheduleExport }
                     ].map((item, idx) => item.divider ? (
                       <div key={idx} style={{ height: '1px', backgroundColor: '#333', margin: '4px 0' }} />
