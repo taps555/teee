@@ -42,12 +42,23 @@ const DOCUMENTS = [
 
 const DOC_BY_CODE = new Map(DOCUMENTS.map((doc) => [doc.code, doc]));
 
-const CATEGORY_FILTERS = new Set(["ALL", "GENERAL", "INTERIOR", "SIPIL"]);
+// Back Up Volume difilter memakai disciplineLabel, bukan kode kategori pekerjaan.
+const BV_DISCIPLINES = new Set(["ALL", "GENERAL", "INTERIOR", "SIPIL"]);
+// Kategori RAB bersifat dinamis (MEP, STRUKTUR, ARSITEKTUR, ...), jadi kode
+// apa pun yang wajar diteruskan; kode tak dikenal akan menghasilkan sheet kosong
+// tetapi tidak boleh diam-diam berubah menjadi "semua kategori".
+const RAB_CODE = /^[A-Z0-9_-]{1,24}$/;
 const RAB_MODES = new Set(["COMBINED", "RAB", "RAP"]);
 
-function normalizeCategory(value) {
+function normalizeRabCategory(value) {
   const code = String(value || "ALL").trim().toUpperCase();
-  return CATEGORY_FILTERS.has(code) ? code : "ALL";
+  if (code === "ALL" || code === "") return "ALL";
+  return RAB_CODE.test(code) ? code : "ALL";
+}
+
+function normalizeBvCategory(value) {
+  const code = String(value || "ALL").trim().toUpperCase();
+  return BV_DISCIPLINES.has(code) ? code : "ALL";
 }
 
 function normalizeMode(value) {
@@ -55,8 +66,27 @@ function normalizeMode(value) {
   return RAB_MODES.has(mode) ? mode : "COMBINED";
 }
 
-function categoryFilterOf(category) {
-  return category === "ALL" ? null : category;
+/**
+ * Terjemahkan pilihan kategori dari UI menjadi filter item RAB.
+ * Kode kategori bersifat dinamis (MEP, STRUKTUR, ...), jadi harus dipetakan ke
+ * workCategoryId milik project — kalau hanya kode yang dikirim, helper akan
+ * menganggapnya "tanpa filter" dan seluruh item ikut ter-export.
+ */
+function resolveRabFilter(project, category) {
+  if (!category || category === "ALL") return null;
+  if (category === "GENERAL") return "GENERAL";
+  const entry = (project.workCategories || []).find(
+    (row) =>
+      row.isActive &&
+      row.workCategory?.isActive !== false &&
+      String(row.workCategory?.code || "").trim().toUpperCase() === category,
+  );
+  if (entry?.workCategoryId) {
+    return { workCategoryId: entry.workCategoryId, categoryCode: category };
+  }
+  // Kategori legacy berbasis disiplin (SIPIL/INTERIOR) tanpa master kategori.
+  if (["SIPIL", "INTERIOR"].includes(category)) return { categoryCode: category };
+  return null;
 }
 
 async function loadProject(projectId) {
@@ -77,12 +107,23 @@ router.get("/projects/:projectId/document-export/catalog", verifyToken, async (r
     const project = await loadProject(projectId);
     if (!project) return res.status(404).json({ error: "Project tidak ditemukan." });
 
-    const [rabItems, bvItems, rabGroups, tsPeriods, tsItems] = await Promise.all([
+    // Helper export RAB/BV hanya menggambar item yang sudah masuk group, jadi
+    // ketersediaan dihitung dari item bergroup — bukan seluruh item proyek.
+    const [rabItems, rabItemsInGroups, bvItems, bvItemsInGroups, rabGroups, tsItems, bvDisciplines] = await Promise.all([
       prisma.rabItem.count({ where: { projectId } }),
+      prisma.rabItem.count({ where: { projectId, groupId: { not: null } } }),
       prisma.bvItem.count({ where: { projectId } }),
+      prisma.bvItem.count({ where: { projectId, groupId: { not: null } } }),
       prisma.rabGroup.count({ where: { projectId, parentId: null } }),
-      prisma.timeSchedulePeriod ? prisma.timeSchedulePeriod.count({ where: { projectId } }) : Promise.resolve(0),
-      prisma.timeScheduleItem ? prisma.timeScheduleItem.count({ where: { projectId } }) : Promise.resolve(0),
+      // Time Schedule menempel pada RabItem (model TimeSchedule), bukan tabel periode.
+      prisma.timeSchedule
+        ? prisma.timeSchedule.count({ where: { rabItem: { projectId } } })
+        : Promise.resolve(0),
+      prisma.bvItem.findMany({
+        where: { projectId },
+        select: { disciplineLabel: true },
+        distinct: ["disciplineLabel"],
+      }),
     ]);
 
     const categories = (project.workCategories || [])
@@ -92,43 +133,58 @@ router.get("/projects/:projectId/document-export/catalog", verifyToken, async (r
         name: entry.workCategory.name || entry.workCategory.code,
       }));
 
-    const rabDetail = rabGroups > 0
-      ? `${rabGroups} group · ${rabItems} item`
-      : `${rabItems} item`;
+    const rabDetail = rabItemsInGroups > 0
+      ? `${rabGroups} group · ${rabItemsInGroups} item`
+      : "Belum ada item di dalam group";
+    const rabWarn = rabItems - rabItemsInGroups > 0
+      ? `${rabItems - rabItemsInGroups} item belum masuk group, tidak ikut terekspor`
+      : null;
+    const bvWarn = bvItems - bvItemsInGroups > 0
+      ? `${bvItems - bvItemsInGroups} baris belum masuk group, tidak ikut terekspor`
+      : null;
 
     const documents = DOCUMENTS.map((doc) => {
       if (doc.code === "rekap") {
         return {
           code: doc.code,
           label: doc.label,
-          available: rabItems > 0,
+          available: rabItemsInGroups > 0,
           detail: rabDetail,
+          warn: rabWarn,
         };
       }
       if (doc.code === "rab") {
         return {
           code: doc.code,
           label: doc.label,
-          available: rabItems > 0,
+          available: rabItemsInGroups > 0,
           detail: rabDetail,
+          warn: rabWarn,
         };
       }
       if (doc.code === "bv") {
         return {
           code: doc.code,
           label: doc.label,
-          available: bvItems > 0,
-          detail: `${bvItems} baris`,
+          available: bvItemsInGroups > 0,
+          detail: bvItemsInGroups > 0 ? `${bvItemsInGroups} baris` : "Belum ada baris di dalam group",
+          warn: bvWarn,
         };
       }
-      const total = tsPeriods + tsItems;
       return {
         code: doc.code,
         label: doc.label,
-        available: total > 0,
-        detail: total > 0 ? `${tsPeriods} periode · ${tsItems} item` : "Belum ada jadwal",
+        available: tsItems > 0,
+        detail: tsItems > 0 ? `${tsItems} item terjadwal` : "Belum ada jadwal",
+        warn: null,
       };
     });
+
+    const disciplines = [...new Set(
+      (bvDisciplines || [])
+        .map((row) => String(row.disciplineLabel || "").trim().toUpperCase())
+        .filter(Boolean),
+    )].sort();
 
     res.json({
       project: {
@@ -138,6 +194,7 @@ router.get("/projects/:projectId/document-export/catalog", verifyToken, async (r
         clientName: project.client?.name || null,
       },
       categories,
+      disciplines,
       documents,
     });
   } catch (error) {
@@ -171,8 +228,8 @@ router.post("/projects/:projectId/document-export", verifyToken, async (req, res
     }
 
     const options = req.body?.options || {};
-    const rabCategory = normalizeCategory(options.rabCategory);
-    const bvCategory = normalizeCategory(options.bvCategory);
+    const rabCategory = normalizeRabCategory(options.rabCategory);
+    const bvCategory = normalizeBvCategory(options.bvCategory);
     const rabMode = normalizeMode(options.rabMode);
 
     // Sheet yang memuat harga jual mengikuti izin harga jual (OWNER/ADMIN/Kelola RAB).
@@ -204,7 +261,7 @@ router.post("/projects/:projectId/document-export", verifyToken, async (req, res
         await runner(ws);
       } catch (error) {
         console.error(`Document export gagal pada sheet ${name}:`, error);
-        ws.spliceRows(1, ws.rowCount || 1);
+        ws.spliceRows(1, Math.max(1, ws.rowCount || 0));
         ws.getCell("A1").value = `Gagal membuat ${doc.label}: ${error.message || error}`;
         notes.push(`${doc.label}: ${error.message || "gagal dibuat"}`);
       }
@@ -218,14 +275,13 @@ router.post("/projects/:projectId/document-export", verifyToken, async (req, res
           buildRekapSheet(ws, projectId, project, { mode: rabMode }),
         );
       } else if (code === "rab") {
+        const rabFilter = resolveRabFilter(project, rabCategory);
         await addSheet(doc, (ws) =>
-          buildRabSheet(ws, projectId, project, categoryFilterOf(rabCategory), {
-            mode: rabMode,
-          }),
+          buildRabSheet(ws, projectId, project, rabFilter, { mode: rabMode }),
         );
       } else if (code === "bv") {
         await addSheet(doc, (ws) =>
-          buildBvSheet(ws, projectId, project, categoryFilterOf(bvCategory)),
+          buildBvSheet(ws, projectId, project, bvCategory === "ALL" ? null : bvCategory),
         );
       } else {
         await addSheet(doc, (ws) => buildTimeScheduleSheet(ws, projectId, project, prisma));

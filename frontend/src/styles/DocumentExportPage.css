@@ -12,7 +12,7 @@
   flex-direction: column;
   gap: 16px;
   max-width: 1120px;
-  padding: 4px 2px 24px;
+  padding: 6px 18px 24px;
   color: var(--docx-text);
 }
 
@@ -164,6 +164,7 @@
 
 .docx-name { font-size: 13px; font-weight: 600; }
 .docx-desc { font-size: 10.5px; color: var(--docx-muted); margin-top: 3px; }
+.docx-desc-warn { color: #d8a04b; }
 
 .docx-meta { display: flex; align-items: center; gap: 8px; }
 

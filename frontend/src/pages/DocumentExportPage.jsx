@@ -41,6 +41,7 @@ export default function DocumentExportPage({ initialProjectId = null }) {
       return;
     }
     setLoading(true);
+    setSelected([]);
     try {
       const data = await documentExportService.getCatalog(id);
       setCatalog(data);
@@ -64,6 +65,7 @@ export default function DocumentExportPage({ initialProjectId = null }) {
 
   const documents = catalog?.documents || [];
   const categories = catalog?.categories || [];
+  const disciplines = catalog?.disciplines || [];
 
   const orderedSelected = useMemo(
     () => ORDER.filter((code) => selected.includes(code)),
@@ -196,6 +198,7 @@ export default function DocumentExportPage({ initialProjectId = null }) {
                   <div>
                     <div className="docx-name">{doc.label}</div>
                     <div className="docx-desc">{describe(doc.code)}</div>
+                    {doc.warn && <div className="docx-desc docx-desc-warn">{doc.warn}</div>}
                   </div>
                   <div className="docx-meta">
                     <span className="docx-num">{doc.detail}</span>
@@ -258,12 +261,12 @@ export default function DocumentExportPage({ initialProjectId = null }) {
             </select>
           </label>
           <label className="docx-field">
-            <span>Kategori BV</span>
+            <span>Disiplin BV</span>
             <select value={bvCategory} onChange={(event) => setBvCategory(event.target.value)}>
-              <option value="ALL">Semua kategori</option>
-              {categories.map((category) => (
-                <option key={category.code} value={category.code}>
-                  {category.name || category.code}
+              <option value="ALL">Semua disiplin</option>
+              {(disciplines.length ? disciplines : ['GENERAL', 'INTERIOR', 'SIPIL']).map((code) => (
+                <option key={code} value={code}>
+                  {code}
                 </option>
               ))}
             </select>
