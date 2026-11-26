@@ -358,6 +358,21 @@ textarea.spk-input { min-height: 76px; resize: vertical; }
 .status-ditandatangani,
 .status-selesai { color: var(--spk-green); background: rgba(86, 195, 138, 0.07); }
 .status-dibatalkan { color: var(--spk-red); background: rgba(224, 116, 106, 0.07); }
+.spk-number-edit { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 2px; }
+.spk-number-edit input {
+  flex: 1 1 170px;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid var(--spk-border);
+  border-radius: 4px;
+  background: var(--spk-input);
+  color: var(--spk-text, #f2ead6);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+.spk-number-edit input:focus { outline: none; border-color: var(--spk-gold); box-shadow: 0 0 0 3px rgba(201, 162, 75, 0.08); }
+.spk-number-edit .spk-btn { min-height: 30px; padding: 0 9px; font-size: 10px; }
 .spk-record-actions { display: flex; justify-content: flex-end; gap: 5px; flex-wrap: wrap; }
 .spk-record-actions .spk-btn { min-height: 32px; padding: 0 10px; font-size: 10px; }
 .spk-inline-empty { padding: 22px; color: var(--spk-muted); font-size: 11px; text-align: center; }

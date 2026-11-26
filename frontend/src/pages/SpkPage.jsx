@@ -398,6 +398,22 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     }));
   };
 
+  // Ubah nomor SPK terbit secara manual (mis. tanggal/bulan atau urutan salah).
+  const [numberEdit, setNumberEdit] = useState({ id: null, value: '' });
+
+  const saveNumber = async (contract) => {
+    const value = String(numberEdit.value || '').trim();
+    if (!value) return toast.error('Nomor SPK wajib diisi.');
+    try {
+      await spkService.updateNumber(contract.id, value);
+      toast.success('Nomor SPK diperbarui.');
+      setNumberEdit({ id: null, value: '' });
+      await loadProjectData();
+    } catch (error) {
+      toast.error(error.message || 'Gagal mengubah nomor SPK.');
+    }
+  };
+
   const viewPdf = async (contract) => {
     const previewWindow = window.open('', '_blank');
     if (!previewWindow) return toast.error('Izinkan pop-up browser untuk melihat PDF.');
@@ -723,10 +739,26 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                   : contract.partyData?.secondParty?.name || contract.partyData?.contractorName || contract.partyData?.name || contract.snapshot?.party?.name || 'Kontraktor';
                 return <article key={contract.id} className="spk-record">
                   <div><span className="spk-record-type">SPK {contract.type === 'CLIENT' ? 'Client' : 'Subcon'}</span><strong>
-                    {contract.spkNumber
+                    {contract.spkNumber && numberEdit.id === contract.id ? (
+                      <span className="spk-number-edit">
+                        <input
+                          value={numberEdit.value}
+                          onChange={(event) => setNumberEdit({ id: contract.id, value: event.target.value })}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') saveNumber(contract);
+                            if (event.key === 'Escape') setNumberEdit({ id: null, value: '' });
+                          }}
+                          placeholder="002/SPK/026/011/DJP/2026"
+                          aria-label="Nomor SPK"
+                          autoFocus
+                        />
+                        <button type="button" className="spk-btn primary" onClick={() => saveNumber(contract)}><Save size={13} /> Simpan</button>
+                        <button type="button" className="spk-btn" onClick={() => setNumberEdit({ id: null, value: '' })}><XCircle size={13} /> Batal</button>
+                      </span>
+                    ) : (contract.spkNumber
                       || (contract.releasedSpkNumber
                         ? <span style={{ textDecoration: 'line-through', opacity: 0.65 }}>{contract.releasedSpkNumber}</span>
-                        : 'DRAF / belum bernomor')}
+                        : 'DRAF / belum bernomor'))}
                   </strong>
                   {!contract.spkNumber && contract.releasedSpkNumber && (
                     <small style={{ display: 'block', fontSize: 11, color: '#8a7f63' }}>nomor dibebaskan</small>
@@ -738,6 +770,7 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                     <button type="button" className="spk-btn" onClick={() => downloadPdf(contract)}><Download size={14} /> Unduh PDF</button>
                     {contract.status === 'DRAFT' && <button type="button" className="spk-btn" onClick={() => startEdit(contract)}><FileText size={14} /> Ubah</button>}
                     {contract.status === 'DRAFT' && <button type="button" className="spk-btn primary" onClick={() => issue(contract.id)}><Send size={14} /> Terbitkan</button>}
+                    {contract.spkNumber && contract.status !== 'DIBATALKAN' && numberEdit.id !== contract.id && <button type="button" className="spk-btn" onClick={() => setNumberEdit({ id: contract.id, value: contract.spkNumber })}><FileText size={14} /> Ubah nomor</button>}
                     {contract.status === 'TERBIT' && <button type="button" className="spk-btn" onClick={() => sign(contract.id)}><ShieldCheck size={14} /> Tandai ditandatangani</button>}
                     {(contract.status === 'DRAFT' || contract.status === 'TERBIT' || contract.status === 'DITANDATANGANI') && <button type="button" className="spk-btn danger" onClick={() => cancel(contract)}><XCircle size={14} /> Batalkan</button>}
                   </div>

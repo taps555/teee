@@ -15,6 +15,8 @@ const {
   buildSpkDocumentSnapshot,
   nextFreeSpkSequence,
   spkSequenceOf,
+  jakartaDateParts,
+  normalizeSpkNumberInput,
 } = require('../../services/spkService');
 const { renderSpkClientPdf, safeSpkPdfFilename } = require('../../services/spkClientPdfService');
 const { renderSpkSubconPdf, safeSpkSubconPdfFilename } = require('../../services/spkSubconPdfService');
@@ -448,6 +450,54 @@ router.patch('/spk-contracts/:id', async (req, res) => {
   }
 });
 
+// Ubah nomor SPK yang sudah terbit (mis. salah tanggal/bulan atau urutan).
+// Nomor lama tetap tercatat di snapshot.numberHistory untuk jejak audit.
+router.patch('/spk-contracts/:id/number', async (req, res) => {
+  try {
+    const spkNumber = normalizeSpkNumberInput(req.body?.spkNumber);
+    const existing = await prisma.spkContract.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: 'SPK tidak ditemukan.' });
+    if (existing.status === 'DRAFT') {
+      return res.status(400).json({ error: 'SPK masih draf. Gunakan tombol Terbitkan untuk memberi nomor.' });
+    }
+    if (existing.status === 'DIBATALKAN') {
+      return res.status(400).json({ error: 'SPK sudah dibatalkan, nomornya tidak dapat diubah.' });
+    }
+    if (existing.spkNumber === spkNumber) {
+      return res.json(serializeContract(existing));
+    }
+    const clash = await prisma.spkContract.findFirst({
+      where: { spkNumber, NOT: { id: existing.id } },
+      select: { id: true, spkNumber: true },
+    });
+    if (clash) {
+      return res.status(409).json({ error: `Nomor ${spkNumber} sudah dipakai SPK lain.` });
+    }
+    const snapshot = existing.snapshot || {};
+    const history = Array.isArray(snapshot.numberHistory) ? snapshot.numberHistory : [];
+    const updated = await prisma.spkContract.update({
+      where: { id: existing.id },
+      data: {
+        spkNumber,
+        snapshot: {
+          ...snapshot,
+          numberHistory: [
+            ...history,
+            { from: existing.spkNumber || null, to: spkNumber, at: new Date().toISOString(), byId: req.user?.userId || null },
+          ],
+        },
+      },
+      include: { terms: { orderBy: { order: 'asc' } } },
+    });
+    res.json(serializeContract(updated));
+  } catch (error) {
+    const message = error.message || 'Gagal mengubah nomor SPK.';
+    const status = /wajib|format|harus/i.test(message) ? 400 : 500;
+    if (status === 500) console.error('Update SPK number error:', error);
+    res.status(status).json({ error: message });
+  }
+});
+
 router.get('/spk-contracts/:id/pdf/:mode(view|download)', async (req, res) => {
   try {
     const contract = await prisma.spkContract.findUnique({
@@ -486,7 +536,7 @@ router.post('/spk-contracts/:id/issue', async (req, res) => {
       normalizeSpkTerms(contract.terms, Number(contract.contractValue), Number(contract.retentionPercent), true);
 
       const issuedAt = new Date();
-      const year = issuedAt.getFullYear();
+      const { year } = jakartaDateParts(issuedAt);
       // Nomor urut = angka terkecil yang belum dipakai pada tahun ini.
       // SPK berstatus DIBATALKAN dikecualikan, jadi nomornya kembali bebas
       // dan bisa dipakai proyek lain (tanpa menabrak nomor yang sudah terbit).
@@ -499,7 +549,7 @@ router.post('/spk-contracts/:id/issue', async (req, res) => {
         select: { spkNumber: true, issuedAt: true, createdAt: true },
       });
       const usedThisYear = issuedRows
-        .filter((row) => (row.issuedAt || row.createdAt || issuedAt).getFullYear() === year)
+        .filter((row) => jakartaDateParts(row.issuedAt || row.createdAt || issuedAt).year === year)
         .map((row) => row.spkNumber);
       const next = nextFreeSpkSequence(usedThisYear);
       const spkNumber = createSpkNumber(contract.type, next, issuedAt);
