@@ -15,7 +15,6 @@ const TAB_MODULE = {
   bv: 'bv',
   rab: 'rab',
   'spk-client': 'spk_client',
-  'document-export': 'rab',
   'spk-subcon': 'spk_subcon',
   finance: 'finance',
   'pengajuan-bayar': 'finance',
@@ -103,7 +102,7 @@ export const useAccess = () => useContext(AccessContext) || {
 // Guard halaman untuk akses URL langsung: blok tab yang tidak punya akses.
 const GUARD_MESSAGE = {
   project: 'Project', survey: 'Survey', hspk_editor: 'Editor HSPK/AHSP', upload_hspk: 'Upload HSPK / AHSP', design: 'Penawaran Desain', bv: 'Back Up Volume',
-  rab: 'RAB Budgeting', spk_client: 'SPK Client', spk_subcon: 'SPK Subcon', 'document-export': 'Unduh Dokumen',
+  rab: 'RAB Budgeting', spk_client: 'SPK Client', spk_subcon: 'SPK Subcon',
   finance: 'Finance', purchasing: 'Purchasing', setting: 'Setting', audit: 'Activity Log',
 };
 

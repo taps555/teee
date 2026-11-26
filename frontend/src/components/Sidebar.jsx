@@ -27,7 +27,6 @@ import {
   Banknote,
   ReceiptText,
   CalendarDays,
-  Download,
   Landmark,
   ArrowLeftRight,
   TrendingUp,
@@ -254,7 +253,7 @@ const Sidebar = ({ activeTab, setActiveTab, onLogout, user }) => {
             )}
 
             {/* DROPDOWN: DOCUMENT */}
-            {canAny("spk-client", "spk-subcon", "bast", "document-export") && (
+            {canAny("spk-client", "spk-subcon", "bast") && (
             <li>
               <button
                 type="button"
@@ -274,7 +273,6 @@ const Sidebar = ({ activeTab, setActiveTab, onLogout, user }) => {
                     <SubNavItem icon={FileText} label="SPK Client" tab="spk-client" />
                     <SubNavItem icon={FileText} label="SPK Subcon" tab="spk-subcon" />
                     <SubNavItem icon={FileText} label="Berita Acara (BAST)" tab="bast" />
-                    <SubNavItem icon={Download} label="Unduh Dokumen" tab="document-export" />
                   </ul>
                   )}
             </li>
