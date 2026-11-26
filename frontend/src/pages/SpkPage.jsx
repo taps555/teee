@@ -702,7 +702,6 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                   <div className="spk-schedule-grid">
                     <label className="spk-field"><span>Tanggal mulai *</span><input type="date" required className="spk-input" value={startDate} onChange={(event) => handleStartDateChange(event.target.value)} /></label>
                     <label className="spk-field"><span>Tanggal selesai *</span><input type="date" required className="spk-input" value={endDate} onChange={(event) => setEndDate(event.target.value)} /></label>
-                    <div className="spk-field"><span>Status nomor</span><div className="spk-input spk-readonly">{editingId ? 'Mengubah draft tanpa nomor' : 'Belum dialokasikan (Draft)'}</div></div>
                   </div>
                   <p className="spk-helper">Durasi dan tanggal wajib diisi; tanggal selesai otomatis dihitung dari tanggal mulai + durasi (hari kalender), dan tetap boleh diubah manual.</p>
                   <label className="spk-field spk-notes"><span>Catatan kontrak</span><textarea className="spk-input" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Catatan khusus draf SPK" /></label>

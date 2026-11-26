@@ -307,7 +307,7 @@ textarea.spk-input { min-height: 76px; resize: vertical; }
 .spk-percent-total.is-ready { border-color: rgba(86, 195, 138, 0.34); background: rgba(86, 195, 138, 0.055); }
 .spk-percent-total.is-ready strong { color: var(--spk-green); }
 .spk-payment-fields,
-.spk-schedule-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+.spk-schedule-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
 .spk-table-scroll { overflow-x: auto; margin-top: 14px; }
 .spk-term-table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 11px; }
 .spk-term-table th { padding: 8px 7px; border-bottom: 1px solid var(--spk-line); color: #8f856f; font-family: "JetBrains Mono", monospace; font-size: 9px; letter-spacing: 0.08em; text-align: left; text-transform: uppercase; }
