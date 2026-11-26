@@ -3,6 +3,13 @@
 const express = require("express");
 const prisma = require("../../lib/prisma");
 const { buildWorkCategoryItemWhere } = require("../../services/bvCalculationService");
+const {
+  toUtcDateKey,
+  getJakartaTodayKey,
+  utcDateFromKey,
+  computeItemScheduleTiming,
+  statusForProgress,
+} = require("../../services/scheduleStatusHelper");
 const router = express.Router();
 
 const multer = require("multer");
@@ -73,7 +80,10 @@ router.put(
       if (finalProgress > 100) finalProgress = 100;
 
 
-      const rabItem = await prisma.rabItem.findUnique({ where: { id } });
+      const rabItem = await prisma.rabItem.findUnique({
+        where: { id },
+        include: { timeSchedule: true },
+      });
       if (!rabItem) {
         return res.status(404).json({ error: "Item RAB tidak ditemukan." });
       }
@@ -85,7 +95,11 @@ router.put(
           : [];
 
       const normalizedDate = new Date(date);
+      if (Number.isNaN(normalizedDate.getTime())) {
+        return res.status(400).json({ error: "Format tanggal tidak valid." });
+      }
       normalizedDate.setUTCHours(0, 0, 0, 0);
+      const targetKey = toUtcDateKey(normalizedDate);
 
       // Ambil semua progress existing untuk item ini
       const allExisting = await prisma.dailyProgress.findMany({
@@ -100,6 +114,20 @@ router.put(
           existingProgressForToday = p;
         } else {
           existingSumExcludingToday += Number(p.progressPercent);
+        }
+      }
+
+      const tsEndKey = toUtcDateKey(rabItem.timeSchedule?.endDate);
+      if (tsEndKey && targetKey > tsEndKey && !existingProgressForToday) {
+        const sumThroughEnd = allExisting.reduce((sum, p) => {
+          const pKey = toUtcDateKey(p.date);
+          return pKey && pKey <= tsEndKey ? sum + Number(p.progressPercent) : sum;
+        }, 0);
+        if (sumThroughEnd >= 100) {
+          return res.status(400).json({
+            error:
+              "Item sudah mencapai 100% hingga akhir jadwal Time Schedule sehingga tidak dapat diisi sebagai keterlambatan.",
+          });
         }
       }
 
@@ -386,48 +414,103 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
       return sum + Number(it.rapTotalPrice);
     }, 0);
 
-    // total hari = selisih max endDate dan project.startDate
+    const todayKey = getJakartaTodayKey();
+
+    // Rentang tanggal mencakup jadwal TS + realisasi early/late + hari ini jika ada item telat aktif
     const timeSchedulesAgg = await prisma.timeSchedule.aggregate({
       where: { rabItem: { projectId } },
+      _min: { startDate: true },
       _max: { endDate: true },
     });
-    
+
+    const projectStartKey = toUtcDateKey(project.startDate);
+    let rangeStartKey = projectStartKey;
+    let rangeEndKey = projectStartKey;
+
+    const minTsStartKey = toUtcDateKey(timeSchedulesAgg._min?.startDate);
+    const maxTsEndKey = toUtcDateKey(timeSchedulesAgg._max?.endDate);
+    if (minTsStartKey && (!rangeStartKey || minTsStartKey < rangeStartKey)) {
+      rangeStartKey = minTsStartKey;
+    }
+    if (maxTsEndKey && (!rangeEndKey || maxTsEndKey > rangeEndKey)) {
+      rangeEndKey = maxTsEndKey;
+    }
+
+    let hasActiveLateItem = false;
+    allRabItems.forEach((it) => {
+      if (isParentWithChildren(it)) return;
+      const timing = computeItemScheduleTiming({
+        timeSchedule: it.timeSchedule,
+        dailyProgress: it.dailyProgress,
+        hasChildren: false,
+        referenceDateKey: todayKey,
+      });
+      if (timing.isActiveLate) hasActiveLateItem = true;
+      (it.dailyProgress || []).forEach((p) => {
+        const pKey = toUtcDateKey(p.date);
+        if (!pKey) return;
+        if (!rangeStartKey || pKey < rangeStartKey) rangeStartKey = pKey;
+        if (!rangeEndKey || pKey > rangeEndKey) rangeEndKey = pKey;
+      });
+    });
+
+    if (hasActiveLateItem && (!rangeEndKey || todayKey > rangeEndKey)) {
+      rangeEndKey = todayKey;
+    }
+
     let totalDays = 0;
-    const maxEndDate = timeSchedulesAgg._max.endDate;
-    if (project.startDate && maxEndDate) {
-      const diffMs = maxEndDate.getTime() - project.startDate.getTime();
-      totalDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24)) + 1;
-      if (totalDays < 0) totalDays = 0;
-    }
-
     const days = [];
-    for (let d = 0; d < totalDays; d++) {
-      const date = new Date(project.startDate);
-      date.setDate(date.getDate() + d);
-      days.push({ dayNumber: d + 1, date });
+    if (rangeStartKey && rangeEndKey && rangeEndKey >= rangeStartKey) {
+      const startUtc = utcDateFromKey(rangeStartKey);
+      const endUtc = utcDateFromKey(rangeEndKey);
+      const baseUtc = projectStartKey ? utcDateFromKey(projectStartKey) : startUtc;
+      const spanDays = Math.round((endUtc.getTime() - startUtc.getTime()) / 86400000) + 1;
+      totalDays = Math.max(0, spanDays);
+
+      for (let d = 0; d < totalDays; d++) {
+        const date = new Date(startUtc.getTime() + d * 86400000);
+        const diffFromBase = Math.round((date.getTime() - baseUtc.getTime()) / 86400000);
+        const dayNumber = diffFromBase >= 0 ? diffFromBase + 1 : diffFromBase;
+        days.push({ dayNumber, date });
+      }
     }
 
-    function statusFor(rekapPercent) {
-      if (rekapPercent >= 100) return "SELESAI";
-      if (rekapPercent >= 95) return "QUALITY CHECK";
-      if (rekapPercent >= 51) return "ON PROGRESS";
-      return "BELUM MULAI"; // 0-50%
+    function statusFor(rekapPercent, timing) {
+      const base = statusForProgress(rekapPercent);
+      if (base === "SELESAI" && timing?.isCompletedLate) {
+        return "SELESAI (TELAT)";
+      }
+      return base;
     }
+
+    // Pemetaan id parent RabItem untuk anak-anaknya
+    const bvIdToRabItemId = new Map();
+    rabItems.forEach((it) => {
+      if (it.bvItem?.id) bvIdToRabItemId.set(it.bvItem.id, it.id);
+    });
 
     const itemsData = rabItems.map(it => {
       const hasChildren = isParentWithChildren(it);
       
       let sumProgress = 0;
+      const progressEntries = {};
       const progressByDate = new Map(
         (it.dailyProgress || []).map((p) => {
           const pVal = Number(p.progressPercent);
           sumProgress += pVal;
-          return [
-            new Date(p.date).toISOString().slice(0, 10),
-            { percent: pVal, photoUrls: p.photoUrls || [] }
-          ];
+          const dateKey = toUtcDateKey(p.date);
+          const entry = { percent: pVal, photoUrls: p.photoUrls || [] };
+          if (dateKey) progressEntries[dateKey] = entry;
+          return [dateKey, entry];
         })
       );
+
+      const timing = computeItemScheduleTiming({
+        timeSchedule: it.timeSchedule,
+        dailyProgress: it.dailyProgress,
+        hasChildren,
+        referenceDateKey: todayKey,
+      });
       
       const actualRapTotal = hasChildren ? null : Number(it.rapTotalPrice);
       const weight = hasChildren
@@ -440,30 +523,40 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
         actualRapTotal,
         weight,
         progressByDate,
-        maxProgressSoFar: sumProgress // keeping property name for compatibility but it's now sum
+        progressEntries,
+        timing,
+        maxProgressSoFar: Math.min(100, Math.max(0, sumProgress))
       };
     });
 
     const items = itemsData.map((data) => {
-      const { it, hasChildren, actualRapTotal, weight, progressByDate } = data;
+      const { it, hasChildren, actualRapTotal, weight, progressByDate, progressEntries, timing } = data;
 
-      const rekapProgress = hasChildren ? null : data.maxProgressSoFar;
-      
-      const tsStart = it.timeSchedule?.startDate ? new Date(it.timeSchedule.startDate).setHours(0,0,0,0) : null;
-      const tsEnd = it.timeSchedule?.endDate ? new Date(it.timeSchedule.endDate).setHours(0,0,0,0) : null;
+      const rekapProgress = hasChildren ? null : timing.rekapProgress;
+      const tsStartKey = timing.tsStartKey;
+      const tsEndKey = timing.tsEndKey;
+      const hasSchedule = timing.hasSchedule;
 
       const dailyBreakdown = days.map((day) => {
-        const key = day.date.toISOString().slice(0, 10);
-        const dayTime = new Date(day.date).setHours(0,0,0,0);
+        const key = toUtcDateKey(day.date);
 
         const pData = hasChildren ? null : progressByDate.get(key);
         
         const progress = pData ? pData.percent : 0;
         const photoUrls = pData ? pData.photoUrls : [];
+        const hasActualWork = !!(pData && (pData.percent > 0 || (pData.photoUrls || []).length > 0));
 
-        let inSchedule = true;
-        if (tsStart && tsEnd) {
-          inSchedule = dayTime >= tsStart && dayTime <= tsEnd;
+        const inSchedule = hasSchedule
+          ? key >= tsStartKey && key <= tsEndKey
+          : true;
+
+        let timingTag = null;
+        if (!hasChildren && hasSchedule) {
+          if (key < tsStartKey && hasActualWork) {
+            timingTag = "EARLY";
+          } else if (key > tsEndKey && (hasActualWork || (rekapProgress < 100 && key <= todayKey))) {
+            timingTag = "LATE";
+          }
         }
 
         return {
@@ -474,16 +567,21 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
           bobot: hasChildren ? null : weight * (progress / 100),
           volume: hasChildren ? null : (progress / 100) * Number(it.volume),
           inSchedule,
-          hasProgress: !!pData
+          hasProgress: !!pData,
+          timingTag,
         };
       });
 
       const isChild = !!(it.bvItem?.parentBvItemId || it.parentId);
+      const parentRabItemId =
+        it.parentId ||
+        (it.bvItem?.parentBvItemId ? bvIdToRabItemId.get(it.bvItem.parentBvItemId) || null : null);
       const workCategory = it.workCategory || it.bvItem?.workCategory;
       const workSubCategory = it.workSubCategory || it.bvItem?.workSubCategory;
 
       return {
         rabItemId: it.id,
+        parentRabItemId,
         name: it.name,
         paymentUnit: hasChildren ? null : it.paymentUnit,
         volume: hasChildren ? null : it.volume,
@@ -494,6 +592,18 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
         groupName: it.groupName,
         isChild,
         hasChildren,
+        hasSchedule,
+        startDate: tsStartKey,
+        endDate: tsEndKey,
+        isEarly: timing.isEarly,
+        isLate: timing.isLate,
+        isActiveLate: timing.isActiveLate,
+        isCompletedLate: timing.isCompletedLate,
+        earlyDates: timing.earlyDates,
+        lateDates: timing.lateDates,
+        firstProgressDate: timing.firstProgressDate,
+        lastProgressDate: timing.lastProgressDate,
+        progressEntries: hasChildren ? {} : progressEntries,
         discipline: it.discipline,
         workCategoryId: it.workCategoryId || it.bvItem?.workCategoryId,
         workCategoryCode: workCategory ? workCategory.code : null,
@@ -508,7 +618,7 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
         } : null,
         dailyBreakdown,
         rekapProgress,
-        status: hasChildren ? null : statusFor(rekapProgress),
+        status: hasChildren ? null : statusFor(rekapProgress, timing),
         isByOwner: it.isByOwner,
         isStip: it.isStip,
       };

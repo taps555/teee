@@ -74,3 +74,26 @@ export function toInputDate(value) {
   if (Number.isNaN(date.getTime())) return "";
   return date.toISOString().slice(0, 10);
 }
+
+export function sanitizeFilePart(value) {
+  return String(value || "")
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+export function formatFilenameDate(dateStr) {
+  if (!dateStr) return "";
+  const clean = String(dateStr).slice(0, 10);
+  const [y, m, d] = clean.split("-");
+  if (y && m && d) return `${d}-${m}-${y}`;
+  return sanitizeFilePart(clean);
+}
+
+export function getLocalTodayInputDate() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}

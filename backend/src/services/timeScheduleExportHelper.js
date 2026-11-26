@@ -1,6 +1,11 @@
 "use strict";
 
 const { toRoman } = require("./romanNumeral");
+const {
+  getJakartaTodayKey,
+  computeItemScheduleTiming,
+  formatScheduleTimingBadge,
+} = require("./scheduleStatusHelper");
 
 const ITEM_COLORS = ["FFFFE6E6", "FFE6F3FF", "FFE6FFE6", "FFFFF2E6", "FFF2E6FF", "FFE6FFFF", "FFFFF9E6", "FFFFE6F9"];
 
@@ -19,12 +24,20 @@ function colLetter(n) {
 }
 const weekCol = (w) => colLetter(9 + w);
 
+function colIndexFromLetter(colStr) {
+  let num = 0;
+  for (let i = 0; i < colStr.length; i++) {
+    num = num * 26 + (colStr.charCodeAt(i) - 64);
+  }
+  return num;
+}
+
 function colRange(startCol, endCol) {
   const cols = [];
-  let c = startCol.charCodeAt(0);
-  const end = endCol.charCodeAt(0);
+  let c = colIndexFromLetter(startCol);
+  const end = colIndexFromLetter(endCol);
   while (c <= end) {
-    cols.push(String.fromCharCode(c));
+    cols.push(colLetter(c));
     c++;
   }
   return cols;
@@ -128,7 +141,9 @@ function drawTable(ws, title, groups, project, periods, startRow, themeColor = "
     cumulativeTotal[p.index] = cum;
   });
 
-  const lastPeriodCol = weekCol(periods.length || 1);
+  const lastPeriodCol = weekCol((periods.length || 1) + 1);
+  const statusCol = lastPeriodCol;
+  const todayKey = getJakartaTodayKey();
 
   // ---- HEADER PROJECT INFO ----
   ws.mergeCells(`B${startRow}:C${startRow + 7}`);
@@ -214,6 +229,9 @@ function drawTable(ws, title, groups, project, periods, startRow, themeColor = "
     ws.getCell(`${col}${hr + 2}`).numFmt = "dd/mm/yyyy";
   });
 
+  ws.mergeCells(`${statusCol}${hr}:${statusCol}${hr + 2}`);
+  ws.getCell(`${statusCol}${hr}`).value = "STATUS\nJADWAL";
+
   for (let row = hr; row <= hr + 2; row++) {
     ws.getRow(row).height = 20;
     ws.getRow(row).eachCell({ includeEmpty: true }, (cell, col) => {
@@ -268,6 +286,23 @@ function drawTable(ws, title, groups, project, periods, startRow, themeColor = "
           fillSolid(cell, ITEM_COLORS[colorIndex % ITEM_COLORS.length]);
         }
       });
+
+      const timing = computeItemScheduleTiming({
+        timeSchedule: it.timeSchedule,
+        dailyProgress: it.dailyProgress,
+        hasChildren: false,
+        referenceDateKey: todayKey,
+      });
+      const timingText = formatScheduleTimingBadge(timing);
+      if (timingText) {
+        const stCell = ws.getCell(`${statusCol}${r}`);
+        stCell.value = timingText;
+        stCell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+        stCell.font = { bold: true, size: 9 };
+        if (timing.isActiveLate) fillSolid(stCell, "FFFDE2E2");
+        else if (timing.isCompletedLate) fillSolid(stCell, "FFFEF3C7");
+        else if (timing.isEarly) fillSolid(stCell, "FFDCEEFB");
+      }
     }
     
     if (!hasChildren) colorIndex++;
@@ -402,6 +437,7 @@ async function buildTimeScheduleSheet(
         orderBy: { order: "asc" },
         include: {
           timeSchedule: true,
+          dailyProgress: { select: { date: true, progressPercent: true, photoUrls: true }, orderBy: { date: "asc" } },
           bvItem: { select: { id: true, parentBvItemId: true } },
           workCategory: true,
           workSubCategory: true,
@@ -413,6 +449,7 @@ async function buildTimeScheduleSheet(
             orderBy: { order: "asc" },
             include: {
               timeSchedule: true,
+              dailyProgress: { select: { date: true, progressPercent: true, photoUrls: true }, orderBy: { date: "asc" } },
               bvItem: { select: { id: true, parentBvItemId: true } },
               workCategory: true,
               workSubCategory: true,
@@ -428,6 +465,7 @@ async function buildTimeScheduleSheet(
     where: { projectId, groupId: null },
     include: {
       timeSchedule: true,
+      dailyProgress: { select: { date: true, progressPercent: true, photoUrls: true }, orderBy: { date: "asc" } },
       bvItem: { select: { id: true, parentBvItemId: true } },
       workCategory: true,
       workSubCategory: true,
@@ -534,6 +572,7 @@ async function buildTimeScheduleSheet(
     { width: 5 }, { width: 6 }, { width: 32 }, { width: 20 }, { width: 7 },
     { width: 8 }, { width: 13 }, { width: 13 }, { width: 9 },
     ...Array(periods.length || 1).fill({ width: 13 }),
+    { width: 18 },
   ];
 
   ["C", "D"].forEach((col) => autoFitColumn(ws, col));

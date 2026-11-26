@@ -1,4 +1,4 @@
-import { buildApiUrl, parseJsonSafe } from "./utils";
+import { buildApiUrl, parseJsonSafe, sanitizeFilePart, formatFilenameDate } from "./utils";
 import { openAuthenticatedDocument } from './authenticatedDocumentService';
 
 const rawApi = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
@@ -15,21 +15,6 @@ const EXPORT_TYPE_LABEL = {
   monthly: "Bulanan",
   overall: "Keseluruhan",
 };
-
-function sanitizeFilePart(value) {
-  return String(value || "")
-    .trim()
-    .replace(/[^a-zA-Z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-}
-
-function formatFilenameDate(dateStr) {
-  if (!dateStr) return "";
-  const clean = String(dateStr).slice(0, 10);
-  const [y, m, d] = clean.split("-");
-  if (y && m && d) return `${d}-${m}-${y}`;
-  return sanitizeFilePart(clean);
-}
 
 function buildJoinOpnameExportFilename({ projectName, projectId, filterLabel, subCategoryCode, date, type, ext }) {
   const projectPart = sanitizeFilePart(projectName) || sanitizeFilePart(projectId) || "Project";

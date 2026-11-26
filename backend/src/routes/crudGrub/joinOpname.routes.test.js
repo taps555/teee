@@ -334,7 +334,7 @@ test("GET /projects/:projectId/join-opname hides price, weight, rekapProgress, s
     assert.equal(parentWithChild.rekapProgress, null);
     assert.equal(parentWithChild.status, null);
 
-    // Child item: tampil normal
+    // Child item: tampil normal + active late karena belum 100% lewat 2026-11-02 (50% = ON PROGRESS)
     assert.equal(childItem.hasChildren, false);
     assert.equal(childItem.isChild, true);
     assert.equal(childItem.paymentUnit, "m2");
@@ -342,7 +342,8 @@ test("GET /projects/:projectId/join-opname hides price, weight, rekapProgress, s
     assert.equal(childItem.rapTotalPrice, 1000000);
     assert.equal(childItem.weight, 50);
     assert.equal(childItem.rekapProgress, 50);
-    assert.equal(childItem.status, "BELUM MULAI");
+    assert.equal(childItem.status, "ON PROGRESS");
+    assert.equal(childItem.isActiveLate, true);
 
     // Parent WITHOUT children: tetap tampil normal
     assert.equal(standaloneParent.hasChildren, false);
@@ -353,6 +354,133 @@ test("GET /projects/:projectId/join-opname hides price, weight, rekapProgress, s
     assert.equal(standaloneParent.weight, 50);
     assert.equal(standaloneParent.rekapProgress, 100);
     assert.equal(standaloneParent.status, "SELESAI");
+    assert.equal(standaloneParent.isLate, false);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test("GET /projects/:projectId/join-opname expands days for early/late progress and sets timingTag + SELESAI (TELAT)", async () => {
+  const startDate = new Date("2026-11-10T00:00:00.000Z");
+  const mockPrisma = {
+    project: {
+      findUnique: async () => ({ id: "proj-2", name: "Early Late Project", startDate }),
+    },
+    rabGroup: {
+      findMany: async () => [
+        {
+          id: "grp-1",
+          name: "PEKERJAAN SIPIL",
+          items: [
+            {
+              id: "rab-early-item",
+              name: "Item Awal",
+              paymentUnit: "m2",
+              volume: 10,
+              rapTotalPrice: 1000000,
+              rapUnitPrice: 100000,
+              groupId: "grp-1",
+              parentId: null,
+              bvItem: { id: "bv-early", parentBvItemId: null },
+              dailyProgress: [
+                { date: new Date("2026-11-08T00:00:00.000Z"), progressPercent: 25, photoUrls: [] },
+              ],
+              timeSchedule: {
+                startDate: new Date("2026-11-10T00:00:00.000Z"),
+                endDate: new Date("2026-11-12T00:00:00.000Z"),
+              },
+            },
+            {
+              id: "rab-completed-late",
+              name: "Item Selesai Telat",
+              paymentUnit: "m2",
+              volume: 10,
+              rapTotalPrice: 1000000,
+              rapUnitPrice: 100000,
+              groupId: "grp-1",
+              parentId: null,
+              bvItem: { id: "bv-late", parentBvItemId: null },
+              dailyProgress: [
+                { date: new Date("2026-11-11T00:00:00.000Z"), progressPercent: 60, photoUrls: [] },
+                { date: new Date("2026-11-14T00:00:00.000Z"), progressPercent: 40, photoUrls: [] },
+              ],
+              timeSchedule: {
+                startDate: new Date("2026-11-10T00:00:00.000Z"),
+                endDate: new Date("2026-11-12T00:00:00.000Z"),
+              },
+            },
+          ],
+          children: [],
+        },
+      ],
+    },
+    rabItem: { findMany: async () => [] },
+    timeSchedule: {
+      aggregate: async () => ({
+        _min: { startDate: new Date("2026-11-10T00:00:00.000Z") },
+        _max: { endDate: new Date("2026-11-12T00:00:00.000Z") },
+      }),
+    },
+  };
+
+  const loaded = loadJoinOpnameRouterWithPrisma(mockPrisma);
+  try {
+    const res = await invokeRouter(loaded.router, {
+      method: "GET",
+      url: "/projects/proj-2/join-opname",
+    });
+
+    assert.equal(res.status, 200);
+    // Rentang hari harus mencakup 2026-11-08 (early) sampai minimal 2026-11-14 (late)
+    const dayKeys = res.body.days.map((d) => new Date(d.date).toISOString().slice(0, 10));
+    assert.equal(dayKeys[0], "2026-11-08");
+    assert.ok(dayKeys.includes("2026-11-14"));
+
+    const [earlyItem, completedLateItem] = res.body.items;
+    assert.equal(earlyItem.isEarly, true);
+    assert.deepEqual(earlyItem.earlyDates, ["2026-11-08"]);
+    assert.equal(earlyItem.dailyBreakdown[0].timingTag, "EARLY");
+    assert.equal(earlyItem.progressEntries["2026-11-08"].percent, 25);
+
+    assert.equal(completedLateItem.isCompletedLate, true);
+    assert.equal(completedLateItem.status, "SELESAI (TELAT)");
+    assert.deepEqual(completedLateItem.lateDates, ["2026-11-14"]);
+    const lateBreakdown = completedLateItem.dailyBreakdown.find(
+      (d) => new Date(d.date).toISOString().slice(0, 10) === "2026-11-14",
+    );
+    assert.equal(lateBreakdown.timingTag, "LATE");
+  } finally {
+    loaded.restore();
+  }
+});
+
+test("PUT /rab-items/:id/progress rejects new entry after TS endDate when item already reached 100% by endDate", async () => {
+  const mockPrisma = {
+    rabItem: {
+      findUnique: async () => ({
+        id: "rab-1",
+        timeSchedule: {
+          startDate: new Date("2026-11-10T00:00:00.000Z"),
+          endDate: new Date("2026-11-12T00:00:00.000Z"),
+        },
+      }),
+    },
+    dailyProgress: {
+      findMany: async () => [
+        { date: new Date("2026-11-12T00:00:00.000Z"), progressPercent: 100, photoUrls: [] },
+      ],
+    },
+  };
+
+  const loaded = loadJoinOpnameRouterWithPrisma(mockPrisma);
+  try {
+    const res = await invokeRouter(loaded.router, {
+      method: "PUT",
+      url: "/rab-items/rab-1/progress",
+      body: { date: "2026-11-15", progressPercent: 0 },
+    });
+    assert.equal(res.status, 400);
+    assert.match(res.body.error, /100%/);
   } finally {
     loaded.restore();
   }

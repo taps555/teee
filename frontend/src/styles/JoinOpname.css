@@ -673,3 +673,343 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+.jo-btn-early {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid #38bdf8;
+  color: #38bdf8;
+}
+
+.jo-btn-early:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.24);
+}
+
+.jo-schedule-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.jo-filter-pill {
+  background: #0c0b09;
+  color: #9ca3af;
+  border: 1px solid #363024;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.jo-filter-pill:hover {
+  border-color: #d4af37;
+  color: #e5e7eb;
+}
+
+.jo-filter-pill.is-active {
+  background: #d4af37;
+  border-color: #d4af37;
+  color: #0c0b09;
+}
+
+.jo-filter-pill.is-early.is-active {
+  background: #38bdf8;
+  border-color: #38bdf8;
+  color: #0c0b09;
+}
+
+.jo-filter-pill.is-late.is-active {
+  background: #ef4444;
+  border-color: #ef4444;
+  color: #fff;
+}
+
+.jo-tag-early {
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  margin-left: 0;
+}
+
+.jo-tag-late {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  margin-left: 0;
+}
+
+.jo-tag-completed-late {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  margin-left: 0;
+}
+
+.jo-tag-unscheduled {
+  background: rgba(156, 163, 175, 0.12);
+  color: #9ca3af;
+  border: 1px solid rgba(156, 163, 175, 0.3);
+  margin-left: 0;
+}
+
+.jo-schedule-hint {
+  font-size: 10px;
+  color: #9ca3af;
+  font-weight: 400;
+  margin-top: 3px;
+}
+
+.jo-status-selesai-telat {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.jo-table-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: #9ca3af;
+  font-size: 13px;
+  border: 1px dashed #363024;
+  border-radius: 8px;
+}
+
+.jo-day-cell-early {
+  background: rgba(56, 189, 248, 0.08) !important;
+}
+
+.jo-day-cell-late {
+  background: rgba(239, 68, 68, 0.08) !important;
+}
+
+.jo-day-badge {
+  display: inline-block;
+  align-self: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
+.jo-day-badge.is-early {
+  background: rgba(56, 189, 248, 0.2);
+  color: #38bdf8;
+}
+
+.jo-day-badge.is-late {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+}
+
+.jo-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.78);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  padding: 16px;
+}
+
+.jo-modal-card {
+  width: 100%;
+  max-width: 640px;
+  max-height: 85vh;
+  background: #161513;
+  border: 1px solid #4a4231;
+  border-radius: 12px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 24px 40px rgba(0, 0, 0, 0.65);
+}
+
+.jo-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.jo-modal-header h3 {
+  margin: 0 0 4px;
+  font-size: 17px;
+  color: #38bdf8;
+}
+
+.jo-modal-header p {
+  margin: 0;
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.jo-modal-close {
+  background: transparent;
+  border: 1px solid #363024;
+  color: #9ca3af;
+  border-radius: 6px;
+  padding: 5px;
+  cursor: pointer;
+}
+
+.jo-modal-close:hover {
+  color: #fff;
+  border-color: #d4af37;
+}
+
+.jo-modal-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #0c0b09;
+  border: 1px solid #363024;
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: #9ca3af;
+}
+
+.jo-modal-search input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: #e5e7eb;
+  font-size: 13px;
+  outline: none;
+}
+
+.jo-modal-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.jo-modal-empty {
+  text-align: center;
+  color: #9ca3af;
+  font-size: 13px;
+  padding: 28px 12px;
+  border: 1px dashed #363024;
+  border-radius: 8px;
+}
+
+.jo-early-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #0c0b09;
+  border: 1px solid #2a261e;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.jo-early-option.is-checked {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.jo-early-option input[type="checkbox"] {
+  margin-top: 3px;
+  accent-color: #38bdf8;
+  width: 15px;
+  height: 15px;
+}
+
+.jo-early-option-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.jo-early-option-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e5e7eb;
+}
+
+.jo-early-option-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11px;
+  color: #9ca3af;
+}
+
+.jo-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #2a261e;
+}
+
+.jo-rekap-cell-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.jo-rekap-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.jo-rekap-badge.is-ontime {
+  background: rgba(34, 197, 94, 0.22);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.45);
+}
+
+.jo-rekap-badge.is-early {
+  background: rgba(56, 189, 248, 0.22);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+}
+
+.jo-rekap-badge.is-completed-late {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.jo-rekap-badge.is-active-late {
+  background: rgba(239, 68, 68, 0.22);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+}
+
+.jo-daily-sticky-right.jo-rekap-ontime {
+  background: #10281b !important;
+}
+
+.jo-daily-sticky-right.jo-rekap-early {
+  background: #0d2233 !important;
+}
+
+.jo-daily-sticky-right.jo-rekap-completed-late {
+  background: #2b200e !important;
+}
+
+.jo-daily-sticky-right.jo-rekap-active-late {
+  background: #2d1215 !important;
+}

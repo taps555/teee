@@ -1,5 +1,6 @@
 import React from 'react';
 import { formatCurrency, formatNumber, formatPercent, formatDate } from '../services/utils';
+import { formatDateDisplay } from './DateInputDDMMYYYY';
 import { Save, Image, X } from 'lucide-react';
 
 const DISCIPLINE_BADGE = { INTERIOR: '#a0522d', SIPIL: '#4682b4', GENERAL: '#666' };
@@ -13,8 +14,17 @@ export default function JoinOpnameTable({
   handleFileChange,
   handleRemovePendingFile,
   handleDeletePhoto,
+  handleRemoveManualEarlyItem,
   handleSaveProgress
 }) {
+  if (!groupedItems || groupedItems.length === 0) {
+    return (
+      <div className="jo-table-empty">
+        Tidak ada pekerjaan terjadwal atau telat pada tanggal ini. Gunakan tombol <strong>Input Lebih Awal</strong> jika ada pekerjaan yang dimulai sebelum jadwal TS.
+      </div>
+    );
+  }
+
   return (
     <div className="jo-table-wrapper">
       <table className="jo-table">
@@ -84,11 +94,53 @@ export default function JoinOpnameTable({
                       </div>
                     </td>
                     <td className="jo-name-cell">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                         {item.isChild && <span style={{ color: '#9ca3af' }}>↳ </span>}
                         <span>{item.name}</span>
                         {item.hasChildren && <span className="jo-tag jo-tag-parent">Parent</span>}
+                        {!item.hasChildren && item.rowTimingMode === "EARLY" && (
+                          <span
+                            className="jo-tag jo-tag-early"
+                            title={`Dikerjakan sebelum jadwal TS (${formatDateDisplay(item.startDate)} s/d ${formatDateDisplay(item.endDate)})`}
+                          >
+                            Lebih Awal
+                          </span>
+                        )}
+                        {!item.hasChildren && item.rowTimingMode !== "EARLY" && item.isEarly && (
+                          <span
+                            className="jo-tag jo-tag-early"
+                            title={`Mulai dikerjakan lebih awal pada ${formatDateDisplay(item.firstProgressDate)}`}
+                          >
+                            Mulai Lebih Awal
+                          </span>
+                        )}
+                        {!item.hasChildren && item.isCompletedLate && (
+                          <span
+                            className="jo-tag jo-tag-completed-late"
+                            title={`Selesai 100% melewati batas TS (${formatDateDisplay(item.endDate)})`}
+                          >
+                            Selesai (Telat)
+                          </span>
+                        )}
+                        {!item.hasChildren && !item.isCompletedLate && (item.isActiveLate || item.rowTimingMode === "LATE") && (Number(item.rekapProgress) || 0) < 100 && (
+                          <span
+                            className="jo-tag jo-tag-late"
+                            title={`Melewati batas akhir TS (${formatDateDisplay(item.endDate)})`}
+                          >
+                            Telat
+                          </span>
+                        )}
+                        {!item.hasChildren && !item.hasSchedule && (
+                          <span className="jo-tag jo-tag-unscheduled">Belum Dijadwalkan</span>
+                        )}
                       </div>
+                      {!item.hasChildren && item.hasSchedule && (item.rowTimingMode === "EARLY" || (item.rowTimingMode === "LATE" && (Number(item.rekapProgress) || 0) < 100)) && (
+                        <div className="jo-schedule-hint">
+                          {item.rowTimingMode === "EARLY"
+                            ? `Jadwal TS mulai: ${formatDateDisplay(item.startDate)}`
+                            : `Batas TS berakhir: ${formatDateDisplay(item.endDate)}`}
+                        </div>
+                      )}
                     </td>
                     <td>{item.hasChildren ? "" : (item.paymentUnit || "-")}</td>
                     <td>{item.hasChildren ? "" : formatNumber(item.volume)}</td>
@@ -97,7 +149,7 @@ export default function JoinOpnameTable({
                     <td>{item.hasChildren ? "" : <strong>{formatPercent(item.rekapProgress)}%</strong>}</td>
                     <td>
                       {!item.hasChildren && (
-                        <span className={`jo-status jo-status-${(item.status || "").toLowerCase().replace(/\s+/g, "-")}`}>
+                        <span className={`jo-status jo-status-${(item.status || "").toLowerCase().replace(/[()\s]+/g, "-").replace(/^-+|-+$/g, "")}`}>
                           {item.status}
                         </span>
                       )}
@@ -182,16 +234,30 @@ export default function JoinOpnameTable({
                     </td>
                     <td>
                       {!item.hasChildren && (
-                        <button
-                          type="button"
-                          className="jo-btn jo-btn-save"
-                          onClick={() => handleSaveProgress(item)}
-                          disabled={busy}
-                          title="Simpan"
-                          style={{ padding: '6px' }}
-                        >
-                          {busy ? "..." : <Save size={14} />}
-                        </button>
+                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                          <button
+                            type="button"
+                            className="jo-btn jo-btn-save"
+                            onClick={() => handleSaveProgress(item)}
+                            disabled={busy}
+                            title="Simpan"
+                            style={{ padding: '6px' }}
+                          >
+                            {busy ? "..." : <Save size={14} />}
+                          </button>
+                          {item.isManualEarly && handleRemoveManualEarlyItem && (
+                            <button
+                              type="button"
+                              className="jo-btn jo-btn-secondary"
+                              onClick={() => handleRemoveManualEarlyItem(item.rabItemId)}
+                              disabled={busy}
+                              title="Hapus dari daftar input hari ini"
+                              style={{ padding: '6px', minHeight: 0 }}
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
+                        </div>
                       )}
                     </td>
                   </tr>

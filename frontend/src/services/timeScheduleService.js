@@ -1,7 +1,17 @@
 import { openAuthenticatedDocument } from './authenticatedDocumentService';
+import { buildApiUrl, sanitizeFilePart, formatFilenameDate, getLocalTodayInputDate } from './utils';
 
 const rawApi = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
 const API_BASE_URL = rawApi ? `${rawApi}/api` : '/api';
+
+function buildTimeScheduleExportFilename({ projectName, projectId, filterLabel, subCategoryCode, ext = 'xlsx' }) {
+  const projectPart = sanitizeFilePart(projectName) || sanitizeFilePart(projectId) || 'Project';
+  const filterPart = filterLabel && filterLabel !== 'General' ? sanitizeFilePart(filterLabel).toUpperCase() : 'General';
+  const subPart = subCategoryCode ? sanitizeFilePart(subCategoryCode).toUpperCase() : '';
+  const datePart = formatFilenameDate(getLocalTodayInputDate());
+  const parts = ['Time_Schedule', projectPart, filterPart, subPart, datePart].filter(Boolean);
+  return `${parts.join('_')}.${ext}`;
+}
 
 const authHeaders = () => {
   const token = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : null;
@@ -104,15 +114,23 @@ export const timeScheduleService = {
     return handleResponse(res);
   },
 
-  exportExcel(projectId, filterValue) {
-    const url = new URL(`${API_BASE_URL}/projects/${projectId}/time-schedule/export`);
+  exportExcel(projectId, filterValue, meta = {}) {
+    const params = {};
     if (filterValue && filterValue !== 'General') {
       if (filterValue.length > 20) {
-        url.searchParams.append('workCategoryId', filterValue);
+        params.workCategoryId = filterValue;
       } else {
-        url.searchParams.append('discipline', filterValue);
+        params.discipline = filterValue;
       }
     }
-    return openAuthenticatedDocument(url.toString(), { download: true, filename: `time-schedule-${projectId}.xlsx` });
+    const url = buildApiUrl(API_BASE_URL, `/projects/${projectId}/time-schedule/export`, params);
+    const filename = buildTimeScheduleExportFilename({
+      projectName: meta.projectName,
+      projectId,
+      filterLabel: meta.filterLabel || (filterValue && filterValue.length <= 20 ? filterValue : ''),
+      subCategoryCode: meta.subCategoryCode,
+      ext: 'xlsx',
+    });
+    return openAuthenticatedDocument(url, { download: true, filename });
   }
 };

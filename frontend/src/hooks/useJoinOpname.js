@@ -5,6 +5,14 @@ import { workCategoryService } from "../services/workCategoryService";
 import toast from "react-hot-toast";
 import { toInputDate } from "../services/utils";
 
+function getLocalTodayInputDate() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 export function useJoinOpname(initialProjectId, onProjectChange) {
   const [projectId, setProjectId] = useState(initialProjectId || "");
   const [projectList, setProjectList] = useState([]);
@@ -31,6 +39,8 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
 
   const [unsavedChanges, setUnsavedChanges] = useState(new Set());
   const [savingBatch, setSavingBatch] = useState(false);
+  const [scheduleFilter, setScheduleFilter] = useState("ALL");
+  const [manualEarlyByDate, setManualEarlyByDate] = useState({});
 
   const showNotice = useCallback((type, message) => {
     if (type === 'success') {
@@ -43,20 +53,21 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
   const buildProgressInputs = useCallback((items, date) => {
     const result = {};
     if (!date) return result;
-    const targetTime = new Date(date).getTime();
     
     items.forEach((item) => {
+      const entry = item.progressEntries?.[date];
       const breakdown = (item.dailyBreakdown || []).find((day) => toInputDate(day.date) === date);
+      const hasEntry = !!entry || !!breakdown?.hasProgress;
       
       let defaultPercent = "0";
-      if (breakdown && breakdown.hasProgress) {
-        defaultPercent = String(breakdown.progress ?? 0);
+      if (hasEntry) {
+        defaultPercent = String((entry?.percent ?? breakdown?.progress) ?? 0);
       }
 
       result[item.rabItemId] = {
         percent: defaultPercent,
         files: [],
-        existingPhotoUrls: breakdown?.photoUrls || []
+        existingPhotoUrls: entry?.photoUrls || breakdown?.photoUrls || []
       };
     });
     return result;
@@ -133,14 +144,12 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
     try {
       const json = await joinOpnameService.getJoinOpname(id, disc === "General" ? "" : disc, subCatId);
       setData(json);
-      if (!selectedDate && json?.days?.length) {
-        const todayStr = toInputDate(new Date());
-        const maxDateStr = toInputDate(json.days[json.days.length - 1].date);
-        const initDate = todayStr > maxDateStr ? maxDateStr : todayStr;
+      if (!selectedDate) {
+        const initDate = getLocalTodayInputDate();
         setSelectedDate(initDate);
-        setProgressInputs(buildProgressInputs(json.items || [], initDate));
+        setProgressInputs(buildProgressInputs(json?.items || [], initDate));
       } else {
-        setProgressInputs(buildProgressInputs(json.items || [], selectedDate));
+        setProgressInputs(buildProgressInputs(json?.items || [], selectedDate));
       }
     } catch (err) { setError(err.message); } finally { setLoading(false); }
   }, [selectedDate, buildProgressInputs, discipline, activeSubCategoryId]);
@@ -158,6 +167,8 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
     setProjectId(nextProjectId);
     setData(null); setError(null); setProgressInputs({}); setSelectedDate("");
     setUnsavedChanges(new Set());
+    setManualEarlyByDate({});
+    setScheduleFilter("ALL");
     onProjectChange?.(nextProjectId || null);
     return true;
   };
@@ -169,6 +180,23 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
     setProgressInputs(buildProgressInputs(data?.items || [], date));
     setUnsavedChanges(new Set());
   };
+
+  const handleAddManualEarlyItems = useCallback((rabItemIds) => {
+    if (!selectedDate || !Array.isArray(rabItemIds) || rabItemIds.length === 0) return;
+    setManualEarlyByDate((prev) => {
+      const existing = prev[selectedDate] || [];
+      const merged = Array.from(new Set([...existing, ...rabItemIds]));
+      return { ...prev, [selectedDate]: merged };
+    });
+  }, [selectedDate]);
+
+  const handleRemoveManualEarlyItem = useCallback((rabItemId) => {
+    if (!selectedDate) return;
+    setManualEarlyByDate((prev) => {
+      const existing = prev[selectedDate] || [];
+      return { ...prev, [selectedDate]: existing.filter((id) => id !== rabItemId) };
+    });
+  }, [selectedDate]);
 
   const handleProgressChange = (rabItemId, value) => {
     let numericValue = value.replace(/[^0-9.-]/g, "");
@@ -340,30 +368,101 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
     });
   };
 
-  const items = data?.items || [];
-  const days = data?.days || [];
+  const items = useMemo(() => data?.items || [], [data]);
+  const days = useMemo(() => data?.days || [], [data]);
   const totalDays = data?.totalDays || 0;
   const startDate = data?.startDate || null;
 
-  const groupedItems = useMemo(() => {
-    const groups = new Map();
-    items.forEach((item) => {
-      // Find breakdown for the selectedDate
-      const breakdown = (item.dailyBreakdown || []).find((day) => toInputDate(day.date) === selectedDate);
-      
-      // Filter logic: Only include if it has children, or if it's in schedule, or already has progress today
-      const shouldInclude = item.hasChildren || (breakdown && (breakdown.inSchedule || breakdown.hasProgress));
+  const manualEarlySet = useMemo(
+    () => new Set(manualEarlyByDate[selectedDate] || []),
+    [manualEarlyByDate, selectedDate]
+  );
 
-      if (shouldInclude) {
-        const groupName = item.groupName || "Tanpa Group";
-        if (!groups.has(groupName)) groups.set(groupName, []);
-        groups.get(groupName).push(item);
+  const { groupedItems, scheduleFilterCounts, earlyCandidates } = useMemo(() => {
+    const counts = { ALL: 0, IN_SCHEDULE: 0, EARLY: 0, LATE: 0 };
+    const candidates = [];
+    const classifiedLeaves = new Map();
+
+    items.forEach((item) => {
+      if (item.hasChildren) return;
+
+      const entry = item.progressEntries?.[selectedDate];
+      const breakdown = (item.dailyBreakdown || []).find((day) => toInputDate(day.date) === selectedDate);
+      const hasProgressToday = !!entry || !!breakdown?.hasProgress;
+      const rekap = Number(item.rekapProgress) || 0;
+      const isManualEarly = manualEarlySet.has(item.rabItemId);
+
+      let rowTimingMode;
+      let shouldInclude;
+
+      if (!item.hasSchedule || !item.startDate || !item.endDate) {
+        rowTimingMode = "UNSCHEDULED";
+        shouldInclude = rekap < 100 || hasProgressToday;
+      } else if (selectedDate && selectedDate < item.startDate) {
+        rowTimingMode = "EARLY";
+        shouldInclude = hasProgressToday || isManualEarly;
+        if (!shouldInclude && rekap < 100) {
+          candidates.push(item);
+        }
+      } else if (selectedDate && selectedDate > item.endDate) {
+        rowTimingMode = "LATE";
+        shouldInclude = rekap < 100 || hasProgressToday;
+      } else {
+        rowTimingMode = "IN_SCHEDULE";
+        shouldInclude = true;
+      }
+
+      if (!shouldInclude) return;
+
+      counts.ALL += 1;
+      if (rowTimingMode === "EARLY") counts.EARLY += 1;
+      else if (rowTimingMode === "LATE") counts.LATE += 1;
+      else counts.IN_SCHEDULE += 1;
+
+      const matchesFilter =
+        scheduleFilter === "ALL" ||
+        (scheduleFilter === "EARLY" && rowTimingMode === "EARLY") ||
+        (scheduleFilter === "LATE" && rowTimingMode === "LATE") ||
+        (scheduleFilter === "IN_SCHEDULE" && (rowTimingMode === "IN_SCHEDULE" || rowTimingMode === "UNSCHEDULED"));
+
+      if (matchesFilter) {
+        classifiedLeaves.set(item.rabItemId, {
+          ...item,
+          rowTimingMode,
+          isManualEarly: isManualEarly && !hasProgressToday,
+        });
       }
     });
 
-    // Remove empty groups (in case a parent group has no valid children)
-    return Array.from(groups.entries()).filter(([_, groupItems]) => groupItems.some(it => !it.hasChildren));
-  }, [items, selectedDate]);
+    const visibleParentIds = new Set();
+    classifiedLeaves.forEach((leaf) => {
+      if (leaf.parentRabItemId) visibleParentIds.add(leaf.parentRabItemId);
+    });
+
+    const groups = new Map();
+    items.forEach((item) => {
+      if (item.hasChildren) {
+        if (!visibleParentIds.has(item.rabItemId)) return;
+        const groupName = item.groupName || "Tanpa Group";
+        if (!groups.has(groupName)) groups.set(groupName, []);
+        groups.get(groupName).push(item);
+      } else {
+        const enriched = classifiedLeaves.get(item.rabItemId);
+        if (!enriched) return;
+        const groupName = item.groupName || "Tanpa Group";
+        if (!groups.has(groupName)) groups.set(groupName, []);
+        groups.get(groupName).push(enriched);
+      }
+    });
+
+    return {
+      groupedItems: Array.from(groups.entries()).filter(([, groupItems]) =>
+        groupItems.some((it) => !it.hasChildren)
+      ),
+      scheduleFilterCounts: counts,
+      earlyCandidates: candidates,
+    };
+  }, [items, selectedDate, manualEarlySet, scheduleFilter]);
 
   const selectedDay = useMemo(() => days.find((day) => toInputDate(day.date) === selectedDate), [days, selectedDate]);
 
@@ -382,7 +481,7 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
 
       if (progress >= 100) completed += 1;
       else if (progress >= 95) qualityCheck += 1;
-      else if (progress > 50) onProgress += 1;
+      else if (progress > 0) onProgress += 1;
       else notStarted += 1;
     });
 
@@ -427,6 +526,8 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
     discipline, setDiscipline, filterLabel, setFilterLabel,
     activeSubCategoryId, setActiveSubCategoryId,
     filterSubcategories, loadingFilterSubcategories, subCategoryCounts,
-    unsavedChanges, savingBatch, handleSaveAllProgress
+    unsavedChanges, savingBatch, handleSaveAllProgress,
+    scheduleFilter, setScheduleFilter, scheduleFilterCounts,
+    earlyCandidates, handleAddManualEarlyItems, handleRemoveManualEarlyItem
   };
 }

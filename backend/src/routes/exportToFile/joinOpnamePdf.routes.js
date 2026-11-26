@@ -9,6 +9,12 @@ const fs = require("fs");
 
 const prisma = new PrismaClient();
 const { buildWorkCategoryItemWhere } = require("../../services/bvCalculationService");
+const {
+  getJakartaTodayKey,
+  computeItemScheduleTiming,
+  statusForProgress,
+  formatStatusWithTiming,
+} = require("../../services/scheduleStatusHelper");
 
 // ==========================================
 // KONSTANTA STYLE
@@ -69,10 +75,7 @@ function fmtDate(d) {
 }
 
 function statusFor(rekapPercent) {
-  if (rekapPercent >= 100) return "SELESAI";
-  if (rekapPercent >= 95) return "QUALITY CHECK";
-  if (rekapPercent >= 51) return "ON PROGRESS";
-  return "BELUM MULAI";
+  return statusForProgress(rekapPercent);
 }
 
 function drawHeader(doc, project, contentWidth, targetDate, titleText) {
@@ -258,14 +261,14 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
       include: {
         items: {
           where: Object.keys(itemWhere).length > 0 ? itemWhere : undefined,
-          include: { dailyProgress: true, bvItem: { select: { id: true, parentBvItemId: true } }, workCategory: true, workSubCategory: true },
+          include: { dailyProgress: true, timeSchedule: true, bvItem: { select: { id: true, parentBvItemId: true } }, workCategory: true, workSubCategory: true },
           orderBy: { order: "asc" }
         },
         children: {
           include: {
             items: {
               where: Object.keys(itemWhere).length > 0 ? itemWhere : undefined,
-              include: { dailyProgress: true, bvItem: { select: { id: true, parentBvItemId: true } }, workCategory: true, workSubCategory: true },
+              include: { dailyProgress: true, timeSchedule: true, bvItem: { select: { id: true, parentBvItemId: true } }, workCategory: true, workSubCategory: true },
               orderBy: { order: "asc" }
             }
           },
@@ -283,6 +286,7 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
       },
       include: {
         dailyProgress: true,
+        timeSchedule: true,
         bvItem: { select: { id: true, parentBvItemId: true } },
         workCategory: true,
         workSubCategory: true,
@@ -344,6 +348,7 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
 
     // Build Categories
     const categories = [];
+    const todayKey = getJakartaTodayKey();
 
     // Helper to get item data for a specific date range
     const getItemsForDateRange = (startDate, endDate) => {
@@ -355,8 +360,14 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
         const hasChildren = isParentWithChildren(it);
         const actualRapTotal = hasChildren ? 0 : Number(it.rapTotalPrice);
         const weight = !hasChildren && totalContract > 0 ? (actualRapTotal / totalContract) * 100 : 0;
+
+        const timing = computeItemScheduleTiming({
+          timeSchedule: it.timeSchedule,
+          dailyProgress: it.dailyProgress,
+          hasChildren,
+          referenceDateKey: todayKey,
+        });
         
-        let sumProgressSoFar = 0;
         let progNow = 0;
         let photos = [];
         let hasActivity = false;
@@ -365,7 +376,6 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
           (it.dailyProgress || []).forEach(p => {
             const pStr = new Date(p.date).toISOString().slice(0, 10);
             const pVal = Number(p.progressPercent);
-            sumProgressSoFar += pVal;
             if (pStr >= sStr && pStr <= eStr) {
                hasActivity = true;
                progNow += pVal;
@@ -374,17 +384,28 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
                }
             }
           });
-          if (sumProgressSoFar > 100) sumProgressSoFar = 100;
         }
         
-        return { it, hasChildren, actualRapTotal, weight, maxProgressSoFar: sumProgressSoFar, progNow, photos, hasActivity };
+        return {
+          it,
+          hasChildren,
+          actualRapTotal,
+          weight,
+          maxProgressSoFar: hasChildren ? 0 : timing.rekapProgress,
+          timing,
+          progNow,
+          photos,
+          hasActivity,
+        };
       });
 
       processed.forEach(data => {
         const rekapProgress = data.hasChildren ? null : Math.min(100, data.maxProgressSoFar);
         const progNow = data.hasChildren ? null : data.progNow;
         const volNow = data.hasChildren ? null : (data.progNow / 100) * Number(data.it.volume);
-        const status = data.hasChildren ? null : statusFor(rekapProgress);
+        const status = data.hasChildren
+          ? null
+          : formatStatusWithTiming(statusFor(rekapProgress), data.timing);
 
         if (data.hasActivity || data.hasChildren) {
           items.push({
