@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { formatCurrency, formatWeight } from '../services/utils';
+import { formatCurrency, formatWeight, formatPercent } from '../services/utils';
+import { formatDateDisplay } from './DateInputDDMMYYYY';
 import { Save, Trash2, CheckSquare } from 'lucide-react';
 import toast from 'react-hot-toast';
 import DateInputDDMMYYYY from './DateInputDDMMYYYY';
@@ -41,6 +42,18 @@ export default function TimeScheduleTable({
   const schedulableItems = useMemo(() => {
     return items.filter((it) => !it.hasChildren);
   }, [items]);
+
+  const timingStats = useMemo(() => {
+    let early = 0;
+    let activeLate = 0;
+    let completedLate = 0;
+    schedulableItems.forEach((it) => {
+      if (it.isEarly) early += 1;
+      if (it.isCompletedLate) completedLate += 1;
+      else if (it.isActiveLate) activeLate += 1;
+    });
+    return { early, activeLate, completedLate };
+  }, [schedulableItems]);
 
   const isAllSelected = useMemo(() => {
     return (
@@ -199,6 +212,26 @@ export default function TimeScheduleTable({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
+      {(timingStats.early > 0 || timingStats.activeLate > 0 || timingStats.completedLate > 0) && (
+        <div className="tsp-timing-legend">
+          <span className="tsp-timing-legend-title">Status Pelaksanaan:</span>
+          {timingStats.early > 0 && (
+            <span className="tsp-timing-badge is-early">
+              Lebih Awal: {timingStats.early}
+            </span>
+          )}
+          {timingStats.activeLate > 0 && (
+            <span className="tsp-timing-badge is-late">
+              Telat: {timingStats.activeLate}
+            </span>
+          )}
+          {timingStats.completedLate > 0 && (
+            <span className="tsp-timing-badge is-completed-late">
+              Selesai (Telat): {timingStats.completedLate}
+            </span>
+          )}
+        </div>
+      )}
       {/* Bulk Assignment Toolbar (hanya saat mode input dan ada item terpilih) */}
       {!isChart && selectedItemIds.length > 0 && (
         <div
@@ -528,11 +561,35 @@ export default function TimeScheduleTable({
                           className="tsp-sticky-col tsp-col-name"
                           style={{ left: !isChart ? '40px' : 0 }}
                         >
-                          <div className="tsp-name-wrapper">
+                          <div className="tsp-name-wrapper" style={{ flexWrap: 'wrap', gap: '4px' }}>
                             {item.isChild && (
                               <span className="tsp-child-indent">↳ </span>
                             )}
-                            {item.name}
+                            <span>{item.name}</span>
+                            {!item.hasChildren && item.isEarly && (
+                              <span
+                                className="tsp-timing-badge is-early"
+                                title={`Mulai aktual: ${formatDateDisplay(item.firstProgressDate)} (Jadwal: ${formatDateDisplay(item.startDate)})`}
+                              >
+                                Lebih Awal
+                              </span>
+                            )}
+                            {!item.hasChildren && item.isCompletedLate && (
+                              <span
+                                className="tsp-timing-badge is-completed-late"
+                                title={`Selesai 100% pada ${formatDateDisplay(item.lastProgressDate)} (Batas jadwal: ${formatDateDisplay(item.endDate)})`}
+                              >
+                                Selesai (Telat)
+                              </span>
+                            )}
+                            {!item.hasChildren && item.isActiveLate && (
+                              <span
+                                className="tsp-timing-badge is-late"
+                                title={`Melewati batas jadwal ${formatDateDisplay(item.endDate)} (Progress: ${formatPercent(item.rekapProgress)}%)`}
+                              >
+                                Telat
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td

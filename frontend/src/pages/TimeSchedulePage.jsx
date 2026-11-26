@@ -158,7 +158,19 @@ function TimeSchedulePage({ initialProjectId = null, projectId: propProjectId = 
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
           <div className="tsp-badge">{loading ? "Memuat..." : `${periods.length} Minggu Proyek`}</div>
           {projectId && (
-            <button className="tsp-btn tsp-btn-primary" onClick={() => timeScheduleService.exportExcel(projectId, discipline)} disabled={loading}>
+            <button
+              className="tsp-btn tsp-btn-primary"
+              onClick={() => {
+                const activeProject = projectList.find((p) => p.id === projectId);
+                const activeSubCategory = filterSubcategories.find((s) => s.id === activeSubCategoryId);
+                timeScheduleService.exportExcel(projectId, discipline, {
+                  projectName: activeProject?.name || '',
+                  filterLabel,
+                  subCategoryCode: activeSubCategory?.code || activeSubCategory?.name || '',
+                });
+              }}
+              disabled={loading}
+            >
               ⬇ Ekspor Excel
             </button>
           )}

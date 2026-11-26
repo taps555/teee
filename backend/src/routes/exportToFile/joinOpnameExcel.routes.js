@@ -1,6 +1,12 @@
 "use strict";
 const express = require("express");
 const { toRoman } = require("../../services/romanNumeral");
+const {
+  getJakartaTodayKey,
+  computeItemScheduleTiming,
+  statusForProgress,
+  formatStatusWithTiming,
+} = require("../../services/scheduleStatusHelper");
 const router = express.Router();
 const ExcelJS = require("exceljs");
 const { PrismaClient } = require("@prisma/client");
@@ -67,10 +73,7 @@ function makeSafeSheetName(rawName, existingSheetNames) {
 }
 
 function statusFor(rekapPercent) {
-  if (rekapPercent >= 100) return "SELESAI";
-  if (rekapPercent >= 95) return "QUALITY CHECK";
-  if (rekapPercent >= 51) return "ON PROGRESS";
-  return "BELUM MULAI";
+  return statusForProgress(rekapPercent);
 }
 
 router.get("/:projectId/join-opname/export/excel", async (req, res) => {
@@ -104,6 +107,7 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
         items: {
           include: {
             dailyProgress: true,
+            timeSchedule: true,
             bvItem: { select: { id: true, parentBvItemId: true } },
             workCategory: true,
             workSubCategory: true,
@@ -115,6 +119,7 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
             items: {
               include: {
                 dailyProgress: true,
+                timeSchedule: true,
                 bvItem: { select: { id: true, parentBvItemId: true } },
                 workCategory: true,
                 workSubCategory: true,
@@ -132,6 +137,7 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
       where: { projectId, groupId: null },
       include: {
         dailyProgress: true,
+        timeSchedule: true,
         bvItem: { select: { id: true, parentBvItemId: true } },
         workCategory: true,
         workSubCategory: true,
@@ -347,28 +353,24 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
         if (rabItems.length === 0 && target.type === "GENERAL" && exportTargets.length > 1) continue;
 
         const parentIds = new Set();
+        const parentRabItemIds = new Set();
         rabItems.forEach((it) => {
           if (it.bvItem?.parentBvItemId) parentIds.add(it.bvItem.parentBvItemId);
+          if (it.parentId) parentRabItemIds.add(it.parentId);
         });
-
-        const parentRapSum = {};
-        rabItems.forEach((it) => {
-          if (it.bvItem?.parentBvItemId) {
-            const pId = it.bvItem.parentBvItemId;
-            parentRapSum[pId] = (parentRapSum[pId] || 0) + Number(it.rapTotalPrice || 0);
-          }
-        });
+        const isParentWithChildren = (it) =>
+          parentIds.has(it.bvItem?.id) || parentRabItemIds.has(it.id);
 
         // Total kontrak hanya menghitung item daun (non-parent)
         const totalContract = rabItems.reduce((sum, it) => {
-          if (parentIds.has(it.bvItem?.id)) return sum;
+          if (isParentWithChildren(it)) return sum;
           return sum + Number(it.rapTotalPrice);
         }, 0);
 
         // Hitung total akumulasi bobot rekap terlaksana (untuk grand total rekap)
         let overallTotalBobot = 0;
         rabItems.forEach((it) => {
-          if (!parentIds.has(it.bvItem?.id) && totalContract > 0) {
+          if (!isParentWithChildren(it) && totalContract > 0) {
             const w = Number(it.rapTotalPrice) / totalContract;
             let sumProg = 0;
             (it.dailyProgress || []).forEach((dp) => {
@@ -376,21 +378,6 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
             });
             if (sumProg > 100) sumProg = 100;
             overallTotalBobot += w * (sumProg / 100);
-          }
-        });
-
-        // Hitung parentRekapSum untuk baris parent
-        const parentRekapSum = {};
-        rabItems.forEach((it) => {
-          if (!parentIds.has(it.bvItem?.id) && it.bvItem?.parentBvItemId) {
-            const pId = it.bvItem.parentBvItemId;
-            const actualTotal = Number(it.rapTotalPrice);
-            let itemSumProg = 0;
-            (it.dailyProgress || []).forEach((dp) => {
-              itemSumProg += Number(dp.progressPercent);
-            });
-            if (itemSumProg > 100) itemSumProg = 100;
-            parentRekapSum[pId] = (parentRekapSum[pId] || 0) + actualTotal * (itemSumProg / 100);
           }
         });
 
@@ -532,10 +519,11 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
         let currentRow = hr + 3;
         let globalItemIndex = 1;
         let dailyBobotSums = new Array(periods.length).fill(0);
+        const todayKey = getJakartaTodayKey();
 
         const getRoman = (num) => toRoman(num);
 
-        const drawRow = (isGroup, dataArray, isChild = false) => {
+        const drawRow = (isGroup, dataArray, isChild = false, customCellFills = null) => {
            const row = ws.getRow(currentRow++);
            dataArray.forEach((val, idx) => {
               const cell = row.getCell(idx + 2); // Mulai dari B (col 2)
@@ -554,7 +542,10 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
               if (idx >= 8 && idx < 8 + periods.length * 3) {
                   const subColors = ["FFFABF8F", "FFB6DDE8", "FFC2D69B"];
                   const colorIdx = (idx - 8) % 3;
-                  cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: subColors[colorIdx] } };
+                  const customFill = customCellFills?.get(idx);
+                  cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: customFill || subColors[colorIdx] } };
+              } else if (customCellFills?.has(idx)) {
+                  cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: customCellFills.get(idx) } };
               }
            });
            row.getCell(2).border = { ...row.getCell(2).border, left: { style: 'medium' } }; 
@@ -563,25 +554,32 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
         };
 
         const buildItemRowData = (it, hasChildren, isChild) => {
-            const actualRapTotal = hasChildren ? parentRapSum[it.bvItem?.id] || 0 : Number(it.rapTotalPrice);
+            const actualRapTotal = hasChildren ? 0 : Number(it.rapTotalPrice);
             const weight = !hasChildren && totalContract > 0 ? (actualRapTotal / totalContract) * 100 : 0;
             const unitPrice = Number(it.rapTotalPrice) / (Number(it.volume) || 1);
+            const customCellFills = new Map();
+
+            const timing = computeItemScheduleTiming({
+              timeSchedule: it.timeSchedule,
+              dailyProgress: it.dailyProgress,
+              hasChildren,
+              referenceDateKey: todayKey,
+            });
 
             const rowData = [
               hasChildren ? "" : globalItemIndex++,
-              (isChild ? "- " : "") + it.name, "", it.paymentUnit || "-",
+              (isChild ? "- " : "") + it.name,
+              "",
+              hasChildren ? "" : (it.paymentUnit || "-"),
               hasChildren ? "" : Number(it.volume),
               hasChildren ? "" : unitPrice,
-              actualRapTotal,
+              hasChildren ? "" : actualRapTotal,
               hasChildren ? "" : weight / 100
             ];
 
             let sumProgressSoFar = 0;
             if (!hasChildren) {
-              (it.dailyProgress || []).forEach(dp => {
-                sumProgressSoFar += Number(dp.progressPercent);
-              });
-              if (sumProgressSoFar > 100) sumProgressSoFar = 100;
+              sumProgressSoFar = timing.rekapProgress;
             }
 
             // Hitung data untuk setiap periode
@@ -590,10 +588,18 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
                 rowData.push("", "", "");
               } else {
                 let progNow = 0;
+                let hasEarlyInPeriod = false;
+                let hasLateInPeriod = false;
                 (it.dailyProgress || []).forEach(dp => {
                   const pDateStr = formatDateIso(parseDateUtc(dp.date));
+                  const pVal = Number(dp.progressPercent || 0);
+                  const hasPhoto = Array.isArray(dp.photoUrls) && dp.photoUrls.length > 0;
                   if (pDateStr >= period.startIso && pDateStr <= period.endIso) {
-                    progNow += Number(dp.progressPercent);
+                    progNow += pVal;
+                    if (timing.hasSchedule && (pVal > 0 || hasPhoto)) {
+                      if (pDateStr < timing.tsStartKey) hasEarlyInPeriod = true;
+                      if (pDateStr > timing.tsEndKey) hasLateInPeriod = true;
+                    }
                   }
                 });
 
@@ -603,27 +609,41 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
                   const progVal = progNow / 100;
                   const bobotVal = progVal * (weight / 100);
                   const volVal = progVal * Number(it.volume);
+                  const baseIdx = rowData.length;
                   rowData.push(progVal, bobotVal, volVal);
                   dailyBobotSums[pIndex] += bobotVal;
+                  if (hasLateInPeriod) {
+                    customCellFills.set(baseIdx, "FFFDE2E2");
+                    customCellFills.set(baseIdx + 1, "FFFDE2E2");
+                    customCellFills.set(baseIdx + 2, "FFFDE2E2");
+                  } else if (hasEarlyInPeriod) {
+                    customCellFills.set(baseIdx, "FFDCEEFB");
+                    customCellFills.set(baseIdx + 1, "FFDCEEFB");
+                    customCellFills.set(baseIdx + 2, "FFDCEEFB");
+                  }
                 }
               }
             });
 
             if (hasChildren) {
-              const pId = it.bvItem?.id;
-              const parentTotal = parentRapSum[pId] || 0;
-              let parentProgress = parentTotal > 0 ? (parentRekapSum[pId] || 0) / parentTotal : 0;
-              if (parentProgress > 1) parentProgress = 1;
-              rowData.push(parentProgress);
-              let status = statusFor(parentProgress * 100);
-              rowData.push(status);
+              rowData.push("", "");
             } else {
               rowData.push(sumProgressSoFar / 100);
-              let status = statusFor(sumProgressSoFar);
-              rowData.push(status);
+              const statusIdx = rowData.length;
+              const statusText = formatStatusWithTiming(statusFor(sumProgressSoFar), timing);
+              rowData.push(statusText);
+              if (timing.isActiveLate) {
+                customCellFills.set(statusIdx, "FFFDE2E2");
+              } else if (timing.isCompletedLate) {
+                customCellFills.set(statusIdx, "FFFEF3C7");
+              } else if (timing.isEarly) {
+                customCellFills.set(statusIdx, "FFDCEEFB");
+              } else if (sumProgressSoFar >= 100) {
+                customCellFills.set(statusIdx, "FFD1FAE5");
+              }
             }
 
-            return rowData;
+            return { rowData, customCellFills };
         };
 
         let groupCounter = 1;
@@ -637,22 +657,24 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
            drawRow(true, rowData);
 
            group.items.forEach(it => {
-              const hasChildren = parentIds.has(it.bvItem?.id);
-              const isChild = it.bvItem?.parentBvItemId != null;
-              drawRow(hasChildren, buildItemRowData(it, hasChildren, isChild), isChild);
+              const hasChildren = isParentWithChildren(it);
+              const isChild = !!(it.bvItem?.parentBvItemId || it.parentId);
+              const built = buildItemRowData(it, hasChildren, isChild);
+              drawRow(hasChildren, built.rowData, isChild, built.customCellFills);
            });
            
            (group.children || []).forEach(sub => {
               if (sub.items.length === 0) return;
               const subRowData = ["", sub.name, "", "", "", "", "", ""];
-              periods.forEach(() => rowData.push("", "", ""));
+              periods.forEach(() => subRowData.push("", "", ""));
               subRowData.push("", "");
               drawRow(true, subRowData);
 
               sub.items.forEach(it => {
-                 const hasChildren = parentIds.has(it.bvItem?.id);
-                 const isChild = it.bvItem?.parentBvItemId != null;
-                 drawRow(hasChildren, buildItemRowData(it, hasChildren, isChild), isChild);
+                 const hasChildren = isParentWithChildren(it);
+                 const isChild = !!(it.bvItem?.parentBvItemId || it.parentId);
+                 const built = buildItemRowData(it, hasChildren, isChild);
+                 drawRow(hasChildren, built.rowData, isChild, built.customCellFills);
               });
            });
         });
@@ -664,9 +686,10 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
            drawRow(true, rowData);
 
            ungroupedItems.forEach(it => {
-              const hasChildren = parentIds.has(it.bvItem?.id);
-              const isChild = it.bvItem?.parentBvItemId != null;
-              drawRow(hasChildren, buildItemRowData(it, hasChildren, isChild), isChild);
+              const hasChildren = isParentWithChildren(it);
+              const isChild = !!(it.bvItem?.parentBvItemId || it.parentId);
+              const built = buildItemRowData(it, hasChildren, isChild);
+              drawRow(hasChildren, built.rowData, isChild, built.customCellFills);
            });
         }
         
@@ -774,8 +797,9 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
     }
 
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    const safeProjectName = project.name.replace(/[^a-z0-9]/gi, '_').toLowerCase();
-    const dateFormatted = formatDateIso(targetDate);
+    const safeProjectName = (project.name || "Project").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
+    const [yStr, mStr, dStr] = formatDateIso(targetDate).split("-");
+    const dateFormatted = `${dStr}-${mStr}-${yStr}`;
     res.setHeader("Content-Disposition", `attachment; filename="Join_Opname_${safeProjectName}_${titleType}_${dateFormatted}.xlsx"`);
 
     await wb.xlsx.write(res);

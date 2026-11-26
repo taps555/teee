@@ -2,6 +2,10 @@
 const express = require("express");
 const prisma = require("../../lib/prisma");
 const { buildWorkCategoryItemWhere } = require("../../services/bvCalculationService");
+const {
+  getJakartaTodayKey,
+  computeItemScheduleTiming,
+} = require("../../services/scheduleStatusHelper");
 const router = express.Router();
 
 /** GET /global-schedule — get all projects with start and end dates */
@@ -286,6 +290,10 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
         colors: { orderBy: { startDate: "asc" } },
       },
     };
+    const dailyProgressInclude = {
+      select: { date: true, progressPercent: true, photoUrls: true },
+      orderBy: { date: "asc" },
+    };
 
     const groups = await prisma.rabGroup.findMany({
       where: { projectId, parentId: null },
@@ -294,6 +302,7 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
           where: Object.keys(itemWhere).length > 0 ? itemWhere : undefined,
           include: {
             timeSchedule: timeScheduleInclude,
+            dailyProgress: dailyProgressInclude,
             bvItem: { select: { id: true, parentBvItemId: true } },
             workCategory: true,
             workSubCategory: true,
@@ -306,6 +315,7 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
               where: Object.keys(itemWhere).length > 0 ? itemWhere : undefined,
               include: {
                 timeSchedule: timeScheduleInclude,
+                dailyProgress: dailyProgressInclude,
                 bvItem: { select: { id: true, parentBvItemId: true } },
                 workCategory: true,
                 workSubCategory: true,
@@ -327,6 +337,7 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
       },
       include: {
         timeSchedule: timeScheduleInclude,
+        dailyProgress: dailyProgressInclude,
         bvItem: { select: { id: true, parentBvItemId: true } },
         workCategory: true,
         workSubCategory: true,
@@ -355,6 +366,11 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
     const parentIds = new Set(
       rabItems.map((it) => it.bvItem?.parentBvItemId).filter(Boolean),
     );
+    const parentRabItemIds = new Set(
+      rabItems.map((it) => it.parentId).filter(Boolean),
+    );
+    const isParentWithChildren = (it) =>
+      parentIds.has(it.bvItem?.id) || parentRabItemIds.has(it.id);
 
     const parentRapSum = {};
     rabItems.forEach((it) => {
@@ -366,8 +382,7 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
     });
 
     const totalContract = rabItems.reduce((sum, it) => {
-      const hasChildren = parentIds.has(it.bvItem?.id);
-      if (hasChildren) return sum;
+      if (isParentWithChildren(it)) return sum;
       return sum + Number(it.rapTotalPrice);
     }, 0);
 
@@ -450,9 +465,11 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
       }
     }
 
+    const todayKey = getJakartaTodayKey();
+
     const items = rabItems.map((it) => {
-      const isChild = !!it.bvItem?.parentBvItemId;
-      const hasChildren = parentIds.has(it.bvItem?.id);
+      const isChild = !!(it.bvItem?.parentBvItemId || it.parentId);
+      const hasChildren = isParentWithChildren(it);
 
       const actualRapTotal = hasChildren
         ? parentRapSum[it.bvItem?.id] || 0
@@ -462,6 +479,13 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
         totalContract > 0
           ? (actualRapTotal / totalContract) * 100
           : 0;
+
+      const timing = computeItemScheduleTiming({
+        timeSchedule: it.timeSchedule,
+        dailyProgress: it.dailyProgress,
+        hasChildren,
+        referenceDateKey: todayKey,
+      });
 
       const periodWeight = {};
       if (it.timeSchedule && !hasChildren) {
@@ -498,6 +522,15 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
         timeScheduleId: it.timeSchedule?.id ?? null,
         colors: it.timeSchedule?.colors ?? [],
         periodWeight,
+        rekapProgress: timing.rekapProgress,
+        isEarly: timing.isEarly,
+        isLate: timing.isLate,
+        isActiveLate: timing.isActiveLate,
+        isCompletedLate: timing.isCompletedLate,
+        earlyDates: timing.earlyDates,
+        lateDates: timing.lateDates,
+        firstProgressDate: timing.firstProgressDate,
+        lastProgressDate: timing.lastProgressDate,
         groupId: it.groupId,
         groupName: it.groupName,
         isChild,

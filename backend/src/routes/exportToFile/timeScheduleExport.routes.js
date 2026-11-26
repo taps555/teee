@@ -6,6 +6,7 @@ const prisma = require("../../lib/prisma");
 const {
   buildTimeScheduleSheet,
 } = require("../../services/timeScheduleExportHelper");
+const { getJakartaTodayKey } = require("../../services/scheduleStatusHelper");
 
 const router = express.Router();
 
@@ -119,13 +120,19 @@ router.get("/projects/:projectId/time-schedule/export", async (req, res) => {
       }
     }
 
+    const safeProjectName = (project.name || "Project")
+      .replace(/[^a-z0-9]+/gi, "_")
+      .replace(/^_+|_+$/g, "");
+    const [yStr, mStr, dStr] = getJakartaTodayKey().split("-");
+    const datePart = `${dStr}-${mStr}-${yStr}`;
+
     res.setHeader(
       "Content-Type",
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     );
     res.setHeader(
       "Content-Disposition",
-      `attachment; filename="TS_${project.name.replace(/\s+/g, "_")}.xlsx"`,
+      `attachment; filename="Time_Schedule_${safeProjectName}_${datePart}.xlsx"`,
     );
     await wb.xlsx.write(res);
     res.end();

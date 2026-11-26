@@ -157,19 +157,40 @@ export default function TimeScheduleCalendar({ items = [], discipline, projectSt
   };
 
   const eventsMap = useMemo(() => {
-    const map = new Map(); 
-    items.forEach(item => {
-      if (!item.startDate || !item.endDate) return;
-      const s = new Date(item.startDate);
-      s.setHours(0,0,0,0);
-      const e = new Date(item.endDate);
-      e.setHours(23,59,59,999);
-      
-      const intervalDays = eachDayOfInterval({ start: s, end: e });
-      intervalDays.forEach(day => {
-        const dayStr = format(day, 'yyyy-MM-dd');
-        if (!map.has(dayStr)) map.set(dayStr, []);
-        map.get(dayStr).push(item);
+    const map = new Map();
+    const pushEvent = (dayStr, item, kind) => {
+      if (!map.has(dayStr)) map.set(dayStr, []);
+      map.get(dayStr).push({ item, kind });
+    };
+
+    items.forEach((item) => {
+      if (item.hasChildren) return;
+      const plannedDays = new Set();
+
+      if (item.startDate && item.endDate) {
+        const s = new Date(item.startDate);
+        s.setHours(0, 0, 0, 0);
+        const e = new Date(item.endDate);
+        e.setHours(23, 59, 59, 999);
+
+        const intervalDays = eachDayOfInterval({ start: s, end: e });
+        intervalDays.forEach((day) => {
+          const dayStr = format(day, 'yyyy-MM-dd');
+          plannedDays.add(dayStr);
+          pushEvent(dayStr, item, 'PLANNED');
+        });
+      }
+
+      (item.earlyDates || []).forEach((dayStr) => {
+        if (!plannedDays.has(dayStr)) {
+          pushEvent(dayStr, item, 'EARLY');
+        }
+      });
+
+      (item.lateDates || []).forEach((dayStr) => {
+        if (!plannedDays.has(dayStr)) {
+          pushEvent(dayStr, item, 'LATE');
+        }
       });
     });
     return map;
@@ -435,9 +456,28 @@ export default function TimeScheduleCalendar({ items = [], discipline, projectSt
 
                 {/* Events List for this Day */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', flexGrow: 1 }}>
-                  {visibleEvents.map((ev, idx) => {
-                    const eventColor = getItemColorForDay(ev, day);
-                    const phaseLabel = getItemLabelForDay(ev, day);
+                  {visibleEvents.map((entry, idx) => {
+                    const ev = entry.item;
+                    const kind = entry.kind;
+                    const eventColor =
+                      kind === 'EARLY'
+                        ? '#0369a1'
+                        : kind === 'LATE'
+                          ? '#991b1b'
+                          : getItemColorForDay(ev, day);
+                    const phaseLabel = kind === 'PLANNED' ? getItemLabelForDay(ev, day) : null;
+                    const timingShort =
+                      kind === 'EARLY'
+                        ? 'AWAL'
+                        : kind === 'LATE'
+                          ? 'TELAT'
+                          : ev.isCompletedLate
+                            ? 'SELESAI TELAT'
+                            : ev.isActiveLate
+                              ? 'TELAT'
+                              : ev.isEarly
+                                ? 'AWAL'
+                                : null;
 
                     return (
                       <div key={idx} style={{
@@ -446,6 +486,12 @@ export default function TimeScheduleCalendar({ items = [], discipline, projectSt
                         fontSize: '11px',
                         padding: '3px 6px',
                         borderRadius: '4px',
+                        border:
+                          kind === 'EARLY'
+                            ? '1px dashed #38bdf8'
+                            : kind === 'LATE'
+                              ? '1px dashed #f87171'
+                              : undefined,
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
@@ -454,10 +500,28 @@ export default function TimeScheduleCalendar({ items = [], discipline, projectSt
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: '4px',
-                      }} title={`${ev.name}${phaseLabel ? ` [${phaseLabel}]` : ''}`}>
+                      }} title={`${ev.name}${phaseLabel ? ` [${phaseLabel}]` : ''}${timingShort ? ` (${timingShort})` : ''}`}>
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>
                           {ev.name}
                         </span>
+                        {timingShort && (
+                          <span style={{
+                            fontSize: '8.5px',
+                            backgroundColor:
+                              kind === 'LATE' || ev.isActiveLate
+                                ? 'rgba(239,68,68,0.85)'
+                                : kind === 'EARLY' || ev.isEarly
+                                  ? 'rgba(14,165,233,0.85)'
+                                  : 'rgba(245,158,11,0.85)',
+                            color: '#fff',
+                            padding: '1px 4px',
+                            borderRadius: '3px',
+                            fontWeight: 700,
+                            flexShrink: 0,
+                          }}>
+                            {timingShort}
+                          </span>
+                        )}
                         {phaseLabel && (
                           <span style={{
                             fontSize: '9px',
@@ -544,9 +608,16 @@ export default function TimeScheduleCalendar({ items = [], discipline, projectSt
               </div>
             ) : (
               <div style={{ overflowY: 'auto', flexGrow: 1, paddingRight: '8px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {currentPopupEvents.map((ev, idx) => {
-                  const dayColor = getItemColorForDay(ev, popupData.day);
-                  const dayLabel = getItemLabelForDay(ev, popupData.day);
+                {currentPopupEvents.map((entry, idx) => {
+                  const ev = entry.item;
+                  const kind = entry.kind;
+                  const dayColor =
+                    kind === 'EARLY'
+                      ? '#38bdf8'
+                      : kind === 'LATE'
+                        ? '#ef4444'
+                        : getItemColorForDay(ev, popupData.day);
+                  const dayLabel = kind === 'PLANNED' ? getItemLabelForDay(ev, popupData.day) : null;
                   const totalColors = (ev.colors || []).length;
 
                   return (
@@ -564,8 +635,23 @@ export default function TimeScheduleCalendar({ items = [], discipline, projectSt
                     }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
                         <div>
-                          <div style={{ fontWeight: 'bold', color: '#e5e7eb', fontSize: '14px', lineHeight: 1.3 }}>
-                            {ev.name}
+                          <div style={{ fontWeight: 'bold', color: '#e5e7eb', fontSize: '14px', lineHeight: 1.3, display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span>{ev.name}</span>
+                            {kind === 'EARLY' && (
+                              <span className="tsp-timing-badge is-early">Realisasi Lebih Awal</span>
+                            )}
+                            {kind === 'LATE' && (
+                              <span className="tsp-timing-badge is-late">Realisasi Lewat Jadwal</span>
+                            )}
+                            {kind === 'PLANNED' && ev.isEarly && (
+                              <span className="tsp-timing-badge is-early">Lebih Awal</span>
+                            )}
+                            {kind === 'PLANNED' && ev.isCompletedLate && (
+                              <span className="tsp-timing-badge is-completed-late">Selesai (Telat)</span>
+                            )}
+                            {kind === 'PLANNED' && ev.isActiveLate && (
+                              <span className="tsp-timing-badge is-late">Telat</span>
+                            )}
                           </div>
                           {dayLabel && (
                             <div style={{ marginTop: '4px', display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: 'rgba(212, 175, 55, 0.15)', border: '1px solid rgba(212, 175, 55, 0.4)', color: '#d4af37', padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 600 }}>
@@ -575,31 +661,33 @@ export default function TimeScheduleCalendar({ items = [], discipline, projectSt
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleOpenColorEditor(ev, popupData.day)}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            padding: '6px 10px',
-                            borderRadius: '6px',
-                            backgroundColor: '#1c1915',
-                            border: '1px solid #4a4231',
-                            color: '#d4af37',
-                            fontSize: '11px',
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            flexShrink: 0,
-                            transition: 'all 0.15s ease',
-                          }}
-                          onMouseOver={(e) => { e.currentTarget.style.borderColor = '#d4af37'; e.currentTarget.style.backgroundColor = '#26221c'; }}
-                          onMouseOut={(e) => { e.currentTarget.style.borderColor = '#4a4231'; e.currentTarget.style.backgroundColor = '#1c1915'; }}
-                          title="Ubah warna item untuk tanggal ini atau rentang tertentu"
-                        >
-                          <Palette size={13} style={{ color: dayColor }} />
-                          Ganti Warna
-                        </button>
+                        {kind === 'PLANNED' && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenColorEditor(ev, popupData.day)}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '5px',
+                              padding: '6px 10px',
+                              borderRadius: '6px',
+                              backgroundColor: '#1c1915',
+                              border: '1px solid #4a4231',
+                              color: '#d4af37',
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                              transition: 'all 0.15s ease',
+                            }}
+                            onMouseOver={(e) => { e.currentTarget.style.borderColor = '#d4af37'; e.currentTarget.style.backgroundColor = '#26221c'; }}
+                            onMouseOut={(e) => { e.currentTarget.style.borderColor = '#4a4231'; e.currentTarget.style.backgroundColor = '#1c1915'; }}
+                            title="Ubah warna item untuk tanggal ini atau rentang tertentu"
+                          >
+                            <Palette size={13} style={{ color: dayColor }} />
+                            Ganti Warna
+                          </button>
+                        )}
                       </div>
 
                       <div style={{ fontSize: '12px', color: '#9ca3af', display: 'flex', gap: '12px', flexWrap: 'wrap', borderTop: '1px solid #1a1713', paddingTop: '6px' }}>
@@ -607,8 +695,11 @@ export default function TimeScheduleCalendar({ items = [], discipline, projectSt
                         {(ev.workSubCategoryCode || ev.workSubCategoryName) && (
                           <span>Sub Label: <strong style={{color: '#d4af37'}}>{ev.workSubCategoryCode || ev.workSubCategoryName}</strong></span>
                         )}
-                        <span>Durasi: {format(new Date(ev.startDate), 'dd/MM/yyyy')} s/d {format(new Date(ev.endDate), 'dd/MM/yyyy')}</span>
-                        {totalColors > 0 && (
+                        <span>Durasi TS: {format(new Date(ev.startDate), 'dd/MM/yyyy')} s/d {format(new Date(ev.endDate), 'dd/MM/yyyy')}</span>
+                        {ev.rekapProgress != null && (
+                          <span>Rekap JO: <strong style={{ color: '#e5e7eb' }}>{Number(ev.rekapProgress).toFixed(2)}%</strong></span>
+                        )}
+                        {kind === 'PLANNED' && totalColors > 0 && (
                           <span style={{ color: '#60a5fa' }}>{totalColors} rentang warna aktif</span>
                         )}
                       </div>

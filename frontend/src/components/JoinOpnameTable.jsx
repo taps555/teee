@@ -1,10 +1,30 @@
 import React from 'react';
 import { formatCurrency, formatNumber, formatPercent, formatDate } from '../services/utils';
-import { Save, Image } from 'lucide-react';
+import { formatDateDisplay } from './DateInputDDMMYYYY';
+import { Save, Image, X } from 'lucide-react';
 
 const DISCIPLINE_BADGE = { INTERIOR: '#a0522d', SIPIL: '#4682b4', GENERAL: '#666' };
 
-export default function JoinOpnameTable({ groupedItems, progressInputs, busyItems, selectedDate, handleProgressChange, handleFileChange, handleSaveProgress }) {
+export default function JoinOpnameTable({
+  groupedItems,
+  progressInputs,
+  busyItems,
+  selectedDate,
+  handleProgressChange,
+  handleFileChange,
+  handleRemovePendingFile,
+  handleDeletePhoto,
+  handleRemoveManualEarlyItem,
+  handleSaveProgress
+}) {
+  if (!groupedItems || groupedItems.length === 0) {
+    return (
+      <div className="jo-table-empty">
+        Tidak ada pekerjaan terjadwal atau telat pada tanggal ini. Gunakan tombol <strong>Input Lebih Awal</strong> jika ada pekerjaan yang dimulai sebelum jadwal TS.
+      </div>
+    );
+  }
+
   return (
     <div className="jo-table-wrapper">
       <table className="jo-table">
@@ -29,7 +49,8 @@ export default function JoinOpnameTable({ groupedItems, progressInputs, busyItem
                 <td colSpan={10}>{groupName}</td>
               </tr>
               {groupItems.map((item) => {
-                const inputData = progressInputs[item.rabItemId] || { percent: "0", files: null, existingPhotoUrls: [] };
+                const inputData = progressInputs[item.rabItemId] || { percent: "0", files: [], existingPhotoUrls: [] };
+                const pendingFiles = Array.isArray(inputData.files) ? inputData.files : [];
                 const busy = !!busyItems[item.rabItemId];
 
                 return (
@@ -73,21 +94,65 @@ export default function JoinOpnameTable({ groupedItems, progressInputs, busyItem
                       </div>
                     </td>
                     <td className="jo-name-cell">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                         {item.isChild && <span style={{ color: '#9ca3af' }}>↳ </span>}
                         <span>{item.name}</span>
                         {item.hasChildren && <span className="jo-tag jo-tag-parent">Parent</span>}
+                        {!item.hasChildren && item.rowTimingMode === "EARLY" && (
+                          <span
+                            className="jo-tag jo-tag-early"
+                            title={`Dikerjakan sebelum jadwal TS (${formatDateDisplay(item.startDate)} s/d ${formatDateDisplay(item.endDate)})`}
+                          >
+                            Lebih Awal
+                          </span>
+                        )}
+                        {!item.hasChildren && item.rowTimingMode !== "EARLY" && item.isEarly && (
+                          <span
+                            className="jo-tag jo-tag-early"
+                            title={`Mulai dikerjakan lebih awal pada ${formatDateDisplay(item.firstProgressDate)}`}
+                          >
+                            Mulai Lebih Awal
+                          </span>
+                        )}
+                        {!item.hasChildren && item.isCompletedLate && (
+                          <span
+                            className="jo-tag jo-tag-completed-late"
+                            title={`Selesai 100% melewati batas TS (${formatDateDisplay(item.endDate)})`}
+                          >
+                            Selesai (Telat)
+                          </span>
+                        )}
+                        {!item.hasChildren && !item.isCompletedLate && (item.isActiveLate || item.rowTimingMode === "LATE") && (Number(item.rekapProgress) || 0) < 100 && (
+                          <span
+                            className="jo-tag jo-tag-late"
+                            title={`Melewati batas akhir TS (${formatDateDisplay(item.endDate)})`}
+                          >
+                            Telat
+                          </span>
+                        )}
+                        {!item.hasChildren && !item.hasSchedule && (
+                          <span className="jo-tag jo-tag-unscheduled">Belum Dijadwalkan</span>
+                        )}
                       </div>
+                      {!item.hasChildren && item.hasSchedule && (item.rowTimingMode === "EARLY" || (item.rowTimingMode === "LATE" && (Number(item.rekapProgress) || 0) < 100)) && (
+                        <div className="jo-schedule-hint">
+                          {item.rowTimingMode === "EARLY"
+                            ? `Jadwal TS mulai: ${formatDateDisplay(item.startDate)}`
+                            : `Batas TS berakhir: ${formatDateDisplay(item.endDate)}`}
+                        </div>
+                      )}
                     </td>
-                    <td>{item.paymentUnit || "-"}</td>
-                    <td>{formatNumber(item.volume)}</td>
-                    <td className="jo-sticky-col jo-col-price">{formatCurrency(item.rapTotalPrice)}</td>
-                    <td>{formatPercent(item.weight)}%</td>
-                    <td><strong>{formatPercent(item.rekapProgress)}%</strong></td>
+                    <td>{item.hasChildren ? "" : (item.paymentUnit || "-")}</td>
+                    <td>{item.hasChildren ? "" : formatNumber(item.volume)}</td>
+                    <td className="jo-sticky-col jo-col-price">{item.hasChildren ? "" : formatCurrency(item.rapTotalPrice)}</td>
+                    <td>{item.hasChildren ? "" : `${formatPercent(item.weight)}%`}</td>
+                    <td>{item.hasChildren ? "" : <strong>{formatPercent(item.rekapProgress)}%</strong>}</td>
                     <td>
-                      <span className={`jo-status jo-status-${(item.status || "").toLowerCase().replace(/\s+/g, "-")}`}>
-                        {item.status}
-                      </span>
+                      {!item.hasChildren && (
+                        <span className={`jo-status jo-status-${(item.status || "").toLowerCase().replace(/[()\s]+/g, "-").replace(/^-+|-+$/g, "")}`}>
+                          {item.status}
+                        </span>
+                      )}
                     </td>
                     <td className="jo-input-cell">
                       {item.hasChildren ? (
@@ -109,32 +174,58 @@ export default function JoinOpnameTable({ groupedItems, progressInputs, busyItem
                             type="file" 
                             multiple
                             accept="image/*" 
-                            onChange={(e) => handleFileChange(item.rabItemId, e.target.files)}
+                            onChange={(e) => {
+                              handleFileChange(item.rabItemId, e.target.files);
+                              e.target.value = "";
+                            }}
                             disabled={busy}
                             style={{ fontSize: '10px' }}
                           />
+                          {pendingFiles.length > 0 && (
+                            <div className="jo-photo-list">
+                              {pendingFiles.map((file, i) => (
+                                <div key={`${file.name}-${file.size}-${i}`} className="jo-photo-chip jo-photo-chip-pending">
+                                  <span className="jo-photo-pending-name" title={file.name}>
+                                    {file.name}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="jo-photo-delete-btn"
+                                    onClick={() => handleRemovePendingFile?.(item.rabItemId, i)}
+                                    disabled={busy}
+                                    title={`Batal pilih ${file.name}`}
+                                    aria-label={`Batal pilih ${file.name}`}
+                                  >
+                                    <X size={12} />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                           {inputData.existingPhotoUrls && inputData.existingPhotoUrls.length > 0 && (
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                            <div className="jo-photo-list">
                               {inputData.existingPhotoUrls.map((url, i) => (
-                                <a 
-                                  key={i}
-                                  href={`${(import.meta.env.VITE_API_URL || '').replace(/\/$/, '')}${url}`} 
-                                  target="_blank" 
-                                  rel="noopener noreferrer" 
-                                  className="jo-btn jo-btn-secondary"
-                                  style={{ 
-                                    display: 'inline-flex', 
-                                    alignItems: 'center', 
-                                    gap: '4px', 
-                                    padding: '2px 6px', 
-                                    fontSize: '10px', 
-                                    marginTop: '4px',
-                                    textDecoration: 'none'
-                                  }}
-                                >
-                                  <Image size={12} />
-                                  Foto {i + 1}
-                                </a>
+                                <div key={`${url}-${i}`} className="jo-photo-chip">
+                                  <a 
+                                    href={`${(import.meta.env.VITE_API_URL || '').replace(/\/$/, '')}${url}`} 
+                                    target="_blank" 
+                                    rel="noopener noreferrer" 
+                                    className="jo-btn jo-btn-secondary jo-photo-link"
+                                  >
+                                    <Image size={12} />
+                                    Foto {i + 1}
+                                  </a>
+                                  <button
+                                    type="button"
+                                    className="jo-photo-delete-btn"
+                                    onClick={() => handleDeletePhoto?.(item, url)}
+                                    disabled={busy}
+                                    title={`Hapus Foto ${i + 1}`}
+                                    aria-label={`Hapus Foto ${i + 1}`}
+                                  >
+                                    <X size={12} />
+                                  </button>
+                                </div>
                               ))}
                             </div>
                           )}
@@ -143,16 +234,30 @@ export default function JoinOpnameTable({ groupedItems, progressInputs, busyItem
                     </td>
                     <td>
                       {!item.hasChildren && (
-                        <button
-                          type="button"
-                          className="jo-btn jo-btn-save"
-                          onClick={() => handleSaveProgress(item)}
-                          disabled={busy}
-                          title="Simpan"
-                          style={{ padding: '6px' }}
-                        >
-                          {busy ? "..." : <Save size={14} />}
-                        </button>
+                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                          <button
+                            type="button"
+                            className="jo-btn jo-btn-save"
+                            onClick={() => handleSaveProgress(item)}
+                            disabled={busy}
+                            title="Simpan"
+                            style={{ padding: '6px' }}
+                          >
+                            {busy ? "..." : <Save size={14} />}
+                          </button>
+                          {item.isManualEarly && handleRemoveManualEarlyItem && (
+                            <button
+                              type="button"
+                              className="jo-btn jo-btn-secondary"
+                              onClick={() => handleRemoveManualEarlyItem(item.rabItemId)}
+                              disabled={busy}
+                              title="Hapus dari daftar input hari ini"
+                              style={{ padding: '6px', minHeight: 0 }}
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
+                        </div>
                       )}
                     </td>
                   </tr>

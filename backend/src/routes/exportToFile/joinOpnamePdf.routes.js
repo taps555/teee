@@ -9,6 +9,12 @@ const fs = require("fs");
 
 const prisma = new PrismaClient();
 const { buildWorkCategoryItemWhere } = require("../../services/bvCalculationService");
+const {
+  getJakartaTodayKey,
+  computeItemScheduleTiming,
+  statusForProgress,
+  formatStatusWithTiming,
+} = require("../../services/scheduleStatusHelper");
 
 // ==========================================
 // KONSTANTA STYLE
@@ -69,10 +75,7 @@ function fmtDate(d) {
 }
 
 function statusFor(rekapPercent) {
-  if (rekapPercent >= 100) return "SELESAI";
-  if (rekapPercent >= 95) return "QUALITY CHECK";
-  if (rekapPercent >= 51) return "ON PROGRESS";
-  return "BELUM MULAI";
+  return statusForProgress(rekapPercent);
 }
 
 function drawHeader(doc, project, contentWidth, targetDate, titleText) {
@@ -184,13 +187,6 @@ function drawItemRow(doc, y, rowH, item, no, COL, X) {
     doc.font("Helvetica-Bold").fontSize(8).fillColor(GREY_TEXT);
     doc.text(String(no), X.x0, y + 6, { width: COL.no, align: "center" });
     doc.text(item.name, X.x1 + 4, y + 6, { width: COL.pekerjan + COL.foto - 8 });
-    
-    doc.fillColor(GREY_TEXT).font("Helvetica-Bold").fontSize(8);
-    doc.text(formatNumber(item.volNow), X.x3, y + 6, { width: COL.vol, align: "center" });
-    doc.text(formatPercent(item.weight) + "%", X.x4, y + 6, { width: COL.bobot, align: "center" });
-    doc.text(formatPercent(item.progNow) + "%", X.x5, y + 6, { width: COL.progNow, align: "center" });
-    doc.text(formatPercent(item.rekapProgress) + "%", X.x6, y + 6, { width: COL.progRekap, align: "center" });
-    doc.fontSize(6).text(item.status, X.x7, y + 7, { width: COL.status, align: "center" });
     return;
   }
 
@@ -265,14 +261,14 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
       include: {
         items: {
           where: Object.keys(itemWhere).length > 0 ? itemWhere : undefined,
-          include: { dailyProgress: true, bvItem: { select: { id: true, parentBvItemId: true } }, workCategory: true, workSubCategory: true },
+          include: { dailyProgress: true, timeSchedule: true, bvItem: { select: { id: true, parentBvItemId: true } }, workCategory: true, workSubCategory: true },
           orderBy: { order: "asc" }
         },
         children: {
           include: {
             items: {
               where: Object.keys(itemWhere).length > 0 ? itemWhere : undefined,
-              include: { dailyProgress: true, bvItem: { select: { id: true, parentBvItemId: true } }, workCategory: true, workSubCategory: true },
+              include: { dailyProgress: true, timeSchedule: true, bvItem: { select: { id: true, parentBvItemId: true } }, workCategory: true, workSubCategory: true },
               orderBy: { order: "asc" }
             }
           },
@@ -290,6 +286,7 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
       },
       include: {
         dailyProgress: true,
+        timeSchedule: true,
         bvItem: { select: { id: true, parentBvItemId: true } },
         workCategory: true,
         workSubCategory: true,
@@ -317,29 +314,29 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
       const matchingParentBvItemIds = new Set(
         matchingChildItems.map((it) => it.bvItem?.parentBvItemId).filter(Boolean),
       );
+      const matchingParentRabItemIds = new Set(
+        matchingChildItems.map((it) => it.parentId).filter(Boolean),
+      );
 
       rabItems = rabItems.filter((it) => {
         if (it.workSubCategoryId === workSubCategoryId) return true;
         if (matchingParentBvItemIds.has(it.bvItem?.id)) return true;
+        if (matchingParentRabItemIds.has(it.id)) return true;
         return false;
       });
     }
 
     const parentIds = new Set();
+    const parentRabItemIds = new Set();
     rabItems.forEach((it) => {
       if (it.bvItem?.parentBvItemId) parentIds.add(it.bvItem.parentBvItemId);
+      if (it.parentId) parentRabItemIds.add(it.parentId);
     });
-
-    const parentRapSum = {};
-    rabItems.forEach((it) => {
-      if (it.bvItem?.parentBvItemId) {
-        const pId = it.bvItem.parentBvItemId;
-        parentRapSum[pId] = (parentRapSum[pId] || 0) + Number(it.rapTotalPrice || 0);
-      }
-    });
+    const isParentWithChildren = (it) =>
+      parentIds.has(it.bvItem?.id) || parentRabItemIds.has(it.id);
 
     const totalContract = rabItems.reduce((sum, it) => {
-      if (parentIds.has(it.bvItem?.id)) return sum;
+      if (isParentWithChildren(it)) return sum;
       return sum + Number(it.rapTotalPrice);
     }, 0);
 
@@ -351,6 +348,7 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
 
     // Build Categories
     const categories = [];
+    const todayKey = getJakartaTodayKey();
 
     // Helper to get item data for a specific date range
     const getItemsForDateRange = (startDate, endDate) => {
@@ -359,70 +357,71 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
       const eStr = new Date(endDate.getTime() - endDate.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
       const processed = rabItems.map(it => {
-        const hasChildren = parentIds.has(it.bvItem?.id);
-        const actualRapTotal = hasChildren ? parentRapSum[it.bvItem?.id] || 0 : Number(it.rapTotalPrice);
-        const weight = totalContract > 0 ? (actualRapTotal / totalContract) * 100 : 0;
+        const hasChildren = isParentWithChildren(it);
+        const actualRapTotal = hasChildren ? 0 : Number(it.rapTotalPrice);
+        const weight = !hasChildren && totalContract > 0 ? (actualRapTotal / totalContract) * 100 : 0;
+
+        const timing = computeItemScheduleTiming({
+          timeSchedule: it.timeSchedule,
+          dailyProgress: it.dailyProgress,
+          hasChildren,
+          referenceDateKey: todayKey,
+        });
         
-        let sumProgressSoFar = 0;
         let progNow = 0;
         let photos = [];
         let hasActivity = false;
 
-        (it.dailyProgress || []).forEach(p => {
-          const pStr = new Date(p.date).toISOString().slice(0, 10);
-          const pVal = Number(p.progressPercent);
-          sumProgressSoFar += pVal;
-          if (pStr >= sStr && pStr <= eStr) {
-             hasActivity = true;
-             progNow += pVal;
-             if (p.photoUrls && p.photoUrls.length > 0) {
-               photos = photos.concat(p.photoUrls);
-             }
-          }
-        });
-        if (sumProgressSoFar > 100) sumProgressSoFar = 100;
-        
-        return { it, hasChildren, actualRapTotal, weight, maxProgressSoFar: sumProgressSoFar, progNow, photos, hasActivity };
-      });
-
-      const parentRekapSum = {};
-      const parentProgNowSum = {};
-      processed.forEach(data => {
-         if (!data.hasChildren && data.it.bvItem?.parentBvItemId) {
-            const pId = data.it.bvItem.parentBvItemId;
-            parentRekapSum[pId] = (parentRekapSum[pId] || 0) + (data.actualRapTotal * (data.maxProgressSoFar / 100));
-            parentProgNowSum[pId] = (parentProgNowSum[pId] || 0) + (data.actualRapTotal * (data.progNow / 100));
-         }
-      });
-
-      processed.forEach(data => {
-        let rekapProgress = data.maxProgressSoFar;
-        let progNow = data.progNow;
-        let volNow = (data.progNow / 100) * Number(data.it.volume);
-        
-        if (data.hasChildren) {
-           const pId = data.it.bvItem?.id;
-           rekapProgress = data.actualRapTotal > 0 ? ((parentRekapSum[pId] || 0) / data.actualRapTotal) * 100 : 0;
-           progNow = data.actualRapTotal > 0 ? ((parentProgNowSum[pId] || 0) / data.actualRapTotal) * 100 : 0;
-           volNow = 0; 
+        if (!hasChildren) {
+          (it.dailyProgress || []).forEach(p => {
+            const pStr = new Date(p.date).toISOString().slice(0, 10);
+            const pVal = Number(p.progressPercent);
+            if (pStr >= sStr && pStr <= eStr) {
+               hasActivity = true;
+               progNow += pVal;
+               if (p.photoUrls && p.photoUrls.length > 0) {
+                 photos = photos.concat(p.photoUrls);
+               }
+            }
+          });
         }
-        if (rekapProgress > 100) rekapProgress = 100;
+        
+        return {
+          it,
+          hasChildren,
+          actualRapTotal,
+          weight,
+          maxProgressSoFar: hasChildren ? 0 : timing.rekapProgress,
+          timing,
+          progNow,
+          photos,
+          hasActivity,
+        };
+      });
 
-        let status = statusFor(rekapProgress);
+      processed.forEach(data => {
+        const rekapProgress = data.hasChildren ? null : Math.min(100, data.maxProgressSoFar);
+        const progNow = data.hasChildren ? null : data.progNow;
+        const volNow = data.hasChildren ? null : (data.progNow / 100) * Number(data.it.volume);
+        const status = data.hasChildren
+          ? null
+          : formatStatusWithTiming(statusFor(rekapProgress), data.timing);
 
         if (data.hasActivity || data.hasChildren) {
           items.push({
-            id: data.it.bvItem?.id,
+            id: data.it.bvItem?.id || data.it.id,
+            rabItemId: data.it.id,
             parentBvItemId: data.it.bvItem?.parentBvItemId,
+            parentId: data.it.parentId,
             name: data.it.name,
             volNow,
-            weight: data.weight,
+            weight: data.hasChildren ? null : data.weight,
             progNow,
             rekapProgress,
             status,
-            photos: data.photos,
+            photos: data.hasChildren ? [] : data.photos,
             hasChildren: data.hasChildren,
-            isChild: data.it.bvItem?.parentBvItemId != null,
+            isChild: !!(data.it.bvItem?.parentBvItemId || data.it.parentId),
             groupName: data.it.groupName
           });
         }
@@ -430,7 +429,7 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
 
       return items.filter(it => {
          if (!it.hasChildren) return true;
-         return items.some(child => child.isChild && child.parentBvItemId === it.id);
+         return items.some(child => child.isChild && (child.parentBvItemId === it.id || child.parentId === it.rabItemId));
       });
     };
 
@@ -494,11 +493,14 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
     }
 
     const doc = new PDFDocument({ size: "A4", layout: "portrait", margin: MARGIN });
-    const titleType = { "daily": "HARIAN", "weekly": "MINGGUAN", "monthly": "BULANAN", "overall": "KESELURUHAN" }[type];
+    const titleType = { "daily": "HARIAN", "weekly": "MINGGUAN", "monthly": "BULANAN", "overall": "KESELURUHAN" }[type] || "HARIAN";
     const subTitle = targetSubCategory ? ` (${targetSubCategory.code.toUpperCase()})` : "";
     const fullTitle = `LAPORAN JOIN OPNAME - ${titleType}${discipline && discipline !== "General" ? " - " + discipline.toUpperCase() : ""}${subTitle}`;
-    const subFilePart = targetSubCategory ? `_${targetSubCategory.code.toUpperCase()}` : "";
-    const fileName = `Join_Opname_${project.name}_${titleType}${subFilePart}_${fmtDate(targetDate)}.pdf`;
+    const safeProjectName = (project.name || "Project").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
+    const discPart = discipline && discipline !== "General" ? `_${discipline.replace(/[^a-z0-9]+/gi, "_").toUpperCase()}` : "";
+    const subFilePart = targetSubCategory ? `_${targetSubCategory.code.replace(/[^a-z0-9]+/gi, "_").toUpperCase()}` : "";
+    const datePart = `${String(targetDate.getDate()).padStart(2, "0")}-${String(targetDate.getMonth() + 1).padStart(2, "0")}-${targetDate.getFullYear()}`;
+    const fileName = `Join_Opname_${safeProjectName}${discPart}${subFilePart}_${titleType}_${datePart}.pdf`;
     res.setHeader("Content-disposition", `inline; filename="${fileName}"`);
     res.setHeader("Content-type", "application/pdf");
     doc.pipe(res);

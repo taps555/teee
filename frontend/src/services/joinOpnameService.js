@@ -1,4 +1,4 @@
-import { buildApiUrl, parseJsonSafe } from "./utils";
+import { buildApiUrl, parseJsonSafe, sanitizeFilePart, formatFilenameDate } from "./utils";
 import { openAuthenticatedDocument } from './authenticatedDocumentService';
 
 const rawApi = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
@@ -9,6 +9,23 @@ async function handleResponse(response) {
   if (!response.ok) throw new Error(json?.error || json?.message || `Error status ${response.status}`);
   return json;
 }
+const EXPORT_TYPE_LABEL = {
+  daily: "Harian",
+  weekly: "Mingguan",
+  monthly: "Bulanan",
+  overall: "Keseluruhan",
+};
+
+function buildJoinOpnameExportFilename({ projectName, projectId, filterLabel, subCategoryCode, date, type, ext }) {
+  const projectPart = sanitizeFilePart(projectName) || sanitizeFilePart(projectId) || "Project";
+  const filterPart = filterLabel && filterLabel !== "General" ? sanitizeFilePart(filterLabel).toUpperCase() : "General";
+  const subPart = subCategoryCode ? sanitizeFilePart(subCategoryCode).toUpperCase() : "";
+  const typePart = EXPORT_TYPE_LABEL[type] || "Harian";
+  const datePart = formatFilenameDate(date);
+  const parts = ["Join_Opname", projectPart, filterPart, subPart, typePart, datePart].filter(Boolean);
+  return `${parts.join("_")}.${ext}`;
+}
+
 export const joinOpnameService = {
   getAuthHeaders: () => {
     const token = localStorage.getItem('token');
@@ -60,38 +77,72 @@ export const joinOpnameService = {
     return handleResponse(response);
   },
 
-  exportPdf: (projectId, filterValue, date, type, workSubCategoryId) => {
-    const url = new URL(`${API_BASE_URL}/projects/${projectId}/join-opname/export/pdf`);
-    if (filterValue && filterValue !== "General") {
-      if (filterValue.length > 20) {
-        url.searchParams.append("workCategoryId", filterValue);
-      } else {
-        url.searchParams.append("discipline", filterValue);
-      }
-    }
-    if (workSubCategoryId) {
-      url.searchParams.append("workSubCategoryId", workSubCategoryId);
-    }
-    if (date) url.searchParams.append("date", date);
-    if (type) url.searchParams.append("type", type);
-    return openAuthenticatedDocument(url.toString(), { download: true, filename: `join-opname-${projectId}.pdf` });
+  deleteProgressPhoto: async (rabItemId, date, photoUrl) => {
+    const response = await fetch(buildApiUrl(API_BASE_URL, `/rab-items/${rabItemId}/progress/photo`), {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        ...joinOpnameService.getAuthHeaders(),
+      },
+      body: JSON.stringify({ date, photoUrl }),
+    });
+    return handleResponse(response);
   },
 
-  exportExcel: (projectId, filterValue, date, type = "daily", workSubCategoryId = null, monthStr = null) => {
-    const url = new URL(`${API_BASE_URL}/projects/${projectId}/join-opname/export/excel`);
+  exportPdf: (projectId, filterValue, date, type, workSubCategoryId, meta = {}) => {
+    const params = {};
     if (filterValue && filterValue !== "General") {
       if (filterValue.length > 20) {
-        url.searchParams.append("workCategoryId", filterValue);
+        params.workCategoryId = filterValue;
       } else {
-        url.searchParams.append("discipline", filterValue);
+        params.discipline = filterValue;
       }
     }
     if (workSubCategoryId) {
-      url.searchParams.append("workSubCategoryId", workSubCategoryId);
+      params.workSubCategoryId = workSubCategoryId;
     }
-    if (date) url.searchParams.append("date", date);
-    if (type) url.searchParams.append("type", type);
-    if (monthStr) url.searchParams.append("month", monthStr);
-    return openAuthenticatedDocument(url.toString(), { download: true, filename: `join-opname-${projectId}.xlsx` });
+    if (date) params.date = date;
+    if (type) params.type = type;
+
+    const url = buildApiUrl(API_BASE_URL, `/projects/${projectId}/join-opname/export/pdf`, params);
+    const filename = buildJoinOpnameExportFilename({
+      projectName: meta.projectName,
+      projectId,
+      filterLabel: meta.filterLabel || (filterValue && filterValue.length <= 20 ? filterValue : ""),
+      subCategoryCode: meta.subCategoryCode,
+      date,
+      type,
+      ext: "pdf",
+    });
+    return openAuthenticatedDocument(url, { download: true, filename });
+  },
+
+  exportExcel: (projectId, filterValue, date, type = "daily", workSubCategoryId = null, monthStr = null, meta = {}) => {
+    const params = {};
+    if (filterValue && filterValue !== "General") {
+      if (filterValue.length > 20) {
+        params.workCategoryId = filterValue;
+      } else {
+        params.discipline = filterValue;
+      }
+    }
+    if (workSubCategoryId) {
+      params.workSubCategoryId = workSubCategoryId;
+    }
+    if (date) params.date = date;
+    if (type) params.type = type;
+    if (monthStr) params.month = monthStr;
+
+    const url = buildApiUrl(API_BASE_URL, `/projects/${projectId}/join-opname/export/excel`, params);
+    const filename = buildJoinOpnameExportFilename({
+      projectName: meta.projectName,
+      projectId,
+      filterLabel: meta.filterLabel || (filterValue && filterValue.length <= 20 ? filterValue : ""),
+      subCategoryCode: meta.subCategoryCode,
+      date,
+      type,
+      ext: "xlsx",
+    });
+    return openAuthenticatedDocument(url, { download: true, filename });
   }
 };
