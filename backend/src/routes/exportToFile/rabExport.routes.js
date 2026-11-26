@@ -390,9 +390,9 @@ const ExcelJS = require("exceljs");
 const prisma = require("../../lib/prisma");
 const { buildRabSheet, buildRekapSheet, normalizeRabExportMode } = require("../../services/rabExportHelper");
 const { verifyToken } = require("../../middleware/auth");
+const { canSeeSellingPrice } = require("../../middleware/moduleAccess");
 
 const router = express.Router();
-const RAP_EXPORT_ROLES = new Set(["OWNER", "ADMIN", "PERENCANA"]);
 
 function rabSheetCategoryCode(categoryCode) {
   const code = String(categoryCode || "GENERAL").trim().toUpperCase();
@@ -424,12 +424,18 @@ router.get("/projects/:projectId/rab-items/export", verifyToken, async (req, res
     if (!mode) {
       return res.status(400).json({ error: "Mode export harus RAP, RAB, atau COMBINED." });
     }
-    // Role-aware: PM/Perencana hanya boleh RAP (costing). RAB/COMBINED tetap OWNER.
-    if (!RAP_EXPORT_ROLES.has(req.user?.role)) {
-      return res.status(403).json({ error: "Akses Ditolak! Fitur export hanya untuk OWNER, ADMIN, atau PERENCANA." });
-    }
-    if (mode !== "RAP" && req.user?.role !== "OWNER") {
-      return res.status(403).json({ error: "Export RAB/Combined hanya untuk OWNER." });
+    // Hak export mengikuti pengaturan akses (RBAC), bukan role hardcode:
+    // - RAP (harga modal)  : cukup akses modul rab (sudah dijaga moduleAccessGuard).
+    // - RAB / COMBINED     : memuat harga jual, jadi butuh izin lihat harga jual
+    //                        (rab.MANAGE atau rab.SELLING), sama seperti di UI.
+    if (mode !== "RAP") {
+      const userId = req.user?.id || req.user?.userId;
+      const allowed = await canSeeSellingPrice({ id: userId, role: req.user?.role });
+      if (!allowed) {
+        return res.status(403).json({
+          error: "Export RAB / RAP+RAB memuat harga jual. Minta akses Kelola RAB atau izin harga jual (RAB Selling) kepada Owner.",
+        });
+      }
     }
 
     const project = await prisma.project.findUnique({

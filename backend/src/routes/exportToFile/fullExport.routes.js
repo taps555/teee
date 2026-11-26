@@ -8,12 +8,18 @@ const { buildRabSheet } = require("../../services/rabExportHelper");
 const {
   buildTimeScheduleSheet,
 } = require("../../services/timeScheduleExportHelper");
-const { verifyToken, authorizeRoles } = require("../../middleware/auth");
+const { verifyToken } = require("../../middleware/auth");
+const { canSeeSellingPrice } = require("../../middleware/moduleAccess");
 
 const router = express.Router();
 
-router.get("/projects/:projectId/export-full", verifyToken, authorizeRoles("OWNER"), async (req, res) => {
+router.get("/projects/:projectId/export-full", verifyToken, async (req, res) => {
   try {
+    // Export ini memuat harga jual RAB -> ikut izin harga jual (RBAC),
+    // bukan lagi khusus OWNER.
+    if (!(await canSeeSellingPrice({ id: req.user?.id || req.user?.userId, role: req.user?.role }))) {
+      return res.status(403).json({ error: "Export memuat harga jual. Minta akses Kelola RAB / izin harga jual kepada Owner." });
+    }
     const { projectId } = req.params;
     const project = await prisma.project.findUnique({
       where: { id: projectId },
@@ -64,9 +70,12 @@ router.get("/projects/:projectId/export-full", verifyToken, authorizeRoles("OWNE
 router.get(
   "/projects/:projectId/rab-items/export-combined",
   verifyToken,
-  authorizeRoles("OWNER"),
   async (req, res) => {
     try {
+      // Memuat harga jual RAB -> ikut izin harga jual (RBAC).
+      if (!(await canSeeSellingPrice({ id: req.user?.id || req.user?.userId, role: req.user?.role }))) {
+        return res.status(403).json({ error: "Export memuat harga jual. Minta akses Kelola RAB / izin harga jual kepada Owner." });
+      }
       const { projectId } = req.params;
       const project = await prisma.project.findUnique({
         where: { id: projectId },
@@ -104,8 +113,13 @@ router.get(
   },
 );
 
-router.get("/projects/:projectId/export-all-tabs", verifyToken, authorizeRoles("OWNER"), async (req, res) => {
+router.get("/projects/:projectId/export-all-tabs", verifyToken, async (req, res) => {
   try {
+    // Export ini memuat harga jual RAB -> ikut izin harga jual (RBAC),
+    // bukan lagi khusus OWNER.
+    if (!(await canSeeSellingPrice({ id: req.user?.id || req.user?.userId, role: req.user?.role }))) {
+      return res.status(403).json({ error: "Export memuat harga jual. Minta akses Kelola RAB / izin harga jual kepada Owner." });
+    }
     const { projectId } = req.params;
     const project = await prisma.project.findUnique({
       where: { id: projectId },
