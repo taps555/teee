@@ -657,7 +657,6 @@ function renderSpkClientPdf(contract) {
     clauseHeading(doc, 2, "Nilai Kontrak");
     {
       const pricing = snapshot.pricing || null;
-      const gross = Number(pricing?.grossTotal || snapshot.contractValue || 0);
       const discount = Number(pricing?.discountAmount || 0);
       const finalValue = Number(snapshot.contractValue || 0);
       // Rincian hanya ditampilkan bila ada diskon atau revisi manual,
@@ -668,7 +667,7 @@ function renderSpkClientPdf(contract) {
         `Nilai kontrak yang telah disepakati bersama sebesar **${valueText}**. Harga yang sudah disepakati merupakan harga borongan atau paket.`,
       );
       if (hasAdjustment) {
-        const lines = [`Harga penawaran: ${rp(gross)}`];
+        const lines = [];
         if (discount > 0) lines.push(`Diskon: ${rp(discount)}`);
         lines.push(`Nilai kontrak setelah penyesuaian: ${rp(finalValue)}`);
         paragraph(doc, lines.join("  |  "), { italic: true });

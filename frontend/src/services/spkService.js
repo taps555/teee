@@ -43,6 +43,12 @@ export const spkService = {
       method: 'POST',
     }),
 
+  updateNumber: (contractId, spkNumber) =>
+    fetchAPI(`/spk-contracts/${contractId}/number`, {
+      method: 'PATCH',
+      body: JSON.stringify({ spkNumber }),
+    }),
+
   signSpk: (contractId, payload = {}) =>
     fetchAPI(`/spk-contracts/${contractId}/sign`, {
       method: 'POST',

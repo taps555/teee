@@ -632,6 +632,94 @@ router.post("/projects/:projectId/design-quotations", async (req, res) => {
   }
 });
 
+// Ubah penawaran desain (harga, volume, diskon, tanggal, sumber survey).
+router.patch("/design-quotations/:id", async (req, res) => {
+  try {
+    const existing = await prisma.designQuotation.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!existing)
+      return res.status(404).json({ error: "Penawaran desain tidak ditemukan." });
+
+    const price3d = req.body.item3dPrice !== undefined ? toNumber(req.body.item3dPrice) : Number(existing.item3dPrice);
+    const price2d = req.body.item2dPrice !== undefined ? toNumber(req.body.item2dPrice) : Number(existing.item2dPrice);
+    const discount = req.body.discount !== undefined ? toNumber(req.body.discount) : Number(existing.discount);
+    if (Math.min(price3d, price2d, discount) < 0) {
+      return res.status(400).json({ error: "Harga dan diskon tidak boleh negatif." });
+    }
+
+    const surveyReportId = req.body.surveyReportId !== undefined
+      ? (req.body.surveyReportId || null)
+      : existing.surveyReportId;
+
+    let volume;
+    if (surveyReportId) {
+      const survey = await prisma.surveyReport.findFirst({
+        where: { id: surveyReportId, projectId: existing.projectId },
+        include: { areas: { include: { dimensions: true } } },
+      });
+      if (!survey)
+        return res.status(404).json({ error: "Survey tidak ditemukan di project ini." });
+      volume = sumSurveyArea(survey);
+    } else {
+      volume = req.body.volume !== undefined ? toNumber(req.body.volume) : Number(existing.item3dVolume);
+    }
+    if (volume <= 0) {
+      return res.status(400).json({
+        error: "Pilih survey yang memiliki luasan m² atau isi volume manual.",
+      });
+    }
+
+    const quotationDate = req.body.quotationDate
+      ? new Date(req.body.quotationDate)
+      : existing.quotationDate;
+
+    const row = await prisma.designQuotation.update({
+      where: { id: existing.id },
+      data: {
+        surveyReportId,
+        quotationDate,
+        discount,
+        item3dVolume: volume,
+        item3dPrice: price3d,
+        item2dVolume: volume,
+        item2dPrice: price2d,
+      },
+      include: { surveyReport: { select: { id: true, surveyDate: true, surveyorName: true } } },
+    });
+    res.json(row);
+  } catch (error) {
+    console.error("Error Update Design Quotation:", error);
+    res.status(400).json({ error: error.message || "Gagal mengubah penawaran desain." });
+  }
+});
+
+// Hapus penawaran desain. Ditolak bila sudah dipakai invoice penjualan desain,
+// supaya nilai invoice tidak kehilangan sumbernya.
+router.delete("/design-quotations/:id", async (req, res) => {
+  try {
+    const existing = await prisma.designQuotation.findUnique({
+      where: { id: req.params.id },
+      include: { _count: { select: { invoicePenjualanDesain: true } } },
+    });
+    if (!existing)
+      return res.status(404).json({ error: "Penawaran desain tidak ditemukan." });
+
+    const used = existing._count?.invoicePenjualanDesain || 0;
+    if (used > 0) {
+      return res.status(409).json({
+        error: `Penawaran ini sudah dipakai di ${used} invoice penjualan desain. Hapus atau ubah invoice tersebut dulu.`,
+      });
+    }
+
+    await prisma.designQuotation.delete({ where: { id: existing.id } });
+    res.json({ deleted: true, id: existing.id });
+  } catch (error) {
+    console.error("Error Delete Design Quotation:", error);
+    res.status(400).json({ error: error.message || "Gagal menghapus penawaran desain." });
+  }
+});
+
 /** Satu handler untuk view (inline) dan download (attachment). */
 function pdfHandler(disposition, errorMessage) {
   return async (req, res) => {

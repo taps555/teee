@@ -1,5 +1,25 @@
 'use strict';
 
+const SPK_TIME_ZONE = 'Asia/Jakarta';
+const SPK_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: SPK_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/**
+ * Tanggal kalender WIB (Asia/Jakarta) dari sebuah Date.
+ * Container/produksi berjalan di UTC, sedangkan nomor SPK mengikuti tanggal
+ * surat di Indonesia — tanpa konversi ini, SPK yang terbit antara 00:00–06:59 WIB
+ * memakai tanggal (dan kadang bulan) kemarin, sehingga tanggal/bulan terlihat tertukar.
+ */
+function jakartaDateParts(date = new Date()) {
+  const parts = SPK_DATE_FORMATTER.formatToParts(date);
+  const pick = (type) => Number(parts.find((part) => part.type === type)?.value || 0);
+  return { day: pick('day'), month: pick('month'), year: pick('year') };
+}
+
 function createSpkNumber(type, sequence, date = new Date()) {
   if (!['CLIENT', 'SUBCON'].includes(type)) {
     throw new TypeError('Tipe SPK harus CLIENT atau SUBCON.');
@@ -8,12 +28,34 @@ function createSpkNumber(type, sequence, date = new Date()) {
     throw new RangeError('Urutan SPK harus bilangan bulat antara 1 dan 999.');
   }
   // Format register "No. SPK Klien.pdf": 021/SPK/006/011/DJP/2026
-  // = urut / SPK / TANGGAL(3) / BULAN(3) / DJP / TAHUN
+  // = urut / SPK / TANGGAL(3) / BULAN(3) / DJP / TAHUN (tanggal & bulan versi WIB)
   const pad = String(sequence).padStart(3, '0');
-  const day = String(date.getDate()).padStart(3, '0');
-  const month = String(date.getMonth() + 1).padStart(3, '0');
-  const year = date.getFullYear();
-  return `${pad}/SPK/${day}/${month}/DJP/${year}`;
+  const { day, month, year } = jakartaDateParts(date);
+  return `${pad}/SPK/${String(day).padStart(3, '0')}/${String(month).padStart(3, '0')}/DJP/${year}`;
+}
+
+/**
+ * Rapikan nomor SPK yang diisi manual agar seragam dengan register:
+ * 2/SPK/26/11/DJP/2026 -> 002/SPK/026/011/DJP/2026
+ */
+function normalizeSpkNumberInput(raw) {
+  const value = String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!value) throw new Error('Nomor SPK wajib diisi.');
+  const match = value.match(/^(\d{1,3})\/SPK\/(\d{1,3})\/(\d{1,3})\/DJP\/(\d{4})$/);
+  if (!match) {
+    throw new Error('Format nomor SPK harus NNN/SPK/TTT/BBB/DJP/TTTT, contoh 002/SPK/026/011/DJP/2026.');
+  }
+  const [, seq, day, month, year] = match;
+  const pad3 = (part) => String(Number(part)).padStart(3, '0');
+  const sequence = Number(seq);
+  if (!Number.isSafeInteger(sequence) || sequence < 1 || sequence > 999) {
+    throw new Error('Nomor urut SPK harus antara 001 dan 999.');
+  }
+  const dayNumber = Number(day);
+  const monthNumber = Number(month);
+  if (dayNumber < 1 || dayNumber > 31) throw new Error('Tanggal pada nomor SPK harus 1–31.');
+  if (monthNumber < 1 || monthNumber > 12) throw new Error('Bulan pada nomor SPK harus 1–12.');
+  return `${pad3(seq)}/SPK/${pad3(day)}/${pad3(month)}/DJP/${year}`;
 }
 
 /**
@@ -407,6 +449,8 @@ function buildSpkDraftUpdate({ existing, project, items, type, partyName, partie
 
 module.exports = {
   createSpkNumber,
+  jakartaDateParts,
+  normalizeSpkNumberInput,
   nextFreeSpkSequence,
   spkSequenceOf,
   roundToThousand,
