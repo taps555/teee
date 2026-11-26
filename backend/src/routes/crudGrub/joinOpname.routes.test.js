@@ -235,3 +235,125 @@ test("DELETE /rab-items/:id/progress/photo removes photoUrl from DB and unlinks 
     loaded.restore();
   }
 });
+
+test("GET /projects/:projectId/join-opname hides price, weight, rekapProgress, status on parent with children, and shows on child and parent without children", async () => {
+  const startDate = new Date("2026-11-01T00:00:00.000Z");
+  const mockPrisma = {
+    project: {
+      findUnique: async () => ({ id: "proj-1", name: "Test Project", startDate }),
+    },
+    rabGroup: {
+      findMany: async () => [
+        {
+          id: "grp-1",
+          name: "PEKERJAAN PERSIAPAN",
+          items: [
+            {
+              id: "rab-parent-with-child",
+              name: "Pekerjaan Induk Punya Anak",
+              paymentUnit: "ls",
+              volume: 1,
+              rapTotalPrice: 0,
+              rapUnitPrice: 0,
+              groupId: "grp-1",
+              parentId: null,
+              bvItem: { id: "bv-parent-1", parentBvItemId: null },
+              dailyProgress: [],
+              timeSchedule: null,
+            },
+            {
+              id: "rab-child-1",
+              name: "Pekerjaan Anak 1",
+              paymentUnit: "m2",
+              volume: 10,
+              rapTotalPrice: 1000000,
+              rapUnitPrice: 100000,
+              groupId: "grp-1",
+              parentId: null,
+              bvItem: { id: "bv-child-1", parentBvItemId: "bv-parent-1" },
+              dailyProgress: [
+                { date: new Date("2026-11-01T00:00:00.000Z"), progressPercent: 50, photoUrls: [] },
+              ],
+              timeSchedule: {
+                startDate: new Date("2026-11-01T00:00:00.000Z"),
+                endDate: new Date("2026-11-02T00:00:00.000Z"),
+              },
+            },
+            {
+              id: "rab-standalone-parent",
+              name: "Pekerjaan Induk Tanpa Anak",
+              paymentUnit: "m3",
+              volume: 5,
+              rapTotalPrice: 1000000,
+              rapUnitPrice: 200000,
+              groupId: "grp-1",
+              parentId: null,
+              bvItem: { id: "bv-standalone", parentBvItemId: null },
+              dailyProgress: [
+                { date: new Date("2026-11-01T00:00:00.000Z"), progressPercent: 100, photoUrls: [] },
+              ],
+              timeSchedule: {
+                startDate: new Date("2026-11-01T00:00:00.000Z"),
+                endDate: new Date("2026-11-02T00:00:00.000Z"),
+              },
+            },
+          ],
+          children: [],
+        },
+      ],
+    },
+    rabItem: {
+      findMany: async () => [],
+    },
+    timeSchedule: {
+      aggregate: async () => ({
+        _max: { endDate: new Date("2026-11-02T00:00:00.000Z") },
+      }),
+    },
+  };
+
+  const loaded = loadJoinOpnameRouterWithPrisma(mockPrisma);
+  try {
+    const res = await invokeRouter(loaded.router, {
+      method: "GET",
+      url: "/projects/proj-1/join-opname",
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.items.length, 3);
+
+    const [parentWithChild, childItem, standaloneParent] = res.body.items;
+
+    // Parent WITH children: semua kolom angka/satuan/status null
+    assert.equal(parentWithChild.hasChildren, true);
+    assert.equal(parentWithChild.paymentUnit, null);
+    assert.equal(parentWithChild.volume, null);
+    assert.equal(parentWithChild.rapTotalPrice, null);
+    assert.equal(parentWithChild.satuanHarga, null);
+    assert.equal(parentWithChild.weight, null);
+    assert.equal(parentWithChild.rekapProgress, null);
+    assert.equal(parentWithChild.status, null);
+
+    // Child item: tampil normal
+    assert.equal(childItem.hasChildren, false);
+    assert.equal(childItem.isChild, true);
+    assert.equal(childItem.paymentUnit, "m2");
+    assert.equal(childItem.volume, 10);
+    assert.equal(childItem.rapTotalPrice, 1000000);
+    assert.equal(childItem.weight, 50);
+    assert.equal(childItem.rekapProgress, 50);
+    assert.equal(childItem.status, "BELUM MULAI");
+
+    // Parent WITHOUT children: tetap tampil normal
+    assert.equal(standaloneParent.hasChildren, false);
+    assert.equal(standaloneParent.isChild, false);
+    assert.equal(standaloneParent.paymentUnit, "m3");
+    assert.equal(standaloneParent.volume, 5);
+    assert.equal(standaloneParent.rapTotalPrice, 1000000);
+    assert.equal(standaloneParent.weight, 50);
+    assert.equal(standaloneParent.rekapProgress, 100);
+    assert.equal(standaloneParent.status, "SELESAI");
+  } finally {
+    loaded.restore();
+  }
+});

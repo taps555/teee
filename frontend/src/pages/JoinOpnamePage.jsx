@@ -51,6 +51,14 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
     }
   }, [selectedDate, days]);
 
+  const activeProject = projectList.find((p) => p.id === projectId);
+  const activeSubCategory = filterSubcategories.find((s) => s.id === activeSubCategoryId);
+  const exportMeta = {
+    projectName: activeProject?.name || "",
+    filterLabel,
+    subCategoryCode: activeSubCategory?.code || activeSubCategory?.name || "",
+  };
+
   return (
     <div className="flex flex-col min-h-screen bg-[#0c0b09] text-white">
       <Header />
@@ -222,7 +230,7 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                       value=""
                       onChange={(e) => {
                         if (e.target.value) {
-                          joinOpnameService.exportExcel(projectId, discipline, selectedDate, e.target.value, activeSubCategoryId);
+                          joinOpnameService.exportExcel(projectId, discipline, selectedDate, e.target.value, activeSubCategoryId, null, exportMeta);
                           e.target.value = "";
                         }
                       }}
@@ -239,7 +247,7 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                       value=""
                       onChange={(e) => {
                         if (e.target.value) {
-                          joinOpnameService.exportPdf(projectId, discipline, selectedDate, e.target.value, activeSubCategoryId);
+                          joinOpnameService.exportPdf(projectId, discipline, selectedDate, e.target.value, activeSubCategoryId, exportMeta);
                           e.target.value = "";
                         }
                       }}
@@ -303,7 +311,7 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                             {item.hasChildren && <span className="jo-tag jo-tag-parent">Parent</span>}
                           </div>
                         </td>
-                        <td className="jo-daily-sticky-weight">{formatPercent(item.weight)}%</td>
+                        <td className="jo-daily-sticky-weight">{item.hasChildren ? "" : `${formatPercent(item.weight)}%`}</td>
                         {days.map((day) => {
                           const breakdown = item.dailyBreakdown?.find((r) => r.dayNumber === day.dayNumber);
                           const isOob = breakdown && !breakdown.inSchedule && !breakdown.hasProgress;
@@ -351,7 +359,7 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                             </td>
                           );
                         })}
-                        <td className="jo-daily-sticky-right"><strong>{formatPercent(item.rekapProgress)}%</strong></td>
+                        <td className="jo-daily-sticky-right">{item.hasChildren ? "" : <strong>{formatPercent(item.rekapProgress)}%</strong>}</td>
                       </tr>
                     ))}
                   </tbody>

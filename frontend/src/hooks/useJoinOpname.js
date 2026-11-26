@@ -372,12 +372,13 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
     let completed = 0, qualityCheck = 0, onProgress = 0, notStarted = 0;
     let accumulatedWeight = 0;
 
+    let totalItems = 0;
+
     items.forEach((item) => {
+      if (item.hasChildren) return;
+      totalItems += 1;
       const progress = Number(item.rekapProgress) || 0;
-      
-      if (!item.hasChildren) {
-         accumulatedWeight += (Number(item.weight) * progress) / 100;
-      }
+      accumulatedWeight += (Number(item.weight) * progress) / 100;
 
       if (progress >= 100) completed += 1;
       else if (progress >= 95) qualityCheck += 1;
@@ -414,7 +415,7 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
       });
     }
 
-    return { totalItems: items.length, completed, qualityCheck, onProgress, notStarted, accumulatedWeight, unfilledDays };
+    return { totalItems, completed, qualityCheck, onProgress, notStarted, accumulatedWeight, unfilledDays };
   }, [items, days]);
 
   return {

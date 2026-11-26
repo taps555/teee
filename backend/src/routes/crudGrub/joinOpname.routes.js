@@ -360,30 +360,29 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
       const matchingParentBvItemIds = new Set(
         matchingChildItems.map((it) => it.bvItem?.parentBvItemId).filter(Boolean),
       );
+      const matchingParentRabItemIds = new Set(
+        matchingChildItems.map((it) => it.parentId).filter(Boolean),
+      );
 
       rabItems = allRabItems.filter((it) => {
         if (it.workSubCategoryId === workSubCategoryId) return true;
         if (matchingParentBvItemIds.has(it.bvItem?.id)) return true;
+        if (matchingParentRabItemIds.has(it.id)) return true;
         return false;
       });
     }
 
-    const parentIds = new Set(
-      rabItems.map((it) => it.bvItem?.parentBvItemId).filter(Boolean),
+    const parentBvItemIds = new Set(
+      allRabItems.map((it) => it.bvItem?.parentBvItemId).filter(Boolean),
     );
-
-    const parentRapSum = {};
-    rabItems.forEach((it) => {
-      const pId = it.bvItem?.parentBvItemId;
-      if (pId) {
-        parentRapSum[pId] =
-          (parentRapSum[pId] || 0) + Number(it.rapTotalPrice || 0);
-      }
-    });
+    const parentRabItemIds = new Set(
+      allRabItems.map((it) => it.parentId).filter(Boolean),
+    );
+    const isParentWithChildren = (it) =>
+      parentBvItemIds.has(it.bvItem?.id) || parentRabItemIds.has(it.id);
 
     const totalContract = rabItems.reduce((sum, it) => {
-      const hasChildren = parentIds.has(it.bvItem?.id);
-      if (hasChildren) return sum;
+      if (isParentWithChildren(it)) return sum;
       return sum + Number(it.rapTotalPrice);
     }, 0);
 
@@ -416,7 +415,7 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
     }
 
     const itemsData = rabItems.map(it => {
-      const hasChildren = parentIds.has(it.bvItem?.id);
+      const hasChildren = isParentWithChildren(it);
       
       let sumProgress = 0;
       const progressByDate = new Map(
@@ -430,13 +429,10 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
         })
       );
       
-      const actualRapTotal = hasChildren
-        ? parentRapSum[it.bvItem?.id] || 0
-        : Number(it.rapTotalPrice);
-
-      const weight = totalContract > 0
-          ? (actualRapTotal / totalContract) * 100
-          : 0;
+      const actualRapTotal = hasChildren ? null : Number(it.rapTotalPrice);
+      const weight = hasChildren
+        ? null
+        : (totalContract > 0 ? (actualRapTotal / totalContract) * 100 : 0);
 
       return {
         it,
@@ -448,24 +444,10 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
       };
     });
 
-    const parentProgressSum = {}; 
-    itemsData.forEach(data => {
-      if (!data.hasChildren && data.it.bvItem?.parentBvItemId) {
-        const pId = data.it.bvItem.parentBvItemId;
-        const progressValue = data.actualRapTotal * (data.maxProgressSoFar / 100);
-        parentProgressSum[pId] = (parentProgressSum[pId] || 0) + progressValue;
-      }
-    });
-
     const items = itemsData.map((data) => {
       const { it, hasChildren, actualRapTotal, weight, progressByDate } = data;
 
-      let rekapProgress = data.maxProgressSoFar;
-      if (hasChildren) {
-         const pId = it.bvItem?.id;
-         const sumProgValue = parentProgressSum[pId] || 0;
-         rekapProgress = actualRapTotal > 0 ? (sumProgValue / actualRapTotal) * 100 : 0;
-      }
+      const rekapProgress = hasChildren ? null : data.maxProgressSoFar;
       
       const tsStart = it.timeSchedule?.startDate ? new Date(it.timeSchedule.startDate).setHours(0,0,0,0) : null;
       const tsEnd = it.timeSchedule?.endDate ? new Date(it.timeSchedule.endDate).setHours(0,0,0,0) : null;
@@ -489,24 +471,24 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
           date: day.date,
           progress,
           photoUrls,
-          bobot: weight * (progress / 100),
-          volume: (progress / 100) * Number(it.volume),
+          bobot: hasChildren ? null : weight * (progress / 100),
+          volume: hasChildren ? null : (progress / 100) * Number(it.volume),
           inSchedule,
           hasProgress: !!pData
         };
       });
 
-      const isChild = !!it.bvItem?.parentBvItemId;
+      const isChild = !!(it.bvItem?.parentBvItemId || it.parentId);
       const workCategory = it.workCategory || it.bvItem?.workCategory;
       const workSubCategory = it.workSubCategory || it.bvItem?.workSubCategory;
 
       return {
         rabItemId: it.id,
         name: it.name,
-        paymentUnit: it.paymentUnit,
-        volume: it.volume,
+        paymentUnit: hasChildren ? null : it.paymentUnit,
+        volume: hasChildren ? null : it.volume,
         rapTotalPrice: actualRapTotal,
-        satuanHarga: it.rapUnitPrice,
+        satuanHarga: hasChildren ? null : it.rapUnitPrice,
         weight,
         groupId: it.groupId,
         groupName: it.groupName,
@@ -526,7 +508,7 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
         } : null,
         dailyBreakdown,
         rekapProgress,
-        status: statusFor(rekapProgress),
+        status: hasChildren ? null : statusFor(rekapProgress),
         isByOwner: it.isByOwner,
         isStip: it.isStip,
       };

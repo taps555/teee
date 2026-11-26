@@ -90,15 +90,17 @@ export default function JoinOpnameTable({
                         {item.hasChildren && <span className="jo-tag jo-tag-parent">Parent</span>}
                       </div>
                     </td>
-                    <td>{item.paymentUnit || "-"}</td>
-                    <td>{formatNumber(item.volume)}</td>
-                    <td className="jo-sticky-col jo-col-price">{formatCurrency(item.rapTotalPrice)}</td>
-                    <td>{formatPercent(item.weight)}%</td>
-                    <td><strong>{formatPercent(item.rekapProgress)}%</strong></td>
+                    <td>{item.hasChildren ? "" : (item.paymentUnit || "-")}</td>
+                    <td>{item.hasChildren ? "" : formatNumber(item.volume)}</td>
+                    <td className="jo-sticky-col jo-col-price">{item.hasChildren ? "" : formatCurrency(item.rapTotalPrice)}</td>
+                    <td>{item.hasChildren ? "" : `${formatPercent(item.weight)}%`}</td>
+                    <td>{item.hasChildren ? "" : <strong>{formatPercent(item.rekapProgress)}%</strong>}</td>
                     <td>
-                      <span className={`jo-status jo-status-${(item.status || "").toLowerCase().replace(/\s+/g, "-")}`}>
-                        {item.status}
-                      </span>
+                      {!item.hasChildren && (
+                        <span className={`jo-status jo-status-${(item.status || "").toLowerCase().replace(/\s+/g, "-")}`}>
+                          {item.status}
+                        </span>
+                      )}
                     </td>
                     <td className="jo-input-cell">
                       {item.hasChildren ? (

@@ -1,3 +1,20 @@
+function parseDispositionFilename(headerValue) {
+  if (!headerValue) return null;
+  const utf8Match = headerValue.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim().replace(/^["']|["']$/g, ''));
+    } catch {
+      return utf8Match[1].trim().replace(/^["']|["']$/g, '');
+    }
+  }
+  const plainMatch = headerValue.match(/filename=([^;]+)/i);
+  if (plainMatch?.[1]) {
+    return plainMatch[1].trim().replace(/^["']|["']$/g, '');
+  }
+  return null;
+}
+
 export async function fetchAuthenticatedBlob(url) {
   const token = localStorage.getItem('token');
   const response = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
@@ -9,12 +26,20 @@ export async function fetchAuthenticatedBlob(url) {
 }
 
 export async function openAuthenticatedDocument(url, { download = false, filename = 'export' } = {}) {
-  const blob = await fetchAuthenticatedBlob(url);
+  const token = localStorage.getItem('token');
+  const response = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(error?.error || error?.message || `Gagal memuat dokumen (${response.status}).`);
+  }
+  const headerFilename = parseDispositionFilename(response.headers?.get('content-disposition'));
+  const resolvedFilename = headerFilename || filename;
+  const blob = await response.blob();
   const objectUrl = URL.createObjectURL(blob);
   if (download) {
     const anchor = document.createElement('a');
     anchor.href = objectUrl;
-    anchor.download = filename;
+    anchor.download = resolvedFilename;
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
   } else {

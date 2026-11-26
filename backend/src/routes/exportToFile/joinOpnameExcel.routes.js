@@ -347,28 +347,24 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
         if (rabItems.length === 0 && target.type === "GENERAL" && exportTargets.length > 1) continue;
 
         const parentIds = new Set();
+        const parentRabItemIds = new Set();
         rabItems.forEach((it) => {
           if (it.bvItem?.parentBvItemId) parentIds.add(it.bvItem.parentBvItemId);
+          if (it.parentId) parentRabItemIds.add(it.parentId);
         });
-
-        const parentRapSum = {};
-        rabItems.forEach((it) => {
-          if (it.bvItem?.parentBvItemId) {
-            const pId = it.bvItem.parentBvItemId;
-            parentRapSum[pId] = (parentRapSum[pId] || 0) + Number(it.rapTotalPrice || 0);
-          }
-        });
+        const isParentWithChildren = (it) =>
+          parentIds.has(it.bvItem?.id) || parentRabItemIds.has(it.id);
 
         // Total kontrak hanya menghitung item daun (non-parent)
         const totalContract = rabItems.reduce((sum, it) => {
-          if (parentIds.has(it.bvItem?.id)) return sum;
+          if (isParentWithChildren(it)) return sum;
           return sum + Number(it.rapTotalPrice);
         }, 0);
 
         // Hitung total akumulasi bobot rekap terlaksana (untuk grand total rekap)
         let overallTotalBobot = 0;
         rabItems.forEach((it) => {
-          if (!parentIds.has(it.bvItem?.id) && totalContract > 0) {
+          if (!isParentWithChildren(it) && totalContract > 0) {
             const w = Number(it.rapTotalPrice) / totalContract;
             let sumProg = 0;
             (it.dailyProgress || []).forEach((dp) => {
@@ -376,21 +372,6 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
             });
             if (sumProg > 100) sumProg = 100;
             overallTotalBobot += w * (sumProg / 100);
-          }
-        });
-
-        // Hitung parentRekapSum untuk baris parent
-        const parentRekapSum = {};
-        rabItems.forEach((it) => {
-          if (!parentIds.has(it.bvItem?.id) && it.bvItem?.parentBvItemId) {
-            const pId = it.bvItem.parentBvItemId;
-            const actualTotal = Number(it.rapTotalPrice);
-            let itemSumProg = 0;
-            (it.dailyProgress || []).forEach((dp) => {
-              itemSumProg += Number(dp.progressPercent);
-            });
-            if (itemSumProg > 100) itemSumProg = 100;
-            parentRekapSum[pId] = (parentRekapSum[pId] || 0) + actualTotal * (itemSumProg / 100);
           }
         });
 
@@ -563,16 +544,18 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
         };
 
         const buildItemRowData = (it, hasChildren, isChild) => {
-            const actualRapTotal = hasChildren ? parentRapSum[it.bvItem?.id] || 0 : Number(it.rapTotalPrice);
+            const actualRapTotal = hasChildren ? 0 : Number(it.rapTotalPrice);
             const weight = !hasChildren && totalContract > 0 ? (actualRapTotal / totalContract) * 100 : 0;
             const unitPrice = Number(it.rapTotalPrice) / (Number(it.volume) || 1);
 
             const rowData = [
               hasChildren ? "" : globalItemIndex++,
-              (isChild ? "- " : "") + it.name, "", it.paymentUnit || "-",
+              (isChild ? "- " : "") + it.name,
+              "",
+              hasChildren ? "" : (it.paymentUnit || "-"),
               hasChildren ? "" : Number(it.volume),
               hasChildren ? "" : unitPrice,
-              actualRapTotal,
+              hasChildren ? "" : actualRapTotal,
               hasChildren ? "" : weight / 100
             ];
 
@@ -610,13 +593,7 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
             });
 
             if (hasChildren) {
-              const pId = it.bvItem?.id;
-              const parentTotal = parentRapSum[pId] || 0;
-              let parentProgress = parentTotal > 0 ? (parentRekapSum[pId] || 0) / parentTotal : 0;
-              if (parentProgress > 1) parentProgress = 1;
-              rowData.push(parentProgress);
-              let status = statusFor(parentProgress * 100);
-              rowData.push(status);
+              rowData.push("", "");
             } else {
               rowData.push(sumProgressSoFar / 100);
               let status = statusFor(sumProgressSoFar);
@@ -637,21 +614,21 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
            drawRow(true, rowData);
 
            group.items.forEach(it => {
-              const hasChildren = parentIds.has(it.bvItem?.id);
-              const isChild = it.bvItem?.parentBvItemId != null;
+              const hasChildren = isParentWithChildren(it);
+              const isChild = !!(it.bvItem?.parentBvItemId || it.parentId);
               drawRow(hasChildren, buildItemRowData(it, hasChildren, isChild), isChild);
            });
            
            (group.children || []).forEach(sub => {
               if (sub.items.length === 0) return;
               const subRowData = ["", sub.name, "", "", "", "", "", ""];
-              periods.forEach(() => rowData.push("", "", ""));
+              periods.forEach(() => subRowData.push("", "", ""));
               subRowData.push("", "");
               drawRow(true, subRowData);
 
               sub.items.forEach(it => {
-                 const hasChildren = parentIds.has(it.bvItem?.id);
-                 const isChild = it.bvItem?.parentBvItemId != null;
+                 const hasChildren = isParentWithChildren(it);
+                 const isChild = !!(it.bvItem?.parentBvItemId || it.parentId);
                  drawRow(hasChildren, buildItemRowData(it, hasChildren, isChild), isChild);
               });
            });
@@ -664,8 +641,8 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
            drawRow(true, rowData);
 
            ungroupedItems.forEach(it => {
-              const hasChildren = parentIds.has(it.bvItem?.id);
-              const isChild = it.bvItem?.parentBvItemId != null;
+              const hasChildren = isParentWithChildren(it);
+              const isChild = !!(it.bvItem?.parentBvItemId || it.parentId);
               drawRow(hasChildren, buildItemRowData(it, hasChildren, isChild), isChild);
            });
         }
@@ -774,8 +751,9 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
     }
 
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    const safeProjectName = project.name.replace(/[^a-z0-9]/gi, '_').toLowerCase();
-    const dateFormatted = formatDateIso(targetDate);
+    const safeProjectName = (project.name || "Project").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
+    const [yStr, mStr, dStr] = formatDateIso(targetDate).split("-");
+    const dateFormatted = `${dStr}-${mStr}-${yStr}`;
     res.setHeader("Content-Disposition", `attachment; filename="Join_Opname_${safeProjectName}_${titleType}_${dateFormatted}.xlsx"`);
 
     await wb.xlsx.write(res);
