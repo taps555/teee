@@ -5,6 +5,7 @@ import { joinOpnameService } from "../services/joinOpnameService";
 import JoinOpnameTable from "../components/JoinOpnameTable";
 import ProjectSelector from "../components/ProjectSelector";
 import Header from "../components/Header";
+import DateInputDDMMYYYY from "../components/DateInputDDMMYYYY";
 import { Image } from "lucide-react";
 import "../styles/JoinOpname.css";
 import "../styles/TimeSchedulePage.css";
@@ -85,12 +86,12 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
             <div><span>Tanggal Mulai Proyek</span><strong>{formatDate(startDate)}</strong></div>
             <div>
               <span>Tanggal Opname</span>
-              <input 
-                type="date" 
-                value={selectedDate} 
-                onChange={handleDateChange} 
+              <DateInputDDMMYYYY
+                value={selectedDate}
+                onChange={(val) => handleDateChange({ target: { value: val } })}
                 disabled={loading}
-                style={{ background: 'transparent', color: '#fff', border: '1px solid #333', padding: '4px 8px', borderRadius: '4px' }} 
+                style={{ maxWidth: '170px' }}
+                inputStyle={{ fontSize: '13px', padding: '6px 28px 6px 10px' }}
               />
             </div>
             <div><span>Hari ke-</span><strong>{selectedDay?.dayNumber || "-"}</strong></div>
