@@ -433,6 +433,19 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
     breakdownDragRef.current = null;
   };
 
+  // Panah atas/bawah per kartu: memindah satu baris satu langkah.
+  const moveBreakdownByOffset = (key, direction) => {
+    setBreakdowns(prev => {
+      const index = prev.findIndex(b => b._key === key);
+      if (index === -1) return prev;
+      const target = index + direction;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
   // Jalur alternatif untuk layar sentuh (drag HTML5 tidak jalan di HP):
   // geser blok terpilih satu langkah, melewati baris yang tidak terpilih.
   const nudgeSelectedBreakdown = (direction) => {
@@ -856,6 +869,26 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
                         }}
                         className={styles.breakdownDescInput}
                       />
+                      {breakdowns.length > 1 && (
+                        <div className={styles.breakdownMoveGroup}>
+                          <button
+                            type="button"
+                            className={styles.breakdownMoveBtn}
+                            onClick={() => moveBreakdownByOffset(b._key, -1)}
+                            disabled={i === 0}
+                            title="Naikkan baris ini"
+                            aria-label="Naikkan baris ini"
+                          >↑</button>
+                          <button
+                            type="button"
+                            className={styles.breakdownMoveBtn}
+                            onClick={() => moveBreakdownByOffset(b._key, 1)}
+                            disabled={i === breakdowns.length - 1}
+                            title="Turunkan baris ini"
+                            aria-label="Turunkan baris ini"
+                          >↓</button>
+                        </div>
+                      )}
                       {breakdowns.length > 1 && (
                         <button type="button" className={styles.btnDanger} onClick={() => setBreakdowns(prev => prev.filter((_, idx) => idx !== i))}>Hapus</button>
                       )}

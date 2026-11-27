@@ -1102,6 +1102,38 @@
   cursor: pointer;
 }
 
+/* Panah atas/bawah per kartu breakdown */
+.breakdownMoveGroup {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.breakdownMoveBtn {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #4a4231;
+  border-radius: 6px;
+  background: #0c0b09;
+  color: #d8cba6;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.breakdownMoveBtn:hover:not(:disabled) {
+  border-color: #d4af37;
+  color: #f0d477;
+}
+
+.breakdownMoveBtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 .breakdownBulkBar {
   display: flex;
   align-items: center;
