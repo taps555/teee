@@ -14,21 +14,21 @@ const { resolveOhBreakdown, calculateRabOh, normalizeOhDefinitions, alignOhCompo
 const { findMasterMatch, propagatePriceToActiveRab } = require("../../services/priceItemPropagationService");
 
 const redactSellingResponse = (req, res, next) => {
-  if (req.user?.role === "OWNER") return next();
+  if (req.user?.role === "OWNER" || req.user?.role === "ADMIN") return next();
   if (req.user?.canSeeSelling) return next();
   const originalJson = res.json.bind(res);
   res.json = (body) => originalJson(redactSellingFields(body));
   next();
 };
 const protectSelling = (req, res, next) => {
-  if (req.user?.role === "OWNER") return next();
+  if (req.user?.role === "OWNER" || req.user?.role === "ADMIN") return next();
   if (req.user?.canSeeSelling) return next();
   const isSellingWrite = ["rabUnitPrice", "rabTotalPrice"].some((key) =>
     Object.prototype.hasOwnProperty.call(req.body || {}, key),
   );
   if (isSellingWrite) {
     return res.status(403).json({
-      error: "Harga jual RAB hanya dapat diubah oleh OWNER.",
+      error: "Harga jual RAB hanya dapat diubah oleh OWNER atau ADMIN.",
     });
   }
   next();
@@ -68,8 +68,8 @@ router.use(
     if (req.path.includes("/progress")) return next();
     if (req.method === "GET") return redactSellingResponse(req, res, next);
     redactSellingResponse(req, res, () => {
-      if (req.user?.role === "OWNER") return protectRapWrite(req, res, next);
-      if (req.user?.role === "ADMIN" || req.user?.role === "PERENCANA") return protectSelling(req, res, next);
+      if (req.user?.role === "OWNER" || req.user?.role === "ADMIN") return protectRapWrite(req, res, next);
+      if (req.user?.role === "PERENCANA") return protectSelling(req, res, next);
       next();
     });
   },
@@ -1129,7 +1129,7 @@ const formatDate = (date) => {
 router.post(
   "/projects/:projectId/sync-finance",
   verifyToken,
-  authorizeRoles("OWNER"),
+  authorizeRoles("OWNER", "ADMIN"),
   async (req, res) => {
   try {
     const { projectId } = req.params;
@@ -1447,7 +1447,7 @@ router.put(
 router.post(
   "/projects/:projectId/cancel-finance",
   verifyToken,
-  authorizeRoles("OWNER", "PERENCANA"),
+  authorizeRoles("OWNER", "ADMIN", "PERENCANA"),
   async (req, res) => {
     try {
       const { projectId } = req.params;

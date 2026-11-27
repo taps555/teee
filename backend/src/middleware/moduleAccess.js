@@ -55,8 +55,8 @@ async function attachSellingAccess(req, res, next) {
     return next();
   } catch (error) {
     console.error('attachSellingAccess error:', error.message);
-    // Fail-closed: tanpa kepastian izin, anggap tidak boleh lihat selling.
-    req.user.canSeeSelling = req.user.role === 'OWNER';
+    // Fail-closed: tanpa kepastian izin, anggap tidak boleh lihat selling (kecuali OWNER/ADMIN).
+    req.user.canSeeSelling = req.user.role === 'OWNER' || req.user.role === 'ADMIN';
     return next();
   }
 }

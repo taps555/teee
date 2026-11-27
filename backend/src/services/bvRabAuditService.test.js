@@ -510,3 +510,55 @@ test("records RAB_GROUP delete and restores group along with all its BV and RAB 
   assert.equal(createdRabItem.id, "rab-in-grp");
   assert.equal(createdRabItem.groupId, "grp-1");
 });
+
+test("keeps RAB selling snapshots, changes, and restore values for ADMIN like OWNER", async () => {
+  const entry = {
+    entityType: "RAB_ITEM",
+    beforeData: { rapUnitPrice: "100", rabUnitPrice: "120", rabTotalPrice: "240" },
+    afterData: { rapUnitPrice: "110", rabUnitPrice: "150", rabTotalPrice: "300" },
+    changes: [
+      { field: "rapUnitPrice", before: "100", after: "110" },
+      { field: "rabUnitPrice", before: "120", after: "150" },
+      { field: "rabTotalPrice", before: "240", after: "300" },
+    ],
+  };
+
+  const visibleToAdmin = redactHistoryEntry(entry, "ADMIN");
+  assert.deepEqual(visibleToAdmin.beforeData, entry.beforeData);
+  assert.deepEqual(visibleToAdmin.afterData, entry.afterData);
+  assert.deepEqual(visibleToAdmin.changes, entry.changes);
+
+  let updateArgs;
+  const db = {
+    rabItem: {
+      update: async (args) => {
+        updateArgs = args;
+        return { ...args.data, id: args.where.id, components: [] };
+      },
+    },
+  };
+
+  await restoreSnapshot(
+    db,
+    "RAB_ITEM",
+    {
+      id: "rab-1",
+      rapUnitPrice: "100",
+      rapTotalPrice: "200",
+      rabUnitPrice: "999",
+      rabTotalPrice: "1998",
+      overheadPercent: "10",
+      volume: "2",
+      components: [],
+    },
+    ["rapUnitPrice", "rapTotalPrice", "rabUnitPrice", "rabTotalPrice"],
+    "ADMIN",
+  );
+
+  assert.deepEqual(updateArgs.data, {
+    rapUnitPrice: "100",
+    rapTotalPrice: "200",
+    rabUnitPrice: "999",
+    rabTotalPrice: "1998",
+  });
+});

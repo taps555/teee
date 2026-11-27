@@ -352,8 +352,12 @@ async function recordBulkChanges(db, changes) {
   return recorded;
 }
 
+function hasFullSellingRole(role) {
+  return role === "OWNER" || role === "ADMIN";
+}
+
 function redactHistoryEntry(entry, role) {
-  if (role === "OWNER" || entry?.entityType !== "RAB_ITEM") return entry;
+  if (hasFullSellingRole(role) || entry?.entityType !== "RAB_ITEM") return entry;
   const redactSnapshot = (snapshot) => Object.fromEntries(
     Object.entries(snapshot || {}).filter(([field]) => !SELLING_FIELDS.has(field)),
   );
@@ -366,7 +370,7 @@ function redactHistoryEntry(entry, role) {
 }
 
 async function restoreSnapshot(db, entityType, snapshot, changedFields, role) {
-  const restrictedFields = role === "OWNER"
+  const restrictedFields = hasFullSellingRole(role)
     ? new Set()
     : new Set(["rabUnitPrice", "rabTotalPrice"]);
   const fields = new Set((changedFields || []).filter((field) => !restrictedFields.has(field)));
@@ -398,7 +402,7 @@ async function restoreSnapshot(db, entityType, snapshot, changedFields, role) {
         create: (snapshot.components || []).map(({ id, rabItemId, ...row }) => row),
       };
     }
-    if (role !== "OWNER" && (fields.has("rapUnitPrice") || fields.has("overheadPercent"))) {
+    if (!hasFullSellingRole(role) && (fields.has("rapUnitPrice") || fields.has("overheadPercent"))) {
       const rapUnitPrice = fields.has("rapUnitPrice") ? Number(snapshot.rapUnitPrice) : Number(snapshot.rapUnitPrice);
       const overheadPercent = fields.has("overheadPercent") ? Number(snapshot.overheadPercent) : Number(snapshot.overheadPercent);
       data.rabUnitPrice = rapUnitPrice + rapUnitPrice * (overheadPercent / 100);
