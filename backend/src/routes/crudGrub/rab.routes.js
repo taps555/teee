@@ -1262,7 +1262,19 @@ router.post(
     await prisma.$transaction(async (tx) => {
       const headers = await tx.materialRequest.findMany({
         where: { projectId },
-        include: { items: { orderBy: { id: "asc" } } },
+        include: {
+          items: {
+            orderBy: { id: "asc" },
+            include: {
+              _count: {
+                select: {
+                  poItems: true,
+                  permintaanHabisPakai: true,
+                },
+              },
+            },
+          },
+        },
         orderBy: { createdAt: "desc" },
       });
 
@@ -1328,8 +1340,23 @@ router.post(
         }
       }
 
-      // Tidak menghapus item lama yang tidak ada di sinkron terbaru.
-      // Ini sengaja untuk mencegah reset histori PO saat kirim-ulang finance.
+      // Hapus item lama yang sudah tidak ada di RAB terbaru, HANYA jika belum
+      // memiliki histori PO / permintaan habis pakai / volume terpesan agar
+      // histori procurement tidak ikut terhapus atau error FK.
+      const staleIdsToDelete = [];
+      for (const staleItem of existingByKey.values()) {
+        const poCount = staleItem._count?.poItems || 0;
+        const habisPakaiCount = staleItem._count?.permintaanHabisPakai || 0;
+        const orderedVol = Number(staleItem.orderedVolume || 0);
+        if (poCount === 0 && habisPakaiCount === 0 && orderedVol <= 0) {
+          staleIdsToDelete.push(staleItem.id);
+        }
+      }
+      if (staleIdsToDelete.length > 0) {
+        await tx.materialRequestItem.deleteMany({
+          where: { id: { in: staleIdsToDelete } },
+        });
+      }
 
       await tx.project.update({
         where: { id: projectId },
