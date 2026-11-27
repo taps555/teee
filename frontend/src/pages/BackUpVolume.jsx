@@ -934,11 +934,14 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
                           </div>
                         );
                       })}
-                    </div>
 
-                    <div className={styles.dimExtraGrid}>
-                      <div className={styles.dimExtraItem}>
-                        <label>Jumlah sisi</label>
+                      {/* Pengali & waste ikut grid dimensi supaya tidak berdiri
+                          sendiri di baris terpisah. */}
+                      <div className={styles.dimFieldCard}>
+                        <label className={styles.dimFieldLabel}>
+                          <span style={{ width: 14 }} />
+                          <span>Jumlah sisi</span>
+                        </label>
                         <input
                           type="text"
                           inputMode="decimal"
@@ -949,8 +952,11 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
                           }}
                         />
                       </div>
-                      <div className={styles.dimExtraItem}>
-                        <label>Jumlah buah</label>
+                      <div className={styles.dimFieldCard}>
+                        <label className={styles.dimFieldLabel}>
+                          <span style={{ width: 14 }} />
+                          <span>Jumlah buah</span>
+                        </label>
                         <input
                           type="text"
                           inputMode="decimal"
@@ -961,8 +967,11 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
                           }}
                         />
                       </div>
-                      <div className={styles.dimExtraItem}>
-                        <label>Waste %</label>
+                      <div className={styles.dimFieldCard}>
+                        <label className={styles.dimFieldLabel}>
+                          <span style={{ width: 14 }} />
+                          <span>Waste %</span>
+                        </label>
                         <input
                           type="text"
                           inputMode="decimal"
