@@ -927,8 +927,13 @@
 }
 
 /* MODAL INPUT BV — LEBAR & SECTION */
-.bvItemModalBox {
-  max-width: 860px;
+/* Dua kelas agar menang dari `.modalBox { max-width: 600px }` yang ditulis
+   lebih bawah di file ini (specificity sama, urutan menentukan). */
+.modalBox.bvItemModalBox {
+  max-width: min(1560px, 97vw);
+  width: min(1560px, 97vw);
+  max-height: 94vh;
+  padding: 26px 30px;
 }
 
 .bvInputSection {
@@ -937,6 +942,24 @@
   background: #11100e;
   padding: 14px 16px;
   margin-bottom: 14px;
+}
+
+/* Tiga bagian klasifikasi (sumber, kategori, subkategori) dijejer pada modal
+   lebar; di layar sempit menumpuk satu kolom seperti sebelumnya. */
+.bvMetaRow {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0 14px;
+}
+
+.bvMetaRow > .bvInputSection {
+  min-width: 0;
+}
+
+@media (min-width: 1000px) {
+  .bvMetaRow {
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  }
 }
 
 .bvSectionTitle {
@@ -964,6 +987,17 @@
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 12px;
+}
+
+/* Satuan cukup sempit; sisa lebar untuk link e-commerce pada modal lebar. */
+.bvUnitGrid {
+  grid-template-columns: minmax(120px, 220px) minmax(0, 1fr);
+}
+
+@media (max-width: 620px) {
+  .bvUnitGrid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .ahspSelectList {
@@ -1041,6 +1075,94 @@
   margin-bottom: 10px;
 }
 
+.breakdownCardSelected {
+  border-color: #d4af37;
+  background: rgba(212, 175, 55, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(212, 175, 55, 0.25);
+}
+
+.breakdownDragHandle {
+  cursor: grab;
+  color: #6b6250;
+  font-size: 14px;
+  line-height: 1;
+  flex: 0 0 auto;
+  user-select: none;
+}
+
+.breakdownDragHandle:active {
+  cursor: grabbing;
+}
+
+.breakdownSelectBox {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  accent-color: #d4af37;
+  cursor: pointer;
+}
+
+/* Panah atas/bawah per kartu breakdown */
+.breakdownMoveGroup {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.breakdownMoveBtn {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #4a4231;
+  border-radius: 6px;
+  background: #0c0b09;
+  color: #d8cba6;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.breakdownMoveBtn:hover:not(:disabled) {
+  border-color: #d4af37;
+  color: #f0d477;
+}
+
+.breakdownMoveBtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.breakdownBulkBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 7px 11px;
+  border: 1px dashed #3b3428;
+  border-radius: 8px;
+  background: rgba(212, 175, 55, 0.04);
+}
+
+.breakdownBulkInfo {
+  font-size: 11px;
+  color: #9a9382;
+}
+
+.breakdownBulkActions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.breakdownBulkActions button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .breakdownCardHeader {
   display: flex;
   gap: 10px;
@@ -1081,6 +1203,13 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
+}
+
+/* Modal BV lebar: dimensi diisi 6 kolom agar tidak menyisakan ruang kosong. */
+@media (min-width: 1200px) {
+  .dimGridResponsive {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 860px) {
