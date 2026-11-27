@@ -249,10 +249,6 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
   ]);
 
   const [breakdowns, setBreakdowns] = useState(() => [createBreakdownRow()]);
-  // Ceklis pilih-banyak untuk memindah urutan breakdown. Sementara: hanya di
-  // modal, tidak ikut tersimpan ke server.
-  const [selectedBreakdownKeys, setSelectedBreakdownKeys] = useState([]);
-  const breakdownDragRef = useRef(null);
 
   // Item baru mengikuti mode sumber harga kategori; item edit tidak diubah otomatis.
   useEffect(() => {
@@ -350,8 +346,6 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
       setBreakdowns([createBreakdownRow()]);
     }
     setError(null);
-    setSelectedBreakdownKeys([]);
-    breakdownDragRef.current = null;
   }, [isOpen, editItem, parentBvItemId]);
 
   const filteredJobTypes = jobTypes.filter(j =>
@@ -379,60 +373,6 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
     setBreakdowns(prev => [...prev, createBreakdownRow()]);
   };
 
-  // ---- Ceklis pilih-banyak breakdown dimensi (hanya untuk memindah urutan) ----
-  const toggleBreakdownSelected = (key) => {
-    setSelectedBreakdownKeys(prev => (
-      prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
-    ));
-  };
-
-  // Pindahkan blok baris terpilih ke posisi baris target. Bila yang di-drag
-  // adalah baris tercentang, seluruh baris tercentang ikut (urutan relatif tetap).
-  const moveBreakdownBlock = (keys, targetKey, placeAfter) => {
-    const movingKeys = new Set(keys);
-    setBreakdowns(prev => {
-      const moving = prev.filter(b => movingKeys.has(b._key));
-      if (moving.length === 0 || movingKeys.has(targetKey)) return prev;
-      const rest = prev.filter(b => !movingKeys.has(b._key));
-      const targetIndex = rest.findIndex(b => b._key === targetKey);
-      if (targetIndex === -1) return prev;
-      const insertAt = placeAfter ? targetIndex + 1 : targetIndex;
-      return [...rest.slice(0, insertAt), ...moving, ...rest.slice(insertAt)];
-    });
-  };
-
-  const handleBreakdownDragStart = (e, key) => {
-    const keys = selectedBreakdownKeys.includes(key) ? selectedBreakdownKeys : [key];
-    breakdownDragRef.current = { keys, anchor: key };
-    if (e.dataTransfer) {
-      e.dataTransfer.effectAllowed = 'move';
-      // Firefox butuh data agar drag benar-benar berjalan.
-      try { e.dataTransfer.setData('text/plain', key); } catch { /* abaikan */ }
-    }
-    e.stopPropagation();
-  };
-
-  const handleBreakdownDragOver = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-  };
-
-  const handleBreakdownDrop = (e, targetKey) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const drag = breakdownDragRef.current;
-    breakdownDragRef.current = null;
-    if (!drag) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const placeAfter = e.clientY > rect.top + rect.height / 2;
-    moveBreakdownBlock(drag.keys, targetKey, placeAfter);
-  };
-
-  const handleBreakdownDragEnd = () => {
-    breakdownDragRef.current = null;
-  };
-
   // Panah atas/bawah per kartu: memindah satu baris satu langkah.
   const moveBreakdownByOffset = (key, direction) => {
     setBreakdowns(prev => {
@@ -445,38 +385,6 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
       return next;
     });
   };
-
-  // Jalur alternatif untuk layar sentuh (drag HTML5 tidak jalan di HP):
-  // geser blok terpilih satu langkah, melewati baris yang tidak terpilih.
-  const nudgeSelectedBreakdown = (direction) => {
-    setBreakdowns(prev => {
-      const selected = new Set(selectedBreakdownKeys);
-      if (selected.size === 0) return prev;
-      const next = [...prev];
-      if (direction < 0) {
-        for (let i = 1; i < next.length; i += 1) {
-          if (selected.has(next[i]._key) && !selected.has(next[i - 1]._key)) {
-            [next[i - 1], next[i]] = [next[i], next[i - 1]];
-          }
-        }
-      } else {
-        for (let i = next.length - 2; i >= 0; i -= 1) {
-          if (selected.has(next[i]._key) && !selected.has(next[i + 1]._key)) {
-            [next[i], next[i + 1]] = [next[i + 1], next[i]];
-          }
-        }
-      }
-      return next;
-    });
-  };
-
-  const selectedBreakdownSet = new Set(selectedBreakdownKeys);
-  const canNudgeUp = breakdowns.some((b, i) => (
-    i > 0 && selectedBreakdownSet.has(b._key) && !selectedBreakdownSet.has(breakdowns[i - 1]._key)
-  ));
-  const canNudgeDown = breakdowns.some((b, i) => (
-    i < breakdowns.length - 1 && selectedBreakdownSet.has(b._key) && !selectedBreakdownSet.has(breakdowns[i + 1]._key)
-  ));
 
   const normalizeBvInput = (value, field, fallback = null) => {
     const raw = String(value ?? '').trim();
@@ -607,7 +515,6 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
 
       onSuccess();
       onClose();
-      setSelectedBreakdownKeys([]);
     } catch (err) {
       setError(err.message || 'Gagal menyimpan item BV');
     } finally {
@@ -803,61 +710,10 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
                   <small className={styles.inheritedHint}>Centang dimensi yang digunakan untuk perhitungan volume</small>
                 </div>
 
-                {breakdowns.length > 1 && (
-                  <div className={styles.breakdownBulkBar}>
-                    <span className={styles.breakdownBulkInfo}>
-                      {selectedBreakdownKeys.length > 0
-                        ? `${selectedBreakdownKeys.length} baris dipilih`
-                        : 'Centang beberapa baris untuk dipindah bersama'}
-                    </span>
-                    <div className={styles.breakdownBulkActions}>
-                      <button
-                        type="button"
-                        className={styles.btnSmall}
-                        onClick={() => nudgeSelectedBreakdown(-1)}
-                        disabled={!canNudgeUp}
-                        title="Naikkan baris terpilih"
-                      >↑ Naik</button>
-                      <button
-                        type="button"
-                        className={styles.btnSmall}
-                        onClick={() => nudgeSelectedBreakdown(1)}
-                        disabled={!canNudgeDown}
-                        title="Turunkan baris terpilih"
-                      >↓ Turun</button>
-                      {selectedBreakdownKeys.length > 0 && (
-                        <button
-                          type="button"
-                          className={styles.btnOutline}
-                          onClick={() => setSelectedBreakdownKeys([])}
-                        >Kosongkan</button>
-                      )}
-                    </div>
-                  </div>
-                )}
-
                 {breakdowns.map((b, i) => {
-                  const isSelected = selectedBreakdownSet.has(b._key);
                   return (
-                  <div
-                    key={b._key}
-                    className={`${styles.breakdownCard} ${isSelected ? styles.breakdownCardSelected : ''}`}
-                    draggable
-                    onDragStart={(e) => handleBreakdownDragStart(e, b._key)}
-                    onDragOver={handleBreakdownDragOver}
-                    onDrop={(e) => handleBreakdownDrop(e, b._key)}
-                    onDragEnd={handleBreakdownDragEnd}
-                  >
+                  <div key={b._key} className={styles.breakdownCard}>
                     <div className={styles.breakdownCardHeader}>
-                      <span className={styles.breakdownDragHandle} title="Tarik untuk memindah urutan">⠿</span>
-                      <input
-                        type="checkbox"
-                        className={styles.breakdownSelectBox}
-                        checked={isSelected}
-                        onChange={() => toggleBreakdownSelected(b._key)}
-                        aria-label="Pilih baris untuk dipindah"
-                        title="Pilih baris untuk dipindah"
-                      />
                       <span className={styles.breakdownIndex}>{String(i + 1).padStart(2, '0')}</span>
                       <input
                         type="text"
