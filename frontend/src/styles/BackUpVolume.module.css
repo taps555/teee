@@ -1081,19 +1081,6 @@
   box-shadow: inset 0 0 0 1px rgba(212, 175, 55, 0.25);
 }
 
-.breakdownDragHandle {
-  cursor: grab;
-  color: #6b6250;
-  font-size: 14px;
-  line-height: 1;
-  flex: 0 0 auto;
-  user-select: none;
-}
-
-.breakdownDragHandle:active {
-  cursor: grabbing;
-}
-
 .breakdownSelectBox {
   width: 15px;
   height: 15px;
@@ -1134,6 +1121,7 @@
   cursor: not-allowed;
 }
 
+/* Bar aksi pilih-banyak: menempel di atas agar tetap terjangkau saat digulir */
 .breakdownBulkBar {
   position: sticky;
   top: 0;
