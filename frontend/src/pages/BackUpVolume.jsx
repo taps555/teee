@@ -615,6 +615,9 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
         {error && <div style={{ color: '#ff6b6b', background: '#3a1c1c', padding: 8, borderRadius: 3, marginBottom: 10, fontSize: 11 }}>{error}</div>}
 
         <form onSubmit={handleSubmit}>
+          {/* Modal lebar: tiga bagian klasifikasi dijejer agar tidak menyisakan
+              ruang kosong. Di layar sempit kembali menumpuk satu kolom. */}
+          <div className={styles.bvMetaRow}>
           <div className={styles.bvInputSection}>
             <div className={styles.bvSectionTitle}>1. Sumber pekerjaan</div>
             <div className={styles.formGroup}>
@@ -711,6 +714,7 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
               </div>
             </div>
           )}
+          </div>
 
           {mode === 'hspk' && (
             <div className={styles.bvInputSection}>
@@ -754,7 +758,7 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
             </div>
 
             {mode !== 'header' && (
-              <div className={styles.formGridTwo}>
+              <div className={`${styles.formGridTwo} ${styles.bvUnitGrid}`}>
                 <div className={styles.formGroup}>
                   <label>Satuan</label>
                   <input

@@ -927,8 +927,13 @@
 }
 
 /* MODAL INPUT BV — LEBAR & SECTION */
-.bvItemModalBox {
-  max-width: 860px;
+/* Dua kelas agar menang dari `.modalBox { max-width: 600px }` yang ditulis
+   lebih bawah di file ini (specificity sama, urutan menentukan). */
+.modalBox.bvItemModalBox {
+  max-width: min(1560px, 97vw);
+  width: min(1560px, 97vw);
+  max-height: 94vh;
+  padding: 26px 30px;
 }
 
 .bvInputSection {
@@ -937,6 +942,24 @@
   background: #11100e;
   padding: 14px 16px;
   margin-bottom: 14px;
+}
+
+/* Tiga bagian klasifikasi (sumber, kategori, subkategori) dijejer pada modal
+   lebar; di layar sempit menumpuk satu kolom seperti sebelumnya. */
+.bvMetaRow {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0 14px;
+}
+
+.bvMetaRow > .bvInputSection {
+  min-width: 0;
+}
+
+@media (min-width: 1000px) {
+  .bvMetaRow {
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  }
 }
 
 .bvSectionTitle {
@@ -964,6 +987,17 @@
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 12px;
+}
+
+/* Satuan cukup sempit; sisa lebar untuk link e-commerce pada modal lebar. */
+.bvUnitGrid {
+  grid-template-columns: minmax(120px, 220px) minmax(0, 1fr);
+}
+
+@media (max-width: 620px) {
+  .bvUnitGrid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .ahspSelectList {
@@ -1137,6 +1171,13 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
+}
+
+/* Modal BV lebar: dimensi diisi 6 kolom agar tidak menyisakan ruang kosong. */
+@media (min-width: 1200px) {
+  .dimGridResponsive {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 860px) {
