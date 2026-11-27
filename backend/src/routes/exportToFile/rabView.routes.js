@@ -189,8 +189,8 @@ router.get("/projects/:projectId/rab-items/view", verifyToken, async (req, res) 
     if (!RAP_VIEW_ROLES.has(req.user?.role)) {
       return res.status(403).send("Akses RAP hanya untuk OWNER, ADMIN, atau PERENCANA.");
     }
-    if (mode === "RAB" && req.user?.role !== "OWNER") {
-      return res.status(403).send("Akses RAB Selling hanya untuk OWNER.");
+    if (mode === "RAB" && !["OWNER", "ADMIN"].includes(req.user?.role)) {
+      return res.status(403).send("Akses RAB Selling hanya untuk OWNER atau ADMIN.");
     }
 
     const project = await prisma.project.findUnique({

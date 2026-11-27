@@ -9,7 +9,7 @@ const { recordDelete, collectBvSubtreeIds } = require("../../services/bvRabAudit
 const router = express.Router();
 
 const redactSellingResponse = (req, res, next) => {
-  if (req.user?.role === "OWNER") return next();
+  if (req.user?.role === "OWNER" || req.user?.role === "ADMIN") return next();
   const originalJson = res.json.bind(res);
   res.json = (body) => originalJson(redactSellingFields(body));
   next();
