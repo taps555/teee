@@ -134,6 +134,16 @@ function InvoicePenjualanPage() {
   const [formDesain, setFormDesain] = useState(makeEmptyDesainForm());
   const [formKlien, setFormKlien] = useState(makeEmptyKlienForm());
 
+  const [postGlRow, setPostGlRow] = useState(null);
+  const [submittingPostGl, setSubmittingPostGl] = useState(false);
+  const [formPostGl, setFormPostGl] = useState({
+    nominal: '',
+    tanggal: new Date().toISOString().slice(0, 10),
+    rekeningBankId: '',
+    tipeRekeningId: '',
+    keterangan: '',
+  });
+
   const selectedDesignQuotation = useMemo(
     () => designQuotations.find((q) => q.id === formDesain.designQuotationId) || null,
     [designQuotations, formDesain.designQuotationId]
@@ -257,11 +267,15 @@ function InvoicePenjualanPage() {
   useEffect(() => {
     if (activeTab !== TAB_KLIEN) return;
     if (!selectedTerm || editingKlienId) return;
+    const tagihan =
+      selectedTerm.remainingAmount !== undefined
+        ? Number(selectedTerm.remainingAmount || 0)
+        : Number(selectedTerm.amount || 0);
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setFormKlien((prev) => ({
       ...prev,
       termLabel: prev.termLabel || selectedTerm.label || '',
-      jumlahTagihan: String(Number(selectedTerm.amount || 0) || 0),
+      jumlahTagihan: String(tagihan || 0),
     }));
   }, [selectedTerm, activeTab, editingKlienId]);
 
@@ -392,7 +406,7 @@ function InvoicePenjualanPage() {
         toast.success('Invoice penjualan klien berhasil dibuat.');
       }
       setShowKlienModal(false);
-      await fetchListByTab();
+      await Promise.all([fetchListByTab(), fetchLookupForTab()]);
     } catch (err) {
       toast.error(err.message || 'Gagal menyimpan invoice penjualan klien');
     } finally {
@@ -405,7 +419,7 @@ function InvoicePenjualanPage() {
       if (activeTab === TAB_DESAIN) await invoicePenjualanService.approveFinanceDesain(id);
       else await invoicePenjualanService.approveFinanceKlien(id);
       toast.success('Approve Finance berhasil.');
-      await fetchListByTab();
+      await Promise.all([fetchListByTab(), fetchLookupForTab()]);
     } catch (err) {
       toast.error(err.message || 'Gagal approve finance');
     }
@@ -416,7 +430,7 @@ function InvoicePenjualanPage() {
       if (activeTab === TAB_DESAIN) await invoicePenjualanService.approveDesain(id);
       else await invoicePenjualanService.approveKlien(id);
       toast.success('Approve final berhasil.');
-      await fetchListByTab();
+      await Promise.all([fetchListByTab(), fetchLookupForTab()]);
     } catch (err) {
       toast.error(err.message || 'Gagal approve final');
     }
@@ -429,7 +443,7 @@ function InvoicePenjualanPage() {
       if (activeTab === TAB_DESAIN) await invoicePenjualanService.rejectDesain(id, reason);
       else await invoicePenjualanService.rejectKlien(id, reason);
       toast.success('Invoice berhasil di-reject.');
-      await fetchListByTab();
+      await Promise.all([fetchListByTab(), fetchLookupForTab()]);
     } catch (err) {
       toast.error(err.message || 'Gagal reject invoice');
     }
@@ -447,23 +461,51 @@ function InvoicePenjualanPage() {
     }
   };
 
-  const doPostGl = async (row) => {
-    const nominal = window.prompt('Nominal kirim Kas/Bank (kosong = jumlah dibayar):', String(Number(row.jumlahDibayar || row.jumlahTagihan || 0)));
-    if (nominal === null) return;
-    const payload = {
+  const doPostGl = (row) => {
+    const defaultNominal = Math.round(Number(row.jumlahDibayar || row.jumlahTagihan || 0));
+    setPostGlRow(row);
+    setFormPostGl({
+      nominal: defaultNominal > 0 ? String(defaultNominal) : '',
       tanggal: new Date().toISOString().slice(0, 10),
-      rekeningBankId: row.rekeningBankId || null,
-      tipeRekeningId: row.tipeRekeningId || row.rekeningBank?.tipeRekeningId || null,
-    };
-    if (String(nominal).trim() !== '') payload.nominal = Number(String(nominal).replace(/[^0-9.-]/g, ''));
+      rekeningBankId: row.rekeningBankId || '',
+      tipeRekeningId: row.tipeRekeningId || row.rekeningBank?.tipeRekeningId || '',
+      keterangan: row.keterangan || '',
+    });
+  };
 
+  const submitPostGl = async (e) => {
+    e.preventDefault();
+    if (!postGlRow) return;
+    setSubmittingPostGl(true);
     try {
-      if (activeTab === TAB_DESAIN) await invoicePenjualanService.postGlDesain(row.id, payload);
-      else await invoicePenjualanService.postGlKlien(row.id, payload);
+      const payload = {
+        tanggal: formPostGl.tanggal || new Date().toISOString().slice(0, 10),
+        rekeningBankId: formPostGl.rekeningBankId || null,
+        tipeRekeningId: formPostGl.tipeRekeningId || null,
+      };
+      if (String(formPostGl.nominal || '').trim() !== '') {
+        const parsedNominal = parseDigitInput(formPostGl.nominal);
+        if (parsedNominal <= 0) {
+          toast.error('Nominal kirim Kas/Bank harus lebih dari 0.');
+          setSubmittingPostGl(false);
+          return;
+        }
+        payload.nominal = parsedNominal;
+      }
+      if (String(formPostGl.keterangan || '').trim() !== '') {
+        payload.keterangan = formPostGl.keterangan.trim();
+      }
+
+      if (activeTab === TAB_DESAIN) await invoicePenjualanService.postGlDesain(postGlRow.id, payload);
+      else await invoicePenjualanService.postGlKlien(postGlRow.id, payload);
+
       toast.success('Kirim ke Kas/Bank berhasil.');
-      await fetchListByTab();
+      setPostGlRow(null);
+      await Promise.all([fetchListByTab(), fetchLookupForTab()]);
     } catch (err) {
       toast.error(err.message || 'Gagal kirim ke Kas/Bank');
+    } finally {
+      setSubmittingPostGl(false);
     }
   };
 
@@ -894,24 +936,33 @@ function InvoicePenjualanPage() {
                     onChange={(e) => {
                       const termId = e.target.value;
                       const term = spkTerms.find((t) => t.id === termId) || null;
+                      const tagihan = term
+                        ? Number(term.remainingAmount !== undefined ? term.remainingAmount : term.amount || 0)
+                        : 0;
                       setFormKlien((p) => ({
                         ...p,
                         spkTermId: termId,
                         termLabel: term?.label || p.termLabel,
-                        jumlahTagihan: term ? String(Number(term.amount || 0)) : '0',
+                        jumlahTagihan: String(tagihan),
                       }));
                     }}
                     className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2"
                     disabled={!formKlien.spkContractId}
                   >
                     <option value="">-- pilih termin spk --</option>
-                    {spkTerms.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.label} • {fmtRp(t.amount)}
-                      </option>
-                    ))}
+                    {spkTerms.map((t) => {
+                      const rem = t.remainingAmount !== undefined ? Number(t.remainingAmount) : Number(t.amount || 0);
+                      const paid = Number(t.paidAmount || 0);
+                      const isLunas = rem <= 0 && !editingKlienId;
+                      return (
+                        <option key={t.id} value={t.id} disabled={isLunas}>
+                          {t.label} • {paid > 0 ? `Sisa ${fmtRp(rem)} / ${fmtRp(t.amount)}` : fmtRp(t.amount)}
+                          {isLunas ? ' (Lunas)' : ''}
+                        </option>
+                      );
+                    })}
                   </select>
-                  <p className="text-[11px] text-[#777] mt-1">Jumlah tagihan otomatis dari <code>SpkTerm.amount</code> dan tidak bisa diedit manual.</p>
+                  <p className="text-[11px] text-[#777] mt-1">Jumlah tagihan otomatis dari sisa <code>SpkTerm.amount</code> dan tidak bisa diedit manual.</p>
                 </div>
 
                 <div>
@@ -1037,6 +1088,153 @@ function InvoicePenjualanPage() {
                 <button type="submit" disabled={submitting} className="px-4 py-2 bg-[#d4af37] text-[#0c0b09] rounded-xl font-semibold">
                   <Save size={14} className="inline mr-1" />
                   {submitting ? 'Menyimpan...' : 'Simpan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {postGlRow && (
+        <div
+          className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[220] flex items-center justify-center p-4"
+          onClick={() => !submittingPostGl && setPostGlRow(null)}
+        >
+          <div
+            className="bg-[#14120e] border border-[#2a2a2a] rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-[#2a2a2a] flex items-center justify-between bg-[#181611]">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#d4af37]/15 border border-[#d4af37]/30 flex items-center justify-center">
+                  <Landmark size={18} className="text-[#d4af37]" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">Kirim ke Kas / Bank</h3>
+                  <p className="text-xs text-[#888]">
+                    {postGlRow.noInvoice} • {postGlRow.project?.name || 'Project'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={submittingPostGl}
+                className="text-[#888] hover:text-white transition-colors disabled:opacity-40"
+                onClick={() => setPostGlRow(null)}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form className="px-5 py-4 space-y-4" onSubmit={submitPostGl}>
+              <div className="grid grid-cols-2 gap-3 bg-[#1a1814] border border-[#2a2a2a] rounded-xl p-3 text-xs">
+                <div>
+                  <span className="text-[#888] block">Jumlah Tagihan</span>
+                  <span className="text-sm font-semibold text-white">{fmtRp(postGlRow.jumlahTagihan)}</span>
+                </div>
+                <div>
+                  <span className="text-[#888] block">Jumlah Dibayar</span>
+                  <span className="text-sm font-semibold text-emerald-400">{fmtRp(postGlRow.jumlahDibayar)}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-[#888]">Nominal Kirim Kas/Bank</label>
+                  <div className="relative mt-1">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-[#888] font-semibold">Rp</span>
+                    <input
+                      inputMode="numeric"
+                      value={formatDigitInput(formPostGl.nominal)}
+                      onChange={(e) => setFormPostGl((p) => ({ ...p, nominal: toDigits(e.target.value) }))}
+                      placeholder="0"
+                      className="w-full bg-[#1a1814] border border-[#2a2a2a] focus:border-[#d4af37] outline-none rounded-xl pl-9 pr-3 py-2 text-sm text-[#f2ead9] font-semibold"
+                    />
+                  </div>
+                  <p className="text-[11px] text-[#777] mt-1">Kosongkan untuk pakai default jumlah dibayar/tagihan.</p>
+                </div>
+
+                <div>
+                  <label className="text-xs text-[#888]">Tanggal Posting *</label>
+                  <input
+                    type="date"
+                    required
+                    value={formPostGl.tanggal}
+                    onChange={(e) => setFormPostGl((p) => ({ ...p, tanggal: e.target.value }))}
+                    className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] focus:border-[#d4af37] outline-none rounded-xl px-3 py-2 text-sm text-[#f2ead9]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-[#888]">Rekening</label>
+                  <select
+                    value={formPostGl.rekeningBankId}
+                    onChange={(e) =>
+                      setFormPostGl((p) => ({
+                        ...p,
+                        rekeningBankId: e.target.value,
+                        tipeRekeningId:
+                          p.tipeRekeningId ||
+                          rekeningBanks.find((rb) => rb.id === e.target.value)?.tipeRekeningId ||
+                          '',
+                      }))
+                    }
+                    className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] focus:border-[#d4af37] outline-none rounded-xl px-3 py-2 text-sm text-[#f2ead9]"
+                  >
+                    <option value="">-- pilih rekening (Kas) --</option>
+                    {rekeningBanks.map((rb) => (
+                      <option key={rb.id} value={rb.id}>
+                        {rb.namaRekening} - {rb.nomorRekening}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs text-[#888]">Tipe Rekening</label>
+                  <select
+                    value={formPostGl.tipeRekeningId}
+                    onChange={(e) => setFormPostGl((p) => ({ ...p, tipeRekeningId: e.target.value }))}
+                    className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] focus:border-[#d4af37] outline-none rounded-xl px-3 py-2 text-sm text-[#f2ead9]"
+                  >
+                    <option value="">-- pilih tipe rekening --</option>
+                    {tipeRekeningList.map((tr) => (
+                      <option key={tr.id} value={tr.id}>
+                        {tr.kodeRekening} - {tr.namaTipe}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs text-[#888]">Keterangan (opsional)</label>
+                <input
+                  value={formPostGl.keterangan}
+                  onChange={(e) => setFormPostGl((p) => ({ ...p, keterangan: e.target.value }))}
+                  placeholder={`Posting invoice ${postGlRow.noInvoice}`}
+                  className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] focus:border-[#d4af37] outline-none rounded-xl px-3 py-2 text-sm text-[#f2ead9]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#2a2a2a]">
+                <button
+                  type="button"
+                  disabled={submittingPostGl}
+                  className="px-4 py-2 rounded-xl border border-[#2a2a2a] text-sm text-[#aaa] hover:text-white transition-colors disabled:opacity-40"
+                  onClick={() => setPostGlRow(null)}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingPostGl}
+                  className="px-4 py-2 rounded-xl bg-[#d4af37] text-[#0c0b09] text-sm font-semibold hover:bg-[#e5c158] transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Landmark size={15} />
+                  {submittingPostGl ? 'Mengirim...' : 'Konfirmasi & Kirim'}
                 </button>
               </div>
             </form>
