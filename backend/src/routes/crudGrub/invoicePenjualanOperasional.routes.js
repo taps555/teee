@@ -364,17 +364,38 @@ router.get("/invoice-penjualan/lookup/spk-contracts", async (req, res) => {
       orderBy: { createdAt: "desc" },
     });
 
+    const termIds = contracts.flatMap((c) => (c.terms || []).map((t) => t.id));
+    const paidAgg =
+      termIds.length > 0
+        ? await prisma.invoicePenjualanKlien.groupBy({
+            by: ["spkTermId"],
+            where: {
+              spkTermId: { in: termIds },
+              approvalStatus: { not: "REJECTED" },
+            },
+            _sum: { jumlahDibayar: true },
+          })
+        : [];
+    const paidMap = new Map(paidAgg.map((r) => [r.spkTermId, num(r._sum?.jumlahDibayar)]));
+
     res.json(
       contracts.map((contract) => ({
         ...contract,
         contractValue: num(contract.contractValue),
         retentionPercent: num(contract.retentionPercent),
         retentionAmount: num(contract.retentionAmount),
-        terms: (contract.terms || []).map((term) => ({
-          ...term,
-          amount: num(term.amount),
-          percent: num(term.percent),
-        })),
+        terms: (contract.terms || []).map((term) => {
+          const termAmount = num(term.amount);
+          const paidAmount = paidMap.get(term.id) || 0;
+          const remainingAmount = Math.max(0, termAmount - paidAmount);
+          return {
+            ...term,
+            amount: termAmount,
+            paidAmount,
+            remainingAmount,
+            percent: num(term.percent),
+          };
+        }),
       }))
     );
   } catch (error) {
@@ -826,7 +847,18 @@ router.post("/invoice-penjualan/klien", async (req, res) => {
     }
 
     const tanggalInvoice = parseDate(tanggal);
-    const payment = derivePayment(num(term.amount), jumlahDibayar !== undefined ? jumlahDibayar : 0);
+    const paidAgg = await prisma.invoicePenjualanKlien.aggregate({
+      where: {
+        spkTermId: String(spkTermId),
+        approvalStatus: { not: "REJECTED" },
+      },
+      _sum: { jumlahDibayar: true },
+    });
+    const remainingAmount = Math.max(0, num(term.amount) - num(paidAgg._sum?.jumlahDibayar));
+    if (remainingAmount <= 0) {
+      return res.status(400).json({ error: "Termin SPK ini sudah lunas (sisa tagihan Rp 0)." });
+    }
+    const payment = derivePayment(remainingAmount, jumlahDibayar !== undefined ? jumlahDibayar : 0);
     const noInvoice = await buildNoInvoice("KLIEN", tanggalInvoice);
 
     const created = await prisma.invoicePenjualanKlien.create({
@@ -899,7 +931,19 @@ router.put("/invoice-penjualan/klien/:id", async (req, res) => {
       if (!contract) return res.status(400).json({ error: "SPK contract tidak valid untuk project ini." });
     }
 
-    const payment = derivePayment(num(term.amount), req.body.jumlahDibayar !== undefined ? req.body.jumlahDibayar : existing.jumlahDibayar);
+    const paidAgg = await prisma.invoicePenjualanKlien.aggregate({
+      where: {
+        spkTermId: String(nextTermId),
+        id: { not: existing.id },
+        approvalStatus: { not: "REJECTED" },
+      },
+      _sum: { jumlahDibayar: true },
+    });
+    const remainingAmount = Math.max(0, num(term.amount) - num(paidAgg._sum?.jumlahDibayar));
+    if (remainingAmount <= 0) {
+      return res.status(400).json({ error: "Termin SPK ini sudah lunas (sisa tagihan Rp 0)." });
+    }
+    const payment = derivePayment(remainingAmount, req.body.jumlahDibayar !== undefined ? req.body.jumlahDibayar : existing.jumlahDibayar);
 
     const data = {
       projectId: req.body.projectId !== undefined ? req.body.projectId || null : undefined,
