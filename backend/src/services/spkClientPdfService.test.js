@@ -9,6 +9,7 @@ const { execFileSync } = require("node:child_process");
 const {
   renderSpkClientPdf,
   safeSpkPdfFilename,
+  parafBoxGeometry,
 } = require("./spkClientPdfService");
 
 function withPdfFile(pdf, name, callback) {
@@ -40,7 +41,6 @@ function countParafLabelsPerPage(pdf, name = "paraf-count") {
     .filter((chunk) => chunk.trim().length > 0)
     .map((chunk) => (chunk.match(/PIHAK [12]/g) || []).length);
 }
-
 function inspectPdf(pdf) {
   const source = pdf.toString("latin1");
   return {
@@ -285,7 +285,7 @@ test("matches the DOCX contract wording, page geometry, and portable Times famil
   assert.equal(usesTimes, true);
 });
 
-test("keeps header logo on every page, no footer, paraf boxes except last page", async () => {
+test("keeps header logo on every page, no footer, paraf box geometry is 3:1", async () => {
   const pdf = await renderSpkClientPdf(issuedContract);
   const text = extractPdfText(pdf, "header-footer");
   // Footer teks sudah dihapus atas permintaan pemilik sistem.
@@ -296,13 +296,13 @@ test("keeps header logo on every page, no footer, paraf boxes except last page",
   assert.ok(pageCount >= 2);
   assert.ok((text.match(/0818-813-134/g) || []).length >= pageCount);
 
-  // Kotak paraf hanya di halaman selain terakhir.
-  const parafPerPage = countParafLabelsPerPage(pdf);
-  assert.equal(parafPerPage.length, pageCount);
-  assert.equal(parafPerPage[parafPerPage.length - 1], 0);
-  for (let i = 0; i < parafPerPage.length - 1; i += 1) {
-    assert.equal(parafPerPage[i], 2);
-  }
+  // Kotak paraf: satu kotak luar 3:1 dengan garis pemisah tengah.
+  const box = parafBoxGeometry(595.28, 841.89, { right: 71 });
+  assert.equal(box.width, 96);
+  assert.equal(box.height, 32);
+  assert.equal(box.width / box.height, 3);
+  assert.equal(box.dividerX, box.x + 48);
+  assert.equal(box.x + box.width, 595.28 - 71);
 });
 test("creates a safe PDF filename", () => {
   assert.equal(

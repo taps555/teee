@@ -413,25 +413,36 @@ function drawHeader(doc) {
 }
 
 /**
- * Kotak paraf dua pihak di pojok kanan bawah (dipakai di semua halaman
- * kecuali halaman terakhir yang memuat tanda tangan lengkap).
+ * Kotak paraf dua pihak di pojok kanan bawah: SATU kotak luar berbanding
+ * 3:1 dengan satu garis pemisah vertikal di tengah (dua kolom sama lebar),
+ * tanpa label — mengikuti contoh dari pemilik sistem.
+ * Dipakai di semua halaman kecuali halaman terakhir (tanda tangan penuh).
  */
+const PARAF_WIDTH = 96;
+const PARAF_HEIGHT = 32;
+
+function parafBoxGeometry(pageWidth, pageHeight, margins) {
+  const width = PARAF_WIDTH;
+  const height = PARAF_HEIGHT;
+  const x = pageWidth - margins.right - width;
+  const y = pageHeight - 34 - height;
+  return { x, y, width, height, dividerX: x + width / 2 };
+}
+
 function drawParafBoxes(doc) {
-  const size = 34;
-  const gap = 12;
-  const right = doc.page.width - doc.page.margins.right;
-  const bottom = doc.page.height - 34;
-  const y = bottom - size;
-  const x2 = right - size;
-  const x1 = x2 - gap - size;
+  const { x, y, width, height, dividerX } = parafBoxGeometry(
+    doc.page.width,
+    doc.page.height,
+    doc.page.margins,
+  );
 
   doc.save();
   doc.lineWidth(0.8).strokeColor(INK);
-  doc.rect(x1, y, size, size).stroke();
-  doc.rect(x2, y, size, size).stroke();
-  doc.font(SANS.normal).fontSize(6.5).fillColor("#555555");
-  doc.text("PIHAK 1", x1, y - 9, { width: size, align: "center", lineBreak: false });
-  doc.text("PIHAK 2", x2, y - 9, { width: size, align: "center", lineBreak: false });
+  doc.rect(x, y, width, height).stroke();
+  doc
+    .moveTo(dividerX, y)
+    .lineTo(dividerX, y + height)
+    .stroke();
   doc.restore();
   doc.x = doc.page.margins.left;
   doc.y = doc.page.margins.top;
@@ -876,4 +887,5 @@ module.exports = {
   safeSpkPdfFilename,
   rupiah,
   dateId,
+  parafBoxGeometry,
 };
