@@ -547,6 +547,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           unitPrice: String(c.unitPrice),
           grade: c.grade || "A",
           priceItemId: c.priceItemId || null,
+          // Tipe master dipakai untuk mendeteksi baris yang jenisnya tidak
+          // cocok (server menolak saat simpan HSPK).
+          priceType: c.priceItem?.type || c.priceType || null,
         }))
       : [blankComponent()];
     const initialComponents = itemOhComponents(item);
@@ -897,8 +900,11 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       return setEditModal((prev) => ({ ...prev, bahanResults: [] }));
     }
     try {
-      // HSPK GLOBAL: master bahan/alat/jasa dicari lintas semua kategori —
-      // sama seperti penarikan HSPK. Yang tetap difilter: grade & periode.
+      // HSPK GLOBAL: master dicari lintas semua kategori — sama seperti
+      // penarikan HSPK. Yang tetap difilter: grade & periode.
+      // Pemilik sistem minta pencarian tetap menampilkan BAHAN/ALAT/UPAH
+      // sekaligus (tidak difilter per jenis); pencegahan salah pilih dilakukan
+      // lewat peringatan di baris + penjagaan saat simpan.
       const item = editModal.item || {};
       const itemWorkCategoryId = item.workCategoryId || activeWorkCategoryId;
       const categoryConfig = itemWorkCategoryId
@@ -951,6 +957,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         unitPrice: String(Math.round(Number(priceItem.price) || 0)),
         grade: rows[idx].grade || priceItem.grade || "A",
         priceItemId: priceItem.id,
+        // Tipe master disimpan untuk mendeteksi baris yang section-nya diubah
+        // setelah memilih master (penyebab error "jenis master tidak cocok").
+        priceType: priceItem.type || null,
       };
       return { ...prev, components: rows, bahanResults: [], bahanQuery: "" };
     });
@@ -1063,6 +1072,19 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     } else if (pricingMode === "komponen") {
       // Rincian bahan & alat manual untuk item custom (tidak ada padanan AHSP).
       // Backend menghitung modal dari total komponen, lalu RAB = modal + overhead%.
+      // Cegah dini: baris yang section-nya tidak sama dengan tipe master akan
+      // ditolak server ("Jenis master ... tidak cocok dengan section ...").
+      const sectionMismatch = (editModal.components || []).find((c) => (
+        c.priceItemId && c.priceType && c.section && c.priceType !== c.section
+      ));
+      if (sectionMismatch) {
+        const label = (value) => (value === "UPAH" ? "Jasa" : value === "ALAT" ? "Alat" : "Bahan");
+        return toast.error(
+          `Master "${sectionMismatch.name}" bertipe ${label(sectionMismatch.priceType)}, `
+          + `sedangkan baris ini ${label(sectionMismatch.section)}. `
+          + `Pilih master bertipe ${label(sectionMismatch.section)} atau ubah jenis baris menjadi ${label(sectionMismatch.priceType)}.`,
+        );
+      }
       const rows = (editModal.components || [])
         .filter((c) => c.name.trim() && Number(c.coefficient) > 0)
         .map((c) => ({
@@ -2152,12 +2174,18 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                     </tr>
                   </thead>
                   <tbody>
-                    {(editModal.components || []).map((c, idx) => (
+                    {(editModal.components || []).map((c, idx) => {
+                      const sectionMismatch = Boolean(
+                        c.priceItemId && c.priceType && c.section && c.priceType !== c.section,
+                      );
+                      const sectionLabel = (value) => (value === "UPAH" ? "Jasa" : value === "ALAT" ? "Alat" : "Bahan");
+                      return (
+                      <Fragment key={idx}>
                       <tr
-                        key={idx}
                         className={[
                           dragCompIdx === idx ? styles["rab-komp-row-dragging"] : "",
                           dragOverCompIdx === idx && dragCompIdx !== idx ? styles["rab-komp-row-over"] : "",
+                          sectionMismatch ? styles["rab-komp-row-mismatch"] : "",
                         ].filter(Boolean).join(" ")}
                         onDragOver={(e) => {
                           if (dragCompIdx === null || dragCompIdx === idx) return;
@@ -2255,7 +2283,17 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                           </button>
                         </td>
                       </tr>
-                    ))}
+                      {sectionMismatch && (
+                        <tr className={styles["rab-komp-row-warning"]}>
+                          <td colSpan={8} className={styles["rab-komp-warning-cell"]}>
+                            Master “{c.name}” bertipe <b>{sectionLabel(c.priceType)}</b>, baris ini <b>{sectionLabel(c.section)}</b>.
+                            {" "}Pilih master bertipe {sectionLabel(c.section)}, atau ubah jenis baris menjadi {sectionLabel(c.priceType)}.
+                          </td>
+                        </tr>
+                      )}
+                      </Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
 
@@ -2645,7 +2683,9 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
         </td>
         <td>
           <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "6px" }}>
-            {!hasChildren && <span className={[styles["rab-src"], styles[source.key]].join(" ")}>{source.label}</span>}
+            {(!hasChildren || (item.componentCount || 0) > 0 || (Array.isArray(item.components) && item.components.length > 0)) && (
+              <span className={[styles["rab-src"], styles[source.key]].join(" ")}>{source.label}</span>
+            )}
             {item.workCategory?.code && item.workCategory?.code !== 'GENERAL' && (
               <span className={styles["rab-group-discipline"]} style={{ background: DISCIPLINE_BADGE[item.workCategory?.code] || "#666", color: "#fff" }}>
                 {item.workCategory.code}

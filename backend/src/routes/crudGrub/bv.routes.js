@@ -18,6 +18,7 @@ const {
 } = require("../../services/bvCalculationService");
 const { computeAhspPricing, normalizeAhspOverhead } = require("../../services/ahspPricingService");
 const { recordChange, recordDelete, recordBulkDelete } = require("../../services/bvRabAuditService");
+const { normalizeRabOrderScopes } = require("../../services/rabOrderService");
 const { assertProjectEditable } = require("../../services/bvRabApprovalService");
 const { normalizeOhDefinitions } = require("../../services/rabOhService");
 const ExcelJS = require("exceljs");
@@ -1177,6 +1178,13 @@ router.patch(
         }
       }, { timeout: 120000, maxWait: 15000 });
 
+      // Rapikan juga scope RAB (bukan hanya BV): baris RAB non-link / sisa
+      // parkir -1 tidak ikut ternomori oleh loop di atas, sehingga nilainya
+      // kembar dan urutannya bisa berubah sendiri saat reload.
+      await normalizeRabOrderScopes(prisma, projectId).catch((err) => {
+        console.error("Normalize RAB order (reorder BV) gagal:", err.message);
+      });
+
       res.json({ message: "Urutan baris BV berhasil disimpan." });
     } catch (error) {
       console.error("Error Reorder BV Items:", error);
@@ -1207,7 +1215,18 @@ async function ensureRabGroupForBv(tx, bvItem) {
   if (bvItem.parentBvItemId) {
     const parent = await tx.bvItem.findUnique({
       where: { id: bvItem.parentBvItemId },
-      select: { id: true, groupId: true, linkedGroupId: true, parentBvItemId: true },
+      // `projectId` & `name` WAJIB ikut: fungsi ini rekursif dan dipakai untuk
+      // membuat RabGroup baru (butuh projectId). Tanpa dua field ini,
+      // `rabGroup.create({ projectId: undefined })` gagal dengan
+      // PrismaClientValidationError.
+      select: {
+        id: true,
+        projectId: true,
+        name: true,
+        groupId: true,
+        linkedGroupId: true,
+        parentBvItemId: true,
+      },
     });
     if (parent) {
       const parentGroupId = parent.linkedGroupId || await ensureRabGroupForBv(tx, parent);
@@ -1651,6 +1670,11 @@ router.post("/bv-items/:id/link-to-rab", verifyToken, authorizeRoles("OWNER", "A
     }, { timeout: 120000, maxWait: 15000 });
 
     const responseData = req.user?.role === "OWNER" ? result : redactSellingFields(result);
+    // Link baru membuat baris RAB; rapikan order scope supaya tidak kembar
+    // dengan baris yang sudah ada (penyebab urutan berubah sendiri).
+    await normalizeRabOrderScopes(prisma, result?.rabItem?.projectId).catch((err) => {
+      console.error("Normalize RAB order (link BV) gagal:", err.message);
+    });
     res
       .status(201)
       .json({ message: "Item BV berhasil di-link ke RAB", data: responseData });
@@ -1949,6 +1973,10 @@ router.post("/bv-items-bulk/sync", verifyToken, authorizeRoles("OWNER", "ADMIN",
       return syncedCount;
     }, { timeout: 120000, maxWait: 15000 });
 
+    await normalizeRabOrderScopes(prisma, allItems[0]?.projectId).catch((err) => {
+      console.error("Normalize RAB order (sync massal) gagal:", err.message);
+    });
+
     res.json({
       message: `Sukses! ${results} item BV berhasil disinkronkan kembali ke RAB.`,
     });
@@ -2085,6 +2113,9 @@ router.post("/bv-items/:id/sync", verifyToken, authorizeRoles("OWNER", "ADMIN", 
     }, { timeout: 120000, maxWait: 15000 });
 
     const responseData = req.user?.role === "OWNER" ? updated : redactSellingFields(updated);
+    await normalizeRabOrderScopes(prisma, updated?.projectId).catch((err) => {
+      console.error("Normalize RAB order (sync item) gagal:", err.message);
+    });
     res.json({
       message:
         "RAB berhasil disinkronkan dengan BV terbaru (nama, satuan, RAP, RAB, volume, posisi)",
