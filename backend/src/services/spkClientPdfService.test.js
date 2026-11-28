@@ -29,6 +29,18 @@ function extractPdfText(pdf, name) {
   return text.replace(/[ \t]+/g, " ").replace(/\r?\n/g, "\n");
 }
 
+// Jumlah label "PIHAK 1"/"PIHAK 2" per halaman (penanda kotak paraf).
+function countParafLabelsPerPage(pdf, name = "paraf-count") {
+  const raw = withPdfFile(pdf, name, (pdfPath) =>
+    execFileSync("pdftotext", ["-layout", pdfPath, "-"], { encoding: "utf8" }),
+  );
+  // pdftotext memisahkan halaman dengan form feed.
+  return raw
+    .split("\f")
+    .filter((chunk) => chunk.trim().length > 0)
+    .map((chunk) => (chunk.match(/PIHAK [12]/g) || []).length);
+}
+
 function inspectPdf(pdf) {
   const source = pdf.toString("latin1");
   return {
@@ -273,16 +285,24 @@ test("matches the DOCX contract wording, page geometry, and portable Times famil
   assert.equal(usesTimes, true);
 });
 
-test("keeps header logo and footer on every page", async () => {
-  const text = extractPdfText(
-    await renderSpkClientPdf(issuedContract),
-    "header-footer",
-  );
-  const pageCount = Number(text.match(/Halaman \d+ dari (\d+)/)?.[1]);
+test("keeps header logo on every page, no footer, paraf boxes except last page", async () => {
+  const pdf = await renderSpkClientPdf(issuedContract);
+  const text = extractPdfText(pdf, "header-footer");
+  // Footer teks sudah dihapus atas permintaan pemilik sistem.
+  assert.equal((text.match(/Halaman \d+ dari \d+/g) || []).length, 0);
+  assert.equal((text.match(/SPK Client •/g) || []).length, 0);
+  // Kop tetap berulang di setiap halaman.
+  const pageCount = (text.match(/PT\. DIVES JAYA PERKASA/g) || []).length;
   assert.ok(pageCount >= 2);
-  assert.ok((text.match(/PT\. DIVES JAYA PERKASA/g) || []).length >= pageCount);
   assert.ok((text.match(/0818-813-134/g) || []).length >= pageCount);
-  assert.equal((text.match(/Halaman \d+ dari \d+/g) || []).length, pageCount);
+
+  // Kotak paraf hanya di halaman selain terakhir.
+  const parafPerPage = countParafLabelsPerPage(pdf);
+  assert.equal(parafPerPage.length, pageCount);
+  assert.equal(parafPerPage[parafPerPage.length - 1], 0);
+  for (let i = 0; i < parafPerPage.length - 1; i += 1) {
+    assert.equal(parafPerPage[i], 2);
+  }
 });
 test("creates a safe PDF filename", () => {
   assert.equal(

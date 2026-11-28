@@ -412,6 +412,31 @@ function drawHeader(doc) {
   doc.y = doc.page.margins.top;
 }
 
+/**
+ * Kotak paraf dua pihak di pojok kanan bawah (dipakai di semua halaman
+ * kecuali halaman terakhir yang memuat tanda tangan lengkap).
+ */
+function drawParafBoxes(doc) {
+  const size = 34;
+  const gap = 12;
+  const right = doc.page.width - doc.page.margins.right;
+  const bottom = doc.page.height - 34;
+  const y = bottom - size;
+  const x2 = right - size;
+  const x1 = x2 - gap - size;
+
+  doc.save();
+  doc.lineWidth(0.8).strokeColor(INK);
+  doc.rect(x1, y, size, size).stroke();
+  doc.rect(x2, y, size, size).stroke();
+  doc.font(SANS.normal).fontSize(6.5).fillColor("#555555");
+  doc.text("PIHAK 1", x1, y - 9, { width: size, align: "center", lineBreak: false });
+  doc.text("PIHAK 2", x2, y - 9, { width: size, align: "center", lineBreak: false });
+  doc.restore();
+  doc.x = doc.page.margins.left;
+  doc.y = doc.page.margins.top;
+}
+
 function drawDraftWatermark(doc) {
   doc.save();
   doc.opacity(0.11).fillColor("#b91c1c").font("Helvetica-Bold").fontSize(52);
@@ -826,8 +851,9 @@ function buildDocument(contract, bankData) {
     doc.y += 12;
     signatureBlocks(doc, { client, vendor }, issueDate);
 
-    /* Footer + watermark di semua halaman */
+    /* Watermark + kotak paraf di semua halaman (footer teks dihapus) */
     const range = doc.bufferedPageRange();
+    const lastIndex = range.start + range.count - 1;
     for (
       let index = range.start;
       index < range.start + range.count;
@@ -835,21 +861,10 @@ function buildDocument(contract, bankData) {
     ) {
       doc.switchToPage(index);
       if (contract.status === "DRAFT") drawDraftWatermark(doc);
-      // Footer ada di area margin bawah: matikan margin sementara supaya
-      // pdfkit tidak menambah halaman baru.
-      const savedBottom = doc.page.margins.bottom;
-      doc.page.margins.bottom = 0;
-      doc
-        .font(SERIF.normal)
-        .fontSize(9)
-        .fillColor("#666666")
-        .text(
-          `SPK Client • ${number} • Halaman ${index + 1} dari ${range.count}`,
-          left,
-          doc.page.height - 38,
-          { width, align: "center", lineBreak: false },
-        );
-      doc.page.margins.bottom = savedBottom;
+      // Halaman terakhir memakai blok tanda tangan penuh, jadi tanpa paraf.
+      if (index !== lastIndex) {
+        drawParafBoxes(doc);
+      }
     }
 
     doc.end();
