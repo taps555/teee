@@ -257,10 +257,14 @@ function InvoicePenjualanPage() {
   useEffect(() => {
     if (activeTab !== TAB_DESAIN) return;
     if (!selectedDesignQuotation || editingDesainId) return;
+    const tagihan =
+      selectedDesignQuotation.remainingAmount !== undefined
+        ? Number(selectedDesignQuotation.remainingAmount || 0)
+        : Number(selectedDesignQuotation.totalQuotation || 0);
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setFormDesain((prev) => ({
       ...prev,
-      jumlahTagihan: String(Math.round(Number(selectedDesignQuotation.totalQuotation || 0)) || 0),
+      jumlahTagihan: String(Math.round(tagihan) || 0),
     }));
   }, [selectedDesignQuotation, activeTab, editingDesainId]);
 
@@ -373,7 +377,7 @@ function InvoicePenjualanPage() {
         toast.success('Invoice penjualan desain berhasil dibuat.');
       }
       setShowDesainModal(false);
-      await fetchListByTab();
+      await Promise.all([fetchListByTab(), fetchLookupForTab()]);
     } catch (err) {
       toast.error(err.message || 'Gagal menyimpan invoice penjualan desain');
     } finally {
@@ -748,11 +752,23 @@ function InvoicePenjualanPage() {
                     <option value="">-- pilih design quotation --</option>
                     {designQuotations
                       .filter((q) => q.projectId === formDesain.projectId)
-                      .map((q) => (
-                        <option key={q.id} value={q.id}>
-                          {fmtTgl(q.quotationDate)} • {fmtRp(q.totalQuotation)}
-                        </option>
-                      ))}
+                      .map((q) => {
+                        const rem =
+                          q.remainingAmount !== undefined
+                            ? Number(q.remainingAmount)
+                            : Number(q.totalQuotation || 0);
+                        const paid = Number(q.paidAmount || 0);
+                        const isLunas = rem <= 0 && !editingDesainId;
+                        return (
+                          <option key={q.id} value={q.id} disabled={isLunas}>
+                            {fmtTgl(q.quotationDate)} •{' '}
+                            {paid > 0
+                              ? `Sisa ${fmtRp(rem)} / ${fmtRp(q.totalQuotation)}`
+                              : fmtRp(q.totalQuotation)}
+                            {isLunas ? ' (Lunas)' : ''}
+                          </option>
+                        );
+                      })}
                   </select>
                 </div>
               </div>
