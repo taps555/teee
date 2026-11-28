@@ -1962,7 +1962,7 @@ router.post("/bv-items-bulk/sync", verifyToken, authorizeRoles("OWNER", "ADMIN",
       return syncedCount;
     }, { timeout: 120000, maxWait: 15000 });
 
-    await normalizeRabOrderScopes(prisma, projectId).catch((err) => {
+    await normalizeRabOrderScopes(prisma, allItems[0]?.projectId).catch((err) => {
       console.error("Normalize RAB order (sync massal) gagal:", err.message);
     });
 
