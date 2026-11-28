@@ -1215,7 +1215,18 @@ async function ensureRabGroupForBv(tx, bvItem) {
   if (bvItem.parentBvItemId) {
     const parent = await tx.bvItem.findUnique({
       where: { id: bvItem.parentBvItemId },
-      select: { id: true, groupId: true, linkedGroupId: true, parentBvItemId: true },
+      // `projectId` & `name` WAJIB ikut: fungsi ini rekursif dan dipakai untuk
+      // membuat RabGroup baru (butuh projectId). Tanpa dua field ini,
+      // `rabGroup.create({ projectId: undefined })` gagal dengan
+      // PrismaClientValidationError.
+      select: {
+        id: true,
+        projectId: true,
+        name: true,
+        groupId: true,
+        linkedGroupId: true,
+        parentBvItemId: true,
+      },
     });
     if (parent) {
       const parentGroupId = parent.linkedGroupId || await ensureRabGroupForBv(tx, parent);
