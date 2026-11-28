@@ -547,6 +547,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           unitPrice: String(c.unitPrice),
           grade: c.grade || "A",
           priceItemId: c.priceItemId || null,
+          // Tipe master dipakai untuk mendeteksi baris yang jenisnya tidak
+          // cocok (server menolak saat simpan HSPK).
+          priceType: c.priceItem?.type || c.priceType || null,
         }))
       : [blankComponent()];
     const initialComponents = itemOhComponents(item);
@@ -897,42 +900,29 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       return setEditModal((prev) => ({ ...prev, bahanResults: [] }));
     }
     try {
-      // HSPK GLOBAL: master bahan/alat/jasa dicari lintas semua kategori —
-      // sama seperti penarikan HSPK. Yang tetap difilter: grade & periode.
+      // HSPK GLOBAL: master dicari lintas semua kategori — sama seperti
+      // penarikan HSPK. Yang tetap difilter: grade & periode.
+      // Section baris menentukan tipe master: baris ALAT hanya mencari master
+      // ALAT, supaya tidak mungkin salah pilih entri bertipe lain.
       const item = editModal.item || {};
+      const targetSection = editModal.components?.[targetIdx]?.section;
+      const searchType = ["BAHAN", "UPAH", "ALAT"].includes(targetSection) ? targetSection : "BAHAN";
       const itemWorkCategoryId = item.workCategoryId || activeWorkCategoryId;
       const categoryConfig = itemWorkCategoryId
         ? (project?.workCategories || []).find((entry) => entry.workCategoryId === itemWorkCategoryId)
         : null;
       const period = project?.hspkPeriod;
       const grade = item.grade || categoryConfig?.grade || project?.grade || "";
-      const scope = new URLSearchParams({ q: query.trim() });
+      const scope = new URLSearchParams({ q: query.trim(), type: searchType });
       if (grade) scope.set("grade", grade);
       if (period) scope.set("period", period);
       const queryString = scope.toString();
-      const [rb, ra, ru] = await Promise.all([
-        fetch(`${API_BASE}/price-items?type=BAHAN&${queryString}`, {
-          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-        }),
-        fetch(`${API_BASE}/price-items?type=ALAT&${queryString}`, {
-          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-        }),
-        fetch(`${API_BASE}/price-items?type=UPAH&${queryString}`, {
-          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-        }),
-      ]);
-      const [db, da, du] = await Promise.all([
-        rb.ok ? rb.json() : { data: [] },
-        ra.ok ? ra.json() : { data: [] },
-        ru.ok ? ru.json() : { data: [] },
-      ]);
+      const rb = await fetch(`${API_BASE}/price-items?${queryString}`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+      });
+      const db = rb.ok ? await rb.json() : { data: [] };
       const toItems = (response) => Array.isArray(response) ? response : (Array.isArray(response?.data) ? response.data : []);
-      const merged = [
-        ...toItems(db),
-        ...toItems(da),
-        ...toItems(du),
-      ];
-      setEditModal((prev) => ({ ...prev, bahanResults: merged.slice(0, 30) }));
+      setEditModal((prev) => ({ ...prev, bahanResults: toItems(db).slice(0, 30) }));
     } catch {
       setEditModal((prev) => ({ ...prev, bahanResults: [] }));
     }
@@ -951,6 +941,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         unitPrice: String(Math.round(Number(priceItem.price) || 0)),
         grade: rows[idx].grade || priceItem.grade || "A",
         priceItemId: priceItem.id,
+        // Tipe master disimpan untuk mendeteksi baris yang section-nya diubah
+        // setelah memilih master (penyebab error "jenis master tidak cocok").
+        priceType: priceItem.type || null,
       };
       return { ...prev, components: rows, bahanResults: [], bahanQuery: "" };
     });
@@ -1063,6 +1056,19 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     } else if (pricingMode === "komponen") {
       // Rincian bahan & alat manual untuk item custom (tidak ada padanan AHSP).
       // Backend menghitung modal dari total komponen, lalu RAB = modal + overhead%.
+      // Cegah dini: baris yang section-nya tidak sama dengan tipe master akan
+      // ditolak server ("Jenis master ... tidak cocok dengan section ...").
+      const sectionMismatch = (editModal.components || []).find((c) => (
+        c.priceItemId && c.priceType && c.section && c.priceType !== c.section
+      ));
+      if (sectionMismatch) {
+        const label = (value) => (value === "UPAH" ? "Jasa" : value === "ALAT" ? "Alat" : "Bahan");
+        return toast.error(
+          `Master "${sectionMismatch.name}" bertipe ${label(sectionMismatch.priceType)}, `
+          + `sedangkan baris ini ${label(sectionMismatch.section)}. `
+          + `Pilih master bertipe ${label(sectionMismatch.section)} atau ubah jenis baris menjadi ${label(sectionMismatch.priceType)}.`,
+        );
+      }
       const rows = (editModal.components || [])
         .filter((c) => c.name.trim() && Number(c.coefficient) > 0)
         .map((c) => ({
@@ -2152,12 +2158,18 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                     </tr>
                   </thead>
                   <tbody>
-                    {(editModal.components || []).map((c, idx) => (
+                    {(editModal.components || []).map((c, idx) => {
+                      const sectionMismatch = Boolean(
+                        c.priceItemId && c.priceType && c.section && c.priceType !== c.section,
+                      );
+                      const sectionLabel = (value) => (value === "UPAH" ? "Jasa" : value === "ALAT" ? "Alat" : "Bahan");
+                      return (
+                      <Fragment key={idx}>
                       <tr
-                        key={idx}
                         className={[
                           dragCompIdx === idx ? styles["rab-komp-row-dragging"] : "",
                           dragOverCompIdx === idx && dragCompIdx !== idx ? styles["rab-komp-row-over"] : "",
+                          sectionMismatch ? styles["rab-komp-row-mismatch"] : "",
                         ].filter(Boolean).join(" ")}
                         onDragOver={(e) => {
                           if (dragCompIdx === null || dragCompIdx === idx) return;
@@ -2183,7 +2195,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                           <input
                             className={styles["rab-form-input"]}
                             style={{ marginTop: 0 }}
-                            placeholder="ketik min. 2 huruf untuk cari..."
+                            placeholder="cari bahan/alat/jasa sesuai jenis baris..."
                             value={c.name}
                             onChange={(e) => {
                               setComponentField(idx, "name", e.target.value);
@@ -2255,7 +2267,17 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                           </button>
                         </td>
                       </tr>
-                    ))}
+                      {sectionMismatch && (
+                        <tr className={styles["rab-komp-row-warning"]}>
+                          <td colSpan={8} className={styles["rab-komp-warning-cell"]}>
+                            Master “{c.name}” bertipe <b>{sectionLabel(c.priceType)}</b>, baris ini <b>{sectionLabel(c.section)}</b>.
+                            {" "}Pilih master bertipe {sectionLabel(c.section)}, atau ubah jenis baris menjadi {sectionLabel(c.priceType)}.
+                          </td>
+                        </tr>
+                      )}
+                      </Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
 

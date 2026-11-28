@@ -130,7 +130,10 @@ router.get("/rab-items/:id/components", verifyToken, async (req, res) => {
       select: {
         id: true,
         projectId: true,
-        components: { orderBy: [{ order: "asc" }, { id: "asc" }] },
+        components: {
+          orderBy: [{ order: "asc" }, { id: "asc" }],
+          include: { priceItem: { select: { id: true, type: true, name: true, unit: true, price: true } } },
+        },
       },
     });
     if (!item) return res.status(404).json({ error: "Item RAB tidak ditemukan." });

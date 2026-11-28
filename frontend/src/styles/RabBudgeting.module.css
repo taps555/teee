@@ -1087,6 +1087,17 @@
 }
 .rab-komp-dragcell span:hover { color: var(--rab-gold-bright, #d4af37); }
 .rab-komp-row-dragging { opacity: 0.4; }
+/* Baris komponen yang jenisnya tidak cocok dengan tipe master terpilih */
+.rab-komp-row-mismatch td { background: rgba(193, 72, 60, 0.10); }
+.rab-komp-row-warning td {
+  background: rgba(193, 72, 60, 0.14);
+  border-left: 3px solid #c1483c;
+  color: #e8b3ab;
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 6px 10px;
+}
+.rab-komp-row-warning b { color: #f0c9c3; }
 .rab-komp-row-over td {
   border-top: 2px dashed #d4af37 !important;
 }
