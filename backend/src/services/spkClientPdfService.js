@@ -5,6 +5,7 @@ const path = require("node:path");
 const PDFDocument = require("pdfkit");
 const { normalizeStoredSpkParties } = require("./spkService");
 const { terbilangRupiah } = require("../lib/terbilang");
+const prisma = require("../lib/prisma");
 
 /* ------------------------------------------------------------------ */
 /* Konstanta style (mengikuti SPK Word)                                */
@@ -166,9 +167,39 @@ function getBankLine(bankData) {
   const accountName =
     data.accountName || data.namaRekening || data.accountHolder;
   if (!bank && !accountNumber && !accountName)
-    return `Detail rekening pembayaran resmi ${ROLE.vendor.label} belum tersedia.`;
+    return "Rekening pembayaran resmi PIHAK KEDUA belum diatur pada master rekening bank.";
   const main = [bank, accountNumber].filter(Boolean).join(" ");
-  return `${main}${accountName ? ` ( ${accountName} )` : ""}`.trim();
+  return `${main}${accountName ? ` (${accountName})` : ""}`.trim();
+}
+
+/**
+ * Rekening yang dipakai Pasal 3: pakai `bankData` kontrak bila sudah diisi,
+ * kalau kosong ambil dari MasterRekeningBank (isDefault lebih dulu, lalu
+ * rekening aktif terlama).
+ */
+async function resolveBankData(bankData) {
+  const data = bankData || {};
+  const hasValue = Boolean(
+    data.bankName || data.namaBank || data.bank ||
+    data.accountNumber || data.nomorRekening || data.accountNo ||
+    data.accountName || data.namaRekening || data.accountHolder,
+  );
+  if (hasValue) return data;
+  try {
+    const row = await prisma.masterRekeningBank.findFirst({
+      where: { isActive: true },
+      orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+    });
+    if (!row) return {};
+    return {
+      bankName: row.namaBank || "",
+      accountNumber: row.nomorRekening || "",
+      accountName: row.namaRekening || "",
+    };
+  } catch (error) {
+    console.error("Gagal mengambil MasterRekeningBank untuk SPK:", error.message);
+    return {};
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -381,6 +412,42 @@ function drawHeader(doc) {
   doc.y = doc.page.margins.top;
 }
 
+/**
+ * Kotak paraf dua pihak di pojok kanan bawah: SATU kotak luar berbanding
+ * 3:1 dengan satu garis pemisah vertikal di tengah (dua kolom sama lebar),
+ * tanpa label — mengikuti contoh dari pemilik sistem.
+ * Dipakai di semua halaman kecuali halaman terakhir (tanda tangan penuh).
+ */
+const PARAF_WIDTH = 96;
+const PARAF_HEIGHT = 32;
+
+function parafBoxGeometry(pageWidth, pageHeight, margins) {
+  const width = PARAF_WIDTH;
+  const height = PARAF_HEIGHT;
+  const x = pageWidth - margins.right - width;
+  const y = pageHeight - 34 - height;
+  return { x, y, width, height, dividerX: x + width / 2 };
+}
+
+function drawParafBoxes(doc) {
+  const { x, y, width, height, dividerX } = parafBoxGeometry(
+    doc.page.width,
+    doc.page.height,
+    doc.page.margins,
+  );
+
+  doc.save();
+  doc.lineWidth(0.8).strokeColor(INK);
+  doc.rect(x, y, width, height).stroke();
+  doc
+    .moveTo(dividerX, y)
+    .lineTo(dividerX, y + height)
+    .stroke();
+  doc.restore();
+  doc.x = doc.page.margins.left;
+  doc.y = doc.page.margins.top;
+}
+
 function drawDraftWatermark(doc) {
   doc.save();
   doc.opacity(0.11).fillColor("#b91c1c").font("Helvetica-Bold").fontSize(52);
@@ -475,7 +542,10 @@ function drawTerms(doc, terms, retentionPercent, retentionAmount) {
 }
 
 function signatureBlocks(doc, { client, vendor }, issueDate) {
-  ensureSpace(doc, 170);
+  // Ruang tanda tangan diperbesar: antara label peran dan nama disisakan
+  // ±150 pt agar cukup untuk tanda tangan + meterai.
+  const NAME_OFFSET = 150;
+  ensureSpace(doc, NAME_OFFSET + 60);
   const { left, width } = contentBox(doc);
   const gap = 30;
   const colWidth = (width - gap) / 2;
@@ -505,14 +575,14 @@ function signatureBlocks(doc, { client, vendor }, issueDate) {
       width: colWidth,
       align: "center",
     });
-    doc.text(String(block.party.name || "-").toUpperCase(), block.x, y + 95, {
+    doc.text(String(block.party.name || "-").toUpperCase(), block.x, y + NAME_OFFSET, {
       width: colWidth,
       align: "center",
       underline: true,
     });
   }
   doc.x = left;
-  doc.y = y + 140;
+  doc.y = y + NAME_OFFSET + 34;
 }
 
 /* ------------------------------------------------------------------ */
@@ -526,6 +596,18 @@ function renderSpkClientPdf(contract) {
     );
   }
 
+  return (async () => {
+    // Rekening bisa berasal dari master rekening bank, jadi diselesaikan
+    // sebelum dokumen mulai digambar.
+    const initialSnapshot = getDocumentSource(contract);
+    const bankData = await resolveBankData(
+      initialSnapshot.bankData ?? contract.bankData,
+    );
+    return buildDocument(contract, bankData);
+  })();
+}
+
+function buildDocument(contract, bankData) {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: "A4",
@@ -577,7 +659,6 @@ function renderSpkClientPdf(contract) {
         "Jadwal SPK CLIENT belum lengkap dan PDF tidak dapat dibuat.",
       );
     }
-    const bankData = snapshot.bankData ?? contract.bankData;
     const notes = snapshot.notes ?? contract.notes;
 
     const projectName = clean(snapshot.projectName || "Pekerjaan Proyek");
@@ -771,18 +852,19 @@ function renderSpkClientPdf(contract) {
     );
 
     /* Pasal 9: selalu satu halaman dengan tanda tangan */
-    ensureSpace(doc, 270);
+    ensureSpace(doc, 350);
     clauseHeading(doc, 9, "Penutup");
     numbered(doc, [
-      "Surat Perjanjian ini dibuat dan ditandatangani bersama oleh *PARA PIHAK* pada hari dan tanggal tersebut.",
+      "Surat Perjanjian ini dibuat dan ditandatangani bersama oleh **PARA PIHAK** pada hari dan tanggal tersebut.",
       "Surat Perjanjian ini dibuat dalam rangkap 2 (dua), masing-masing diberi materai secukupnya dan mempunyai kekuatan hukum yang sama.",
     ]);
 
     doc.y += 12;
     signatureBlocks(doc, { client, vendor }, issueDate);
 
-    /* Footer + watermark di semua halaman */
+    /* Watermark + kotak paraf di semua halaman (footer teks dihapus) */
     const range = doc.bufferedPageRange();
+    const lastIndex = range.start + range.count - 1;
     for (
       let index = range.start;
       index < range.start + range.count;
@@ -790,21 +872,10 @@ function renderSpkClientPdf(contract) {
     ) {
       doc.switchToPage(index);
       if (contract.status === "DRAFT") drawDraftWatermark(doc);
-      // Footer ada di area margin bawah: matikan margin sementara supaya
-      // pdfkit tidak menambah halaman baru.
-      const savedBottom = doc.page.margins.bottom;
-      doc.page.margins.bottom = 0;
-      doc
-        .font(SERIF.normal)
-        .fontSize(9)
-        .fillColor("#666666")
-        .text(
-          `SPK Client • ${number} • Halaman ${index + 1} dari ${range.count}`,
-          left,
-          doc.page.height - 38,
-          { width, align: "center", lineBreak: false },
-        );
-      doc.page.margins.bottom = savedBottom;
+      // Halaman terakhir memakai blok tanda tangan penuh, jadi tanpa paraf.
+      if (index !== lastIndex) {
+        drawParafBoxes(doc);
+      }
     }
 
     doc.end();
@@ -816,4 +887,5 @@ module.exports = {
   safeSpkPdfFilename,
   rupiah,
   dateId,
+  parafBoxGeometry,
 };

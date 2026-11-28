@@ -99,10 +99,12 @@ function buildSpkParties(type, data = {}) {
 
   if (type === 'CLIENT') {
     const firstParty = normalizeParty(data.firstParty);
+    // Nama & alamat client boleh diedit di form; project hanya jadi nilai
+    // default saat field dikosongkan.
     const secondParty = normalizeParty({
       ...data.secondParty,
-      name: project.client?.name || '',
-      address: project.location || '',
+      name: String(data.secondParty?.name || '').trim() || project.client?.name || '',
+      address: String(data.secondParty?.address || '').trim() || project.location || '',
     }, {
       position: 'Client / Pemberi Tugas',
     });

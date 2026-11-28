@@ -1590,6 +1590,142 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     }
   };
 
+  // ===== Panah urut ↑↓ (grup, baris/header, dan anak) =====
+  // Semua baris BV dalam satu daftar datar: induk + anak-anaknya.
+  const allBvRows = [];
+  (bvItems || []).forEach((root) => {
+    allBvRows.push(root);
+    (root.children || []).forEach((child) => allBvRows.push(child));
+  });
+
+  const compareBvOrder = (a, b) => (
+    (Number(a.order) || 0) - (Number(b.order) || 0)
+    || String(a.createdAt || '').localeCompare(String(b.createdAt || ''))
+    || String(a.id).localeCompare(String(b.id))
+  );
+
+  // Posisi tiap baris di antara saudara sekandung (grup + induk sama).
+  const rowNavMap = new Map();
+  {
+    const buckets = new Map();
+    allBvRows.forEach((row) => {
+      const key = `${row.groupId || ''}|${row.parentBvItemId || ''}`;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(row);
+    });
+    buckets.forEach((list) => {
+      const sorted = [...list].sort(compareBvOrder);
+      sorted.forEach((row, index) => rowNavMap.set(row.id, { index, count: sorted.length }));
+    });
+  }
+
+  const siblingRowsOf = (item) => allBvRows
+    .filter((row) => (row.groupId || null) === (item.groupId || null)
+      && (row.parentBvItemId || null) === (item.parentBvItemId || null))
+    .sort(compareBvOrder);
+
+  // Simpan urutan satu kelompok saudara: order dinomori ulang 0..n-1.
+  const persistSiblingOrder = async (rows) => {
+    try {
+      await reorderItems(rows.map((row, index) => ({ id: row.id, order: index })));
+      toast.success('Urutan tersimpan.');
+      refresh();
+    } catch (err) {
+      toast.error(err.message || 'Gagal menyimpan urutan.');
+      refresh();
+    }
+  };
+
+  // Geser satu baris satu langkah di antara saudara sekandung.
+  const nudgeRow = async (item, direction) => {
+    if (approvalLocked) return;
+    const siblings = siblingRowsOf(item);
+    const from = siblings.findIndex((row) => row.id === item.id);
+    const to = from + direction;
+    if (from === -1 || to < 0 || to >= siblings.length) return;
+    const next = [...siblings];
+    [next[from], next[to]] = [next[to], next[from]];
+    await persistSiblingOrder(next);
+  };
+
+  // Geser grup level atas satu langkah.
+  const nudgeGroup = async (group, direction) => {
+    if (approvalLocked || group.id === 'none') return;
+    const list = [...(groups || [])].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+    const from = list.findIndex((grp) => grp.id === group.id);
+    const to = from + direction;
+    if (from === -1 || to < 0 || to >= list.length) return;
+    [list[from], list[to]] = [list[to], list[from]];
+    try {
+      await reorderGroups(list.map((grp, index) => ({ id: grp.id, order: index })));
+      toast.success('Urutan grup tersimpan.');
+    } catch (err) {
+      toast.error(err.message || 'Gagal menyimpan urutan grup.');
+    }
+    await fetchGroups();
+  };
+
+  // Geser sub-group di dalam grup induknya.
+  const nudgeSubGroup = async (subGroup, parentGroup, direction) => {
+    if (approvalLocked) return;
+    const list = [...(parentGroup.children || [])]
+      .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+    const from = list.findIndex((grp) => grp.id === subGroup.id);
+    const to = from + direction;
+    if (from === -1 || to < 0 || to >= list.length) return;
+    [list[from], list[to]] = [list[to], list[from]];
+    try {
+      await reorderGroups(list.map((grp, index) => ({ id: grp.id, order: index })));
+      toast.success('Urutan sub-group tersimpan.');
+    } catch (err) {
+      toast.error(err.message || 'Gagal menyimpan urutan sub-group.');
+    }
+    await fetchGroups();
+  };
+
+  // Baris tercentang hanya boleh digeser bila satu grup + satu induk.
+  const checkedBvRows = allBvRows.filter((row) => checkedIds.includes(row.id));
+  const checkedSameParent = checkedBvRows.length > 0 && checkedBvRows.every((row) => (
+    (row.groupId || null) === (checkedBvRows[0].groupId || null)
+    && (row.parentBvItemId || null) === (checkedBvRows[0].parentBvItemId || null)
+  ));
+
+  // Geser semua baris tercentang satu langkah, melewati baris tak tercentang.
+  const nudgeCheckedRows = async (direction) => {
+    if (approvalLocked || checkedBvRows.length === 0 || !checkedSameParent) return;
+    const siblings = siblingRowsOf(checkedBvRows[0]);
+    const selected = new Set(checkedBvRows.map((row) => row.id));
+    const next = [...siblings];
+    if (direction < 0) {
+      for (let i = 1; i < next.length; i += 1) {
+        if (selected.has(next[i].id) && !selected.has(next[i - 1].id)) {
+          [next[i - 1], next[i]] = [next[i], next[i - 1]];
+        }
+      }
+    } else {
+      for (let i = next.length - 2; i >= 0; i -= 1) {
+        if (selected.has(next[i].id) && !selected.has(next[i + 1].id)) {
+          [next[i], next[i + 1]] = [next[i + 1], next[i]];
+        }
+      }
+    }
+    if (next.every((row, index) => row.id === siblings[index].id)) {
+      toast('Sudah di posisi paling ujung.');
+      return;
+    }
+    await persistSiblingOrder(next);
+  };
+
+  const canNudgeChecked = (direction) => {
+    if (!checkedSameParent) return false;
+    const siblings = siblingRowsOf(checkedBvRows[0]);
+    const selected = new Set(checkedBvRows.map((row) => row.id));
+    if (direction < 0) {
+      return siblings.some((row, i) => i > 0 && selected.has(row.id) && !selected.has(siblings[i - 1].id));
+    }
+    return siblings.some((row, i) => i < siblings.length - 1 && selected.has(row.id) && !selected.has(siblings[i + 1].id));
+  };
+
   const handleRowDragStart = (event, item) => {
     if (approvalLocked) {
       event.preventDefault();
@@ -2252,6 +2388,29 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             {/* KOLOM AKSI */}
                         <td>
                           <div className={styles.rowActions} aria-disabled={approvalLocked} style={approvalLocked ? { pointerEvents: 'none', opacity: 0.5 } : undefined}>
+                            {(() => {
+                              const nav = rowNavMap.get(it.id) || { index: 0, count: 1 };
+                              return (
+                                <span className={styles.rowMoveGroup}>
+                                  <button
+                                    type="button"
+                                    className={styles.rowMoveBtn}
+                                    disabled={approvalLocked || nav.index === 0}
+                                    onClick={() => nudgeRow(it, -1)}
+                                    title="Naikkan baris (satu langkah)"
+                                    aria-label="Naikkan baris"
+                                  >↑</button>
+                                  <button
+                                    type="button"
+                                    className={styles.rowMoveBtn}
+                                    disabled={approvalLocked || nav.index >= nav.count - 1}
+                                    onClick={() => nudgeRow(it, 1)}
+                                    title="Turunkan baris (satu langkah)"
+                                    aria-label="Turunkan baris"
+                                  >↓</button>
+                                </span>
+                              );
+                            })()}
                             <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenEditBv(it)} title="Edit">
                               <Pencil size={14} />
                             </button>
@@ -2682,6 +2841,24 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
             <strong>{checkedIds.length}</strong> item terpilih
           </span>
           <div className={styles.bulkActions} aria-disabled={approvalLocked} style={approvalLocked ? { pointerEvents: 'none', opacity: 0.5 } : undefined}>
+            <button
+              type="button"
+              className={styles.btnSubtle}
+              disabled={approvalLocked || !canNudgeChecked(-1)}
+              onClick={() => nudgeCheckedRows(-1)}
+              title={checkedSameParent ? 'Naikkan semua baris terpilih' : 'Pilih baris dalam grup & induk yang sama untuk memindah bersama'}
+            >
+              ↑ Naik
+            </button>
+            <button
+              type="button"
+              className={styles.btnSubtle}
+              disabled={approvalLocked || !canNudgeChecked(1)}
+              onClick={() => nudgeCheckedRows(1)}
+              title={checkedSameParent ? 'Turunkan semua baris terpilih' : 'Pilih baris dalam grup & induk yang sama untuk memindah bersama'}
+            >
+              ↓ Turun
+            </button>
             <button type="button" className={styles.btnSubtle} disabled={approvalLocked} onClick={handleBulkClone} title="Duplikasi item terpilih beserta rinciannya">
               <Copy size={15} /> Duplikasi
             </button>
@@ -2781,6 +2958,32 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                       <span>{g.name}</span>
                     </div>
                     <div className={styles.groupActions} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} aria-disabled={approvalLocked} style={approvalLocked ? { pointerEvents: 'none', opacity: 0.5 } : undefined}>
+                      {(() => {
+                        const orderedGroups = [...(groups || [])]
+                          .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+                        const gIndex = orderedGroups.findIndex((grp) => grp.id === g.id);
+                        const isPseudo = g.id === 'none';
+                        return (
+                          <span className={styles.rowMoveGroup}>
+                            <button
+                              type="button"
+                              className={styles.rowMoveBtn}
+                              disabled={approvalLocked || isPseudo || gIndex <= 0}
+                              onClick={() => nudgeGroup(g, -1)}
+                              title="Naikkan grup"
+                              aria-label="Naikkan grup"
+                            >↑</button>
+                            <button
+                              type="button"
+                              className={styles.rowMoveBtn}
+                              disabled={approvalLocked || isPseudo || gIndex === -1 || gIndex >= orderedGroups.length - 1}
+                              onClick={() => nudgeGroup(g, 1)}
+                              title="Turunkan grup"
+                              aria-label="Turunkan grup"
+                            >↓</button>
+                          </span>
+                        );
+                      })()}
                       <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenAddBv(g.id === 'none' ? null : g.id, null)} title={g.id === 'none' ? 'Tambah Baris (unassigned)' : 'Tambah Baris'}>
                         <Plus size={14} /> Baris
                       </button>
@@ -2824,6 +3027,31 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
                         >
                           <span className={styles.subgroupTitle} title="Tahan & geser untuk memindahkan sub-baris ini ke header lain">{sgIdx + 1}. {sg.name}</span>
                           <div className={styles.groupActions} aria-disabled={approvalLocked} style={approvalLocked ? { pointerEvents: 'none', opacity: 0.5 } : undefined}>
+                            {(() => {
+                              const orderedSubGroups = [...(g.children || [])]
+                                .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+                              const sgPos = orderedSubGroups.findIndex((item) => item.id === sg.id);
+                              return (
+                                <span className={styles.rowMoveGroup}>
+                                  <button
+                                    type="button"
+                                    className={styles.rowMoveBtn}
+                                    disabled={approvalLocked || sgPos <= 0}
+                                    onClick={() => nudgeSubGroup(sg, g, -1)}
+                                    title="Naikkan sub-group"
+                                    aria-label="Naikkan sub-group"
+                                  >↑</button>
+                                  <button
+                                    type="button"
+                                    className={styles.rowMoveBtn}
+                                    disabled={approvalLocked || sgPos === -1 || sgPos >= orderedSubGroups.length - 1}
+                                    onClick={() => nudgeSubGroup(sg, g, 1)}
+                                    title="Turunkan sub-group"
+                                    aria-label="Turunkan sub-group"
+                                  >↓</button>
+                                </span>
+                              );
+                            })()}
                             <button type="button" className={styles.btnSmall} disabled={approvalLocked} onClick={() => handleOpenAddBv(sg.id, null)} title="Tambah Baris">
                               <Plus size={14} /> Baris
                             </button>

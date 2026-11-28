@@ -770,6 +770,39 @@
   flex-wrap: wrap;
 }
 
+/* Panah urut ↑↓ (grup, baris, dan anak) di kolom aksi */
+.rowMoveGroup {
+  display: inline-flex;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+
+.rowMoveBtn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid #4a4231;
+  border-radius: 4px;
+  background: #1e1c18;
+  color: #d4af37;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.rowMoveBtn:hover:not(:disabled) {
+  background: #2a261e;
+  border-color: #d4af37;
+}
+
+.rowMoveBtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 .btnSync {
   color: #e2c044;
   border-color: #806f2f;
