@@ -2645,6 +2645,10 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
                   selectedItemIds.includes(item.id) ? styles["rab-row-selected"] : "",
                   rowHasDraft ? styles["rab-row-draft"] : "",
                   isParent ? styles["rab-parent-row"] : styles["rab-child-row"],
+                  // Hanya baris header/induk (punya anak atau header-only) yang
+                  // menyembunyikan label sumber harga. Baris tunggal tingkat atas
+                  // (tanpa anak) tetap wajib menampilkan label Manual/Komponen.
+                  (hasChildren || item.isHeaderOnly) ? styles["rab-header-row"] : "",
         !item.isByOwner && !item.isStip && Number(item.rapUnitPrice || 0) <= 0 && !hasChildren ? styles["rab-unfilled"] : "",
       ].filter(Boolean).join(" ");
 
