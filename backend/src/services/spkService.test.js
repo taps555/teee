@@ -39,18 +39,28 @@ test('CLIENT requires names and positions for both parties', () => {
   );
 });
 
-test('CLIENT derives second-party identity and address from the selected project', () => {
-  const parties = buildSpkParties('CLIENT', {
+test('CLIENT keeps edited second-party identity and falls back to the project when empty', () => {
+  // Pemilik sistem meminta data client bisa diedit dari form SPK, jadi isian
+  // form menang; data project hanya dipakai bila field dikosongkan.
+  const edited = buildSpkParties('CLIENT', {
     project,
     firstParty,
     secondParty: {
-      name: 'Nama yang tidak boleh dipakai',
+      name: 'Daniel Somanonasa M.',
       position: 'Client / Pemberi Tugas',
-      address: 'Alamat yang tidak boleh dipakai',
+      address: 'Menganti Surabaya',
     },
   });
-  assert.equal(parties.secondParty.name, project.client.name);
-  assert.equal(parties.secondParty.address, project.location);
+  assert.equal(edited.secondParty.name, 'Daniel Somanonasa M.');
+  assert.equal(edited.secondParty.address, 'Menganti Surabaya');
+
+  const fallback = buildSpkParties('CLIENT', {
+    project,
+    firstParty,
+    secondParty: { name: '', position: 'Client / Pemberi Tugas', address: '' },
+  });
+  assert.equal(fallback.secondParty.name, project.client.name);
+  assert.equal(fallback.secondParty.address, project.location);
 });
 
 test('SUBCON preserves the legacy single-party shape', () => {

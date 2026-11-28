@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import ProjectSelector from '../components/ProjectSelector';
 import { useProjects } from '../hooks/useProjects';
 import { spkService } from '../services/spkService';
+import glBankService from '../services/glBankService';
 import {
   buildSpkPartyPayload,
   createClientPartyForm,
@@ -88,6 +89,9 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [notes, setNotes] = useState('');
+  // Rekening pembayaran (Pasal 3) diambil dari MasterRekeningBank.
+  const [bankAccounts, setBankAccounts] = useState([]);
+  const [selectedBankId, setSelectedBankId] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -95,6 +99,37 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
   const [discountInput, setDiscountInput] = useState('');
   const [discountMode, setDiscountMode] = useState('NOMINAL'); // NOMINAL | PERCENT
   const [contractValueInput, setContractValueInput] = useState('');
+
+  // Master rekening bank untuk Pasal 3 (hanya dipakai SPK Client).
+  useEffect(() => {
+    let cancelled = false;
+    glBankService.getRekeningBank({ activeOnly: '1' })
+      .then((res) => {
+        if (cancelled) return;
+        const rows = Array.isArray(res?.data) ? res.data : [];
+        setBankAccounts(rows);
+        setSelectedBankId((current) => current || (rows.find((row) => row.isDefault)?.id || rows[0]?.id || ''));
+      })
+      .catch(() => {
+        if (!cancelled) setBankAccounts([]);
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  const selectedBank = useMemo(
+    () => bankAccounts.find((row) => row.id === selectedBankId) || null,
+    [bankAccounts, selectedBankId],
+  );
+
+  const bankDataPayload = useMemo(() => {
+    if (!selectedBank) return {};
+    return {
+      rekeningId: selectedBank.id,
+      bankName: selectedBank.namaBank || '',
+      accountNumber: selectedBank.nomorRekening || '',
+      accountName: selectedBank.namaRekening || '',
+    };
+  }, [selectedBank]);
 
   const selectedValue = useMemo(() => Math.round((source?.items || [])
     .filter((item) => selectedItemIds.includes(item.id))
@@ -285,6 +320,8 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     setStartDate('');
     setEndDate('');
     setNotes('');
+    const defaultBank = bankAccounts.find((row) => row.isDefault) || bankAccounts[0] || null;
+    setSelectedBankId(defaultBank?.id || '');
   };
 
   const startEdit = (contract) => {
@@ -315,6 +352,14 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     if ((initialType === 'SUBCON' ? 'SUBCON' : 'CLIENT') === 'CLIENT') {
       setClientParties(mapContractPartiesToForm(contract, project));
       setSubconPartyName('');
+      // Rekening tersimpan: cocokkan lewat rekeningId dulu, lalu nomor rekening.
+      const savedBank = contract.bankData || {};
+      const matched = bankAccounts.find((row) => row.id === savedBank.rekeningId)
+        || bankAccounts.find((row) => savedBank.accountNumber && row.nomorRekening === savedBank.accountNumber)
+        || bankAccounts.find((row) => row.isDefault)
+        || bankAccounts[0]
+        || null;
+      setSelectedBankId(matched?.id || '');
     } else {
       const mapped = mapSubconPartiesToForm(contract, project);
       setSubconParties(mapped);
@@ -363,6 +408,7 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
         startDate: startDate || null,
         endDate: endDate || null,
         notes,
+        ...(type === 'CLIENT' ? { bankData: bankDataPayload } : {}),
       };
       if (editingId) {
         await spkService.updateDraft(editingId, payload);
@@ -628,8 +674,9 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                         <div className="spk-party-heading"><strong>Pihak pertama</strong><span>Perusahaan / internal</span></div>
                         <div className="spk-field-grid">
                           <label className="spk-field"><span>Nama perwakilan</span><input className="spk-input" value={clientParties.firstParty.name} onChange={(event) => updateClientParty('firstParty', 'name', event.target.value)} placeholder="Nama perwakilan internal" /></label>
+                          <label className="spk-field"><span>NIK</span><input className="spk-input" value={clientParties.firstParty.nik || ''} onChange={(event) => updateClientParty('firstParty', 'nik', event.target.value)} placeholder="Opsional" /></label>
                           <label className="spk-field"><span>Jabatan</span><input className="spk-input" value={clientParties.firstParty.position} onChange={(event) => updateClientParty('firstParty', 'position', event.target.value)} placeholder="Contoh: Direktur" /></label>
-                          <label className="spk-field full"><span>Perusahaan</span><input className="spk-input" value={clientParties.firstParty.companyName} onChange={(event) => updateClientParty('firstParty', 'companyName', event.target.value)} /></label>
+                          <label className="spk-field"><span>Perusahaan</span><input className="spk-input" value={clientParties.firstParty.companyName} onChange={(event) => updateClientParty('firstParty', 'companyName', event.target.value)} /></label>
                           <label className="spk-field full"><span>Alamat perusahaan</span><textarea className="spk-input" value={clientParties.firstParty.address} onChange={(event) => updateClientParty('firstParty', 'address', event.target.value)} /></label>
                         </div>
                       </div>
@@ -637,9 +684,35 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                         <div className="spk-party-heading"><strong>Pihak kedua</strong><span>Client / pemberi tugas</span></div>
                         <div className="spk-field-grid">
                           <label className="spk-field"><span>Nama client</span><input className="spk-input" value={clientParties.secondParty.name} onChange={(event) => updateClientParty('secondParty', 'name', event.target.value)} placeholder="Otomatis dari client project" /></label>
-                          <label className="spk-field"><span>Jabatan</span><input className="spk-input" value={clientParties.secondParty.position} onChange={(event) => updateClientParty('secondParty', 'position', event.target.value)} /></label>
-                          <div className="spk-field full"><span>Alamat project · otomatis</span><div className="spk-input spk-readonly">{clientParties.secondParty.address || 'Alamat project belum tersedia'}</div></div>
+                          <label className="spk-field"><span>NIK</span><input className="spk-input" value={clientParties.secondParty.nik || ''} onChange={(event) => updateClientParty('secondParty', 'nik', event.target.value)} placeholder="Opsional" /></label>
+                          <label className="spk-field"><span>Jabatan</span><input className="spk-input" value={clientParties.secondParty.position} onChange={(event) => updateClientParty('secondParty', 'position', event.target.value)} placeholder="Client / Pemberi Tugas" /></label>
+                          <label className="spk-field"><span>Perusahaan</span><input className="spk-input" value={clientParties.secondParty.companyName || ''} onChange={(event) => updateClientParty('secondParty', 'companyName', event.target.value)} placeholder="Isi - bila perorangan" /></label>
+                          <label className="spk-field full"><span>Alamat</span><textarea className="spk-input" value={clientParties.secondParty.address} onChange={(event) => updateClientParty('secondParty', 'address', event.target.value)} placeholder="Otomatis dari lokasi project" /></label>
                           <div className="spk-field full"><div className="spk-notice">PDF menyiapkan area tanda tangan kosong untuk kedua pihak.</div></div>
+                        </div>
+                      </div>
+                      <div className="spk-party-card">
+                        <div className="spk-party-heading"><strong>Rekening pembayaran</strong><span>Pasal 3 · master rekening bank</span></div>
+                        <div className="spk-field-grid">
+                          <label className="spk-field full">
+                            <span>Rekening PIHAK KEDUA</span>
+                            <select className="spk-input" value={selectedBankId} onChange={(event) => setSelectedBankId(event.target.value)}>
+                              <option value="">— Belum dipilih —</option>
+                              {bankAccounts.map((row) => (
+                                <option key={row.id} value={row.id}>
+                                  {[row.namaBank, row.nomorRekening, row.namaRekening ? `(${row.namaRekening})` : ''].filter(Boolean).join(' ')}
+                                  {row.isDefault ? ' · default' : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <div className="spk-field full">
+                            <div className="spk-notice">
+                              {selectedBank
+                                ? `Tercetak miring di Pasal 3: ${[selectedBank.namaBank, selectedBank.nomorRekening, selectedBank.namaRekening ? `(${selectedBank.namaRekening})` : ''].filter(Boolean).join(' ')}`
+                                : 'Belum ada rekening aktif di Master Rekening Bank. Pasal 3 akan mencetak keterangan bahwa rekening belum diatur.'}
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>
