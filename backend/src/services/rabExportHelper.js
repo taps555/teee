@@ -5,6 +5,7 @@ const { toRoman } = require("./romanNumeral");
 const path = require("path");
 const prisma = require("../lib/prisma");
 const { buildWorkCategoryItemWhere } = require("./bvCalculationService");
+const { terbilangRupiah } = require("../lib/terbilang");
 
 
 function fmt(cell) {
@@ -807,10 +808,9 @@ function addRekapLogo(ws) {
     filename: logoPath,
     extension: "png",
   });
-  // Template: logo di tengah area C1:G8. Sesuaikan ext bila logo terlihat
-  // terlalu besar/kecil.
+  // Template: logo di kiri-atas area header (kolom A), bukan di tengah.
   ws.addImage(imageId, {
-    tl: { col: 3.1, row: 2.4 },
+    tl: { col: 0.25, row: 1.4 },
     ext: { width: 165, height: 57 },
   });
 }
@@ -884,8 +884,11 @@ async function buildRekapSheet(ws, projectId, project, options = {}) {
   const FIRST = 19;
   const totalRow = FIRST + rows.length;
   const roundedRow = totalRow + 2;
-  const frameBottom = roundedRow + 3;
-  const signStart = roundedRow + 5;
+  // Baris "Terbilang" tepat di bawah DIBULATKAN, selebar kolom URAIAN (B..I)
+  // mengikuti template PDF pelanggan.
+  const terbilangRow = roundedRow + 1;
+  const frameBottom = terbilangRow;
+  const signStart = frameBottom + 4;
   const signEnd = signStart + 10;
 
   // ---- Frame luar A1:J{frameBottom} ----
@@ -916,6 +919,8 @@ async function buildRekapSheet(ws, projectId, project, options = {}) {
   }
   ws.getRow(TITLE).height = 20;
   ws.getRow(TITLE + 1).height = 19;
+  // Garis pemisah tipis di bawah area logo (mengikuti template PDF).
+  for (let c = 1; c <= LAST; c += 1) setBorder(TITLE - 1, c, { bottom: thin });
 
   // ---- Info proyek ----
   const info = [
@@ -1010,8 +1015,8 @@ async function buildRekapSheet(ws, projectId, project, options = {}) {
     result: Math.round(grandTotal * 100) / 100,
   };
   totalCell.numFmt = REKAP_RP_FMT;
-  font(totalLabel, 11);
-  font(totalCell, 11);
+  font(totalLabel, 11, { bold: true });
+  font(totalCell, 11, { bold: true });
   totalLabel.alignment = { horizontal: "right" };
   for (let c = 2; c <= LAST; c += 1) setBorder(totalRow, c, { top: thin });
   setBorder(totalRow, LAST, { left: thin });
@@ -1036,9 +1041,17 @@ async function buildRekapSheet(ws, projectId, project, options = {}) {
   }
   setBorder(roundedRow, 9, { right: thin });
   setBorder(roundedRow, LAST, { left: thin });
-  for (let c = 1; c <= LAST; c += 1)
-    setBorder(roundedRow + 1, c, { top: thin });
-  setBorder(roundedRow + 1, LAST, { left: thin });
+
+  // ---- TERBILANG (selebar kolom URAIAN, di bawah DIBULATKAN) ----
+  ws.mergeCells(terbilangRow, 2, terbilangRow, 9);
+  const terbilangCell = ws.getCell(terbilangRow, 2);
+  terbilangCell.value = `Terbilang : ${terbilangRupiah(rounded)}`;
+  font(terbilangCell, 11, { bold: true });
+  terbilangCell.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
+  setBorder(terbilangRow, 1, { right: thin });
+  setBorder(terbilangRow, 9, { right: thin });
+  setBorder(terbilangRow, LAST, { left: thin });
+  ws.getRow(terbilangRow).height = 24;
 
   // ---- Blok tanda tangan (kolom I, center, di luar frame) ----
   const company = process.env.RAB_COMPANY_NAME || "CV. BINA RENCANA PERKASA";
