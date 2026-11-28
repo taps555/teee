@@ -902,27 +902,43 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     try {
       // HSPK GLOBAL: master dicari lintas semua kategori — sama seperti
       // penarikan HSPK. Yang tetap difilter: grade & periode.
-      // Section baris menentukan tipe master: baris ALAT hanya mencari master
-      // ALAT, supaya tidak mungkin salah pilih entri bertipe lain.
+      // Pemilik sistem minta pencarian tetap menampilkan BAHAN/ALAT/UPAH
+      // sekaligus (tidak difilter per jenis); pencegahan salah pilih dilakukan
+      // lewat peringatan di baris + penjagaan saat simpan.
       const item = editModal.item || {};
-      const targetSection = editModal.components?.[targetIdx]?.section;
-      const searchType = ["BAHAN", "UPAH", "ALAT"].includes(targetSection) ? targetSection : "BAHAN";
       const itemWorkCategoryId = item.workCategoryId || activeWorkCategoryId;
       const categoryConfig = itemWorkCategoryId
         ? (project?.workCategories || []).find((entry) => entry.workCategoryId === itemWorkCategoryId)
         : null;
       const period = project?.hspkPeriod;
       const grade = item.grade || categoryConfig?.grade || project?.grade || "";
-      const scope = new URLSearchParams({ q: query.trim(), type: searchType });
+      const scope = new URLSearchParams({ q: query.trim() });
       if (grade) scope.set("grade", grade);
       if (period) scope.set("period", period);
       const queryString = scope.toString();
-      const rb = await fetch(`${API_BASE}/price-items?${queryString}`, {
-        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-      });
-      const db = rb.ok ? await rb.json() : { data: [] };
+      const [rb, ra, ru] = await Promise.all([
+        fetch(`${API_BASE}/price-items?type=BAHAN&${queryString}`, {
+          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+        }),
+        fetch(`${API_BASE}/price-items?type=ALAT&${queryString}`, {
+          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+        }),
+        fetch(`${API_BASE}/price-items?type=UPAH&${queryString}`, {
+          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+        }),
+      ]);
+      const [db, da, du] = await Promise.all([
+        rb.ok ? rb.json() : { data: [] },
+        ra.ok ? ra.json() : { data: [] },
+        ru.ok ? ru.json() : { data: [] },
+      ]);
       const toItems = (response) => Array.isArray(response) ? response : (Array.isArray(response?.data) ? response.data : []);
-      setEditModal((prev) => ({ ...prev, bahanResults: toItems(db).slice(0, 30) }));
+      const merged = [
+        ...toItems(db),
+        ...toItems(da),
+        ...toItems(du),
+      ];
+      setEditModal((prev) => ({ ...prev, bahanResults: merged.slice(0, 30) }));
     } catch {
       setEditModal((prev) => ({ ...prev, bahanResults: [] }));
     }
@@ -2195,7 +2211,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                           <input
                             className={styles["rab-form-input"]}
                             style={{ marginTop: 0 }}
-                            placeholder="cari bahan/alat/jasa sesuai jenis baris..."
+                            placeholder="ketik min. 2 huruf untuk cari..."
                             value={c.name}
                             onChange={(e) => {
                               setComponentField(idx, "name", e.target.value);
