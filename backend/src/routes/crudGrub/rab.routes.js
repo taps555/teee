@@ -12,6 +12,7 @@ const { recordChange, recordDelete, recordBulkDelete, collectRabSubtreeIds } = r
 const { assertProjectEditable } = require("../../services/bvRabApprovalService");
 const { resolveOhBreakdown, calculateRabOh, normalizeOhDefinitions, alignOhComponents, DEFAULT_OH_DEFINITIONS } = require("../../services/rabOhService");
 const { findMasterMatch, propagatePriceToActiveRab } = require("../../services/priceItemPropagationService");
+const { normalizeRabOrderScopes } = require("../../services/rabOrderService");
 
 const redactSellingResponse = (req, res, next) => {
   if (req.user?.role === "OWNER") return next();
@@ -144,7 +145,28 @@ router.get("/rab-items/:id/components", verifyToken, async (req, res) => {
   }
 });
 
-/** PUT /rab-items/:id — edit item RAB (volume, harga custom, dll), isolated dari master */
+/**
+ * POST /projects/:projectId/rab-items/normalize-order
+ * Rapikan `order` tiap scope RAB jadi 0..n-1 (mengikuti urutan yang tampil).
+ * Dipakai untuk membersihkan data lama yang urutannya kembar/negatif.
+ */
+router.post(
+  "/projects/:projectId/rab-items/normalize-order",
+  verifyToken,
+  authorizeRoles("OWNER", "ADMIN", "PERENCANA"),
+  async (req, res) => {
+    try {
+      const { projectId } = req.params;
+      const result = await normalizeRabOrderScopes(prisma, projectId);
+      res.json({ message: "Urutan baris RAB dirapikan.", ...result });
+    } catch (error) {
+      console.error("Error Normalize Rab Order:", error);
+      res.status(500).json({ error: error.message || "Gagal merapikan urutan RAB." });
+    }
+  },
+);
+
+/** PUT /rab-items/:id — edit item RAB (volume, harga custom, dll) isolated dari master */
 router.put("/rab-items/:id", async (req, res, next) => {
   try {
     const { id } = req.params;
