@@ -33,6 +33,7 @@
   padding: 24px 30px;
   background: linear-gradient(180deg, #1a1a1a 0%, #111111 100%);
   border-bottom: 1px solid rgba(212, 175, 55, 0.3);
+  flex-shrink: 0;
 }
 
 .modalTitle {
@@ -69,6 +70,8 @@
 
 .modalBody {
   padding: 30px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -304,6 +307,7 @@
   padding: 24px 30px;
   background: linear-gradient(0deg, #111111 0%, #1a1a1a 100%);
   border-top: 1px solid rgba(212, 175, 55, 0.2);
+  flex-shrink: 0;
 }
 
 .saveBtn {

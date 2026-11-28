@@ -136,7 +136,7 @@ const POJasaModal = ({ selectedItems, projectId, onClose, onSuccess }) => {
 
   return (
     <div className={styles.modalOverlay}>
-      <div className={styles.modalContainer} style={{ maxWidth: '1000px' }}>
+      <div className={styles.modalContent} style={{ maxWidth: '1000px' }}>
         <div className={styles.modalHeader}>
           <div className="flex items-center gap-2">
             <h2 className={styles.modalTitle}>BUAT PO JASA</h2>
