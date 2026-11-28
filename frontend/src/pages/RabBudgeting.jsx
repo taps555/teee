@@ -2645,7 +2645,9 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
         </td>
         <td>
           <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "6px" }}>
-            {!hasChildren && <span className={[styles["rab-src"], styles[source.key]].join(" ")}>{source.label}</span>}
+            {(!hasChildren || (item.componentCount || 0) > 0 || (Array.isArray(item.components) && item.components.length > 0)) && (
+              <span className={[styles["rab-src"], styles[source.key]].join(" ")}>{source.label}</span>
+            )}
             {item.workCategory?.code && item.workCategory?.code !== 'GENERAL' && (
               <span className={styles["rab-group-discipline"]} style={{ background: DISCIPLINE_BADGE[item.workCategory?.code] || "#666", color: "#fff" }}>
                 {item.workCategory.code}

@@ -656,7 +656,9 @@
   text-transform: uppercase;
 }
 .rab-parent-row .rab-item-num { color: var(--rab-gold); font-weight: 800; font-size: 13px; }
-.rab-parent-row .rab-src { display: none; }
+/* Label sumber harga disembunyikan di baris induk, KECUALI baris itu punya
+   rincian komponen — kalau punya komponen, label "Komponen" wajib tampil. */
+.rab-parent-row .rab-src:not(.komp) { display: none; }
 .rab-parent-row .rab-dash { display: none; }
 .rab-parent-row .rab-mono { color: var(--rab-gold-bright); font-weight: 800; }
 
