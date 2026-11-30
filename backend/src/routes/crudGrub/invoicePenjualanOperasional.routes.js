@@ -181,6 +181,28 @@ function streamSalesInvoicePdf(res, {
 
   drawHeader();
 
+  const safeItems = Array.isArray(lineItems) && lineItems.length > 0
+    ? lineItems
+    : [{
+        label: referenceLabel || "Tagihan Invoice",
+        subLabel: "",
+        nominalTagihan: num(jumlahTagihan),
+        jumlahDibayar: num(jumlahDibayar),
+        sisa: num(sisaTagihan),
+        isCurrent: true,
+      }];
+
+  const sumNominal = safeItems.reduce((acc, it) => acc + num(it.nominalTagihan), 0);
+  const sumPaid = safeItems.reduce((acc, it) => acc + num(it.jumlahDibayar), 0);
+  const sumSisa = safeItems.reduce((acc, it) => acc + num(it.sisa), 0);
+
+  const accumulatedStatus =
+    sumNominal > 0 && sumSisa <= 0
+      ? "PAID"
+      : sumPaid > 0
+        ? "PARTIAL"
+        : "UNPAID";
+
   let y = 118;
 
   // Kartu informasi Klien & Status Bayar (tanpa Status Approval, Rekening, Tipe Rekening)
@@ -213,14 +235,14 @@ function streamSalesInvoicePdf(res, {
   drawInfoRow("Project", projText, false);
   drawInfoRow("Referensi", refText, false);
 
-  const statusText = formatStatusBayarId(statusBayar);
+  const statusText = formatStatusBayarId(accumulatedStatus);
   const statusColor =
-    statusBayar === "PAID" ? "#059669" : statusBayar === "PARTIAL" ? "#D97706" : "#DC2626";
+    accumulatedStatus === "PAID" ? "#059669" : accumulatedStatus === "PARTIAL" ? "#D97706" : "#DC2626";
 
   doc.font("Helvetica").fontSize(8.5).fillColor("#6B7280").text("STATUS PEMBAYARAN", rightBoxX + 12, y + 12, { width: rightBoxW - 24 });
   doc.font("Helvetica-Bold").fontSize(13).fillColor(statusColor).text(statusText.toUpperCase(), rightBoxX + 12, y + 26, { width: rightBoxW - 24 });
-  doc.font("Helvetica").fontSize(8.5).fillColor("#6B7280").text("Dibayar (Invoice Ini)", rightBoxX + 12, y + 48, { width: rightBoxW - 24 });
-  doc.font("Helvetica-Bold").fontSize(11).fillColor("#111827").text(fmtRp(jumlahDibayar), rightBoxX + 12, y + 60, { width: rightBoxW - 24 });
+  doc.font("Helvetica").fontSize(8.5).fillColor("#6B7280").text("Total Dibayar (Proyek)", rightBoxX + 12, y + 48, { width: rightBoxW - 24 });
+  doc.font("Helvetica-Bold").fontSize(11).fillColor("#111827").text(fmtRp(sumPaid), rightBoxX + 12, y + 60, { width: rightBoxW - 24 });
 
   y += infoBoxH + 18;
 
@@ -253,21 +275,6 @@ function streamSalesInvoicePdf(res, {
 
   y = drawTableHeader(y);
 
-  const safeItems = Array.isArray(lineItems) && lineItems.length > 0
-    ? lineItems
-    : [{
-        label: referenceLabel || "Tagihan Invoice",
-        subLabel: "",
-        nominalTagihan: num(jumlahTagihan),
-        jumlahDibayar: num(jumlahDibayar),
-        sisa: num(sisaTagihan),
-        isCurrent: true,
-      }];
-
-  let sumNominal = 0;
-  let sumPaid = 0;
-  let sumSisa = 0;
-
   safeItems.forEach((item, idx) => {
     const titleStr = `${item.label || "-"}${item.isCurrent ? "  [Tagihan Ini]" : ""}`;
     const subStr = item.subLabel ? String(item.subLabel) : "";
@@ -296,10 +303,6 @@ function streamSalesInvoicePdf(res, {
     const paidVal = num(item.jumlahDibayar);
     const sisaVal = num(item.sisa);
 
-    sumNominal += nomVal;
-    sumPaid += paidVal;
-    sumSisa += sisaVal;
-
     doc.font("Helvetica").fontSize(9).fillColor("#111827").text(fmtRp(nomVal), xNom + 4, y + 7, { width: colNomW - 8, align: "right" });
     doc.font("Helvetica-Bold").fontSize(9).fillColor("#059669").text(fmtRp(paidVal), xPaid + 4, y + 7, { width: colPaidW - 8, align: "right" });
     doc.font("Helvetica-Bold").fontSize(9).fillColor(sisaVal > 0 ? "#D97706" : "#059669").text(fmtRp(sisaVal), xSisa + 4, y + 7, { width: colSisaW - 10, align: "right" });
@@ -321,7 +324,7 @@ function streamSalesInvoicePdf(res, {
   doc.fillColor(sumSisa > 0 ? "#B45309" : "#059669").text(fmtRp(sumSisa), xSisa + 4, y + 8, { width: colSisaW - 10, align: "right" });
   y += 40;
 
-  // Ringkasan Invoice Ini (kanan) & Keterangan (kiri)
+  // Ringkasan Proyek (kanan) & Keterangan (kiri)
   const ketText = String(keterangan || "-");
   const ketH = Math.max(66, doc.font("Helvetica").fontSize(9).heightOfString(ketText, { width: 230 }) + 34);
   const summaryH = 92;
@@ -337,20 +340,20 @@ function streamSalesInvoicePdf(res, {
   doc.roundedRect(marginX, y + 16, 250, bottomBlockH - 16, 6).fillAndStroke("#F9FAFB", "#E5E7EB");
   doc.font("Helvetica").fontSize(9).fillColor("#374151").text(ketText, marginX + 10, y + 24, { width: 230, lineGap: 2 });
 
-  // Kanan: Ringkasan Invoice Ini
+  // Kanan: Ringkasan Akumulasi Proyek
   const sumBoxX = marginX + 265;
   const sumBoxW = contentW - 265; // 250
   doc.roundedRect(sumBoxX, y, sumBoxW, bottomBlockH, 8).fillAndStroke("#FFFBEB", "#FDE68A");
-  doc.font("Helvetica-Bold").fontSize(9.5).fillColor("#111827").text("Ringkasan Invoice Ini", sumBoxX + 12, y + 10);
+  doc.font("Helvetica-Bold").fontSize(9.5).fillColor("#111827").text("Ringkasan Tagihan Proyek", sumBoxX + 12, y + 10);
 
   const drawSumLine = (lbl, val, yPos, bold = false, color = "#111827") => {
     doc.font("Helvetica").fontSize(9).fillColor("#6B7280").text(lbl, sumBoxX + 12, yPos, { width: 110 });
     doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(bold ? 10.5 : 9.5).fillColor(color).text(fmtRp(val), sumBoxX + 120, yPos, { width: sumBoxW - 132, align: "right" });
   };
 
-  drawSumLine("Tagihan Invoice", jumlahTagihan, y + 32);
-  drawSumLine("Jumlah Dibayar", jumlahDibayar, y + 50, true, "#059669");
-  drawSumLine("Sisa Tagihan", sisaTagihan, y + 68, true, num(sisaTagihan) > 0 ? "#B45309" : "#059669");
+  drawSumLine("Tagihan Invoice", sumNominal, y + 32);
+  drawSumLine("Jumlah Dibayar", sumPaid, y + 50, true, "#059669");
+  drawSumLine("Sisa Tagihan", sumSisa, y + 68, true, sumSisa > 0 ? "#B45309" : "#059669");
 
   doc.font("Helvetica").fontSize(8.5).fillColor("#9CA3AF").text(
     "Dokumen ini dihasilkan secara otomatis oleh sistem PT Dives Jaya Perkasa dan sah sebagai bukti penagihan.",
@@ -1089,7 +1092,23 @@ router.get("/invoice-penjualan/klien/:id/print-pdf", async (req, res) => {
     });
     if (!row) return res.status(404).json({ error: "Invoice penjualan klien tidak ditemukan." });
 
-    const terms = Array.isArray(row.spkContract?.terms) ? row.spkContract.terms : [];
+    const projectContracts = await prisma.spkContract.findMany({
+      where: {
+        projectId: row.projectId,
+        type: "CLIENT",
+        status: { not: "DIBATALKAN" },
+      },
+      include: { terms: { orderBy: { order: "asc" } } },
+      orderBy: [{ createdAt: "asc" }],
+    });
+    const terms =
+      projectContracts.length > 0
+        ? projectContracts.flatMap((c) =>
+            (c.terms || []).map((t) => ({ ...t, spkNumber: c.spkNumber || null }))
+          )
+        : Array.isArray(row.spkContract?.terms)
+          ? row.spkContract.terms
+          : [];
     const termIds = terms.map((t) => t.id);
     const paidAgg =
       termIds.length > 0
@@ -1109,6 +1128,7 @@ router.get("/invoice-penjualan/klien/:id/print-pdf", async (req, res) => {
       const terbayar = paidMap.get(t.id) || 0;
       const sisa = Math.max(0, nominalTagihan - terbayar);
       const subParts = [
+        projectContracts.length > 1 && t.spkNumber ? `SPK: ${t.spkNumber}` : null,
         t.percent ? `${num(t.percent)}%` : null,
         t.milestone || t.dueDescription || null,
       ].filter(Boolean);

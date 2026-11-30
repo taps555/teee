@@ -947,33 +947,52 @@ router.put(
         include: { supplier: true, jasa: true },
       });
 
-      // Jika pembayaran cash/transfer, langsung buat Pembayaran Supplier
+      // Otomatis buat draft Pembayaran Supplier untuk PO yang sudah disetujui
       let pembayaran = null;
       try {
-        if (po.kategoriPO === "MATERIAL" || po.kategoriPO === "JASA") {
-          const created = await prisma.pembayaranSupplier.create({
-            data: {
-              supplierId: po.supplierId,
-              jasaId: po.jasaId,
-              poId: po.id,
-              tanggal: new Date(),
-              totalTagihan: po.grandTotal || po.subTotal || 0,
-              jumlahBayar: 0,
-              metodeBayar: /cash/i.test(po.caraPembayaran || "") ? "CASH" : "TRANSFER",
-              keterangan: `Pembayaran otomatis PO ${po.poNumber || po.id}`,
-              status: "BELUM_BAYAR",
-            },
+        if (po.kategoriPO === "MATERIAL" || po.kategoriPO === "JASA" || po.kategoriPO === "HABIS_PAKAI") {
+          const sudahAda = await prisma.pembayaranSupplier.findFirst({
+            where: { poId: po.id },
           });
+          if (!sudahAda) {
+            const totalTagihan = Number(po.grandTotal || po.subTotal || 0);
+            const cara = String(po.caraPembayaran || "").toLowerCase();
+            let metodeDefault = "TRANSFER";
+            if (cara.includes("cash")) metodeDefault = "CASH";
+            else if (cara.includes("cek")) metodeDefault = "CEK";
+            else if (cara.includes("giro")) metodeDefault = "GIRO";
+            else if (cara.includes("tempo") || cara.includes("cicil") || cara.includes("termin") || cara.includes("kredit")) {
+              metodeDefault = "TEMPO";
+            }
 
-          const noPembayaran = await buildNoPembayaran({
-            pembayaranId: created.id,
-            tanggal: created.tanggal,
-          });
+            const created = await prisma.pembayaranSupplier.create({
+              data: {
+                supplierId: po.supplierId,
+                jasaId: po.jasaId,
+                poId: po.id,
+                tanggal: new Date(),
+                totalTagihan,
+                jumlahBayar: 0,
+                totalTerbayar: 0,
+                sisaBayar: totalTagihan,
+                metodeBayar: metodeDefault,
+                keterangan: `Pembayaran otomatis PO ${po.poNumber || po.id}`,
+                status: "BELUM_BAYAR",
+              },
+            });
 
-          pembayaran = await prisma.pembayaranSupplier.update({
-            where: { id: created.id },
-            data: { noPembayaran },
-          });
+            const noPembayaran = await buildNoPembayaran({
+              pembayaranId: created.id,
+              tanggal: created.tanggal,
+            });
+
+            pembayaran = await prisma.pembayaranSupplier.update({
+              where: { id: created.id },
+              data: { noPembayaran },
+            });
+          } else {
+            pembayaran = sudahAda;
+          }
         }
       } catch (e) {
         console.error("Gagal membuat Pembayaran Supplier otomatis:", e);
