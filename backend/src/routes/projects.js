@@ -179,6 +179,16 @@ router.post(
       include: { client: true, workCategories: { include: { workCategory: true } } },
     });
 
+    // Default akses: semua user langsung menjadi anggota project baru, supaya
+    // tidak ada yang "tidak masuk project" saat project dibuat.
+    const allUsers = await prisma.user.findMany({ select: { id: true } });
+    if (allUsers.length > 0) {
+      await prisma.projectMember.createMany({
+        data: allUsers.map((user) => ({ projectId: project.id, userId: user.id })),
+        skipDuplicates: true,
+      });
+    }
+
     res.status(201).json(project);
   } catch (err) {
     next(err);

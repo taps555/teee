@@ -130,8 +130,9 @@ const nextBreakdownKey = () => `bd-${++breakdownKeySeq}`;
 const createBreakdownRow = (overrides = {}) => ({
   _key: nextBreakdownKey(),
   keterangan: '',
-  panjang: '', isPChecked: true,
-  lebar: '', isLChecked: true,
+  // Ceklis dimensi default mati; pengguna menyalakan sendiri yang dipakai.
+  panjang: '', isPChecked: false,
+  lebar: '', isLChecked: false,
   tinggi: '', isTChecked: false,
   luas: '', isLuasChecked: false,
   keliling: '', isKelChecked: false,

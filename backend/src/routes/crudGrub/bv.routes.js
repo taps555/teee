@@ -309,11 +309,25 @@ router.post(
 
     const totalVolume = sumBreakdownSubtotals(breakdownRows);
 
+    // Baris baru selalu masuk paling bawah pada scope-nya (project + induk +
+    // grup). Tanpa ini `order` jatuh ke default 0 sehingga baris baru tampil
+    // di posisi kedua, bukan terakhir.
+    const orderAgg = await prisma.bvItem.aggregate({
+      where: {
+        projectId,
+        parentBvItemId: parentBvItemId || null,
+        groupId: finalGroupId || null,
+      },
+      _max: { order: true },
+    });
+    const nextOrder = (orderAgg._max.order ?? -1) + 1;
+
     const bvItem = await prisma.bvItem.create({
       data: {
         projectId,
         groupId: finalGroupId,
         parentBvItemId: parentBvItemId || null,
+        order: nextOrder,
         isHeaderOnly: !!isHeaderOnly,
         sourceJobTypeId: sourceJobTypeId || null,
         name: finalName,
