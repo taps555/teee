@@ -866,7 +866,9 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
                               inputMode="decimal"
                               placeholder={f.label}
                               value={b[f.key]}
-                              disabled={f.checkKey ? !isChecked : false}
+                              /* Nilai boleh diisi walau ceklis mati (mis. panjang
+                                 dicentang, lebar hanya dicatat). Ceklis yang
+                                 menentukan dipakai/tidaknya dimensi dalam volume. */
                               onChange={(e) => {
                                 const val = e.target.value;
                                 setBreakdowns(prev => prev.map((item, idx) => idx === i ? { ...item, [f.key]: val } : item));
