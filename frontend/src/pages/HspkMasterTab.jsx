@@ -28,7 +28,10 @@ const fmtPriceInput = (value) => {
   return Number(digits).toLocaleString('id-ID');
 };
 
-const emptyForm = { name: '', unit: '', price: '', period: String(new Date().getFullYear()), grade: 'A', workCategoryId: '' };
+const emptyForm = { type: 'BAHAN', name: '', unit: '', price: '', period: String(new Date().getFullYear()), grade: 'A', workCategoryId: '' };
+
+// Pilihan tipe master; urutan & label sama dengan tab.
+const TYPE_OPTIONS = TABS.filter((t) => t.id);
 
 export default function HspkMasterTab() {
   const role = currentRole();
@@ -79,10 +82,15 @@ export default function HspkMasterTab() {
     workCategoryService.getAll().then((all) => setCategories((all || []).filter((c) => c.isActive))).catch(() => {});
   }, []);
 
-  const openCreate = () => { setEditId(''); setForm({ ...emptyForm, period: period || String(new Date().getFullYear()) }); setShowForm(true); };
+  const openCreate = () => {
+    setEditId('');
+    setForm({ ...emptyForm, type: TABS.some((t) => t.id === tab) ? tab : 'BAHAN', period: period || String(new Date().getFullYear()) });
+    setShowForm(true);
+  };
   const openEdit = (row) => {
     setEditId(row.id);
     setForm({
+      type: row.type || 'BAHAN',
       name: row.name, unit: row.unit, price: fmtPriceInput(row.price),
       period: String(row.period), grade: row.grade || 'A', workCategoryId: row.workCategoryId || '',
     });
@@ -96,19 +104,31 @@ export default function HspkMasterTab() {
     if (!form.unit.trim()) return toast.error('Satuan wajib diisi.');
     if (!Number.isFinite(price) || price < 0) return toast.error('Harga harus angka >= 0.');
     const payload = {
-      type: tab || 'BAHAN',
+      type: form.type || 'BAHAN',
       name: form.name.trim(), unit: form.unit.trim(), price,
       period: Number(form.period), grade: form.grade || null,
       workCategoryId: form.workCategoryId || null,
     };
+    const originalType = editId ? (rows.find((row) => row.id === editId)?.type || '') : '';
+    const typeChanged = Boolean(originalType) && originalType !== payload.type;
     setSaving(true);
     try {
       if (editId) {
         const res = await priceItemService.update(editId, payload);
         toast.success(res?.message || 'Item master diperbarui.');
+        if (typeChanged) {
+          const realigned = res?.data?.realignedComponents || 0;
+          toast(
+            `Tipe diubah ${originalType} → ${payload.type}.`
+            + (realigned > 0 ? ` ${realigned} komponen HSPK/RAB ikut disesuaikan.` : '')
+            + (tab && tab !== payload.type ? ' Item pindah ke tab lain.' : ''),
+            { icon: 'ℹ️' }
+          );
+        }
       } else {
         const res = await priceItemService.create(payload);
         toast.success(res?.message || 'Item master ditambahkan.');
+        if (tab && tab !== payload.type) toast(`Item disimpan sebagai ${payload.type}, tidak tampil di tab ini.`, { icon: 'ℹ️' });
       }
       setShowForm(false);
       load(pagination.page);
@@ -222,7 +242,16 @@ Item yang masih dipakai komponen HSPK/RAB akan dilewati.`)) return;
         <div className="hspk-modal-overlay" onClick={() => setShowForm(false)}>
           <form className="hspk-modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
             <h3>{editId ? 'Edit item master' : 'Tambah item master'}</h3>
-            <label>Tipe<label className="hspk-master-typetag">{tab || 'BAHAN (All Item)'}</label></label>
+            <label>Tipe
+              <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} required>
+                {TYPE_OPTIONS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+              </select>
+              {editId && form.type !== (rows.find((row) => row.id === editId)?.type || form.type) && (
+                <small className="hspk-master-typehint">
+                  Tipe berubah. Komponen HSPK/RAB yang memakai item ini akan ikut disesuaikan ke {form.type}.
+                </small>
+              )}
+            </label>
             <label>Nama<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
             <label>Satuan<input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} required /></label>
             <label>Harga

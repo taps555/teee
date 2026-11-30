@@ -358,12 +358,25 @@ router.put('/price-items/:id', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES),
     const data = parsePriceItemPayload(req.body);
     const existing = await prisma.priceItem.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: 'Item master tidak ditemukan.' });
+    const typeChanged = existing.type !== data.type;
     const updated = await prisma.priceItem.update({ where: { id }, data });
+    // Tipe master berubah: section komponen yang memakai item ini wajib ikut
+    // pindah, kalau tidak komponen HSPK/RAB jadi tidak valid saat disimpan
+    // ("Jenis master X tidak cocok dengan section Y").
+    let realignedComponents = 0;
+    if (typeChanged) {
+      const [jobRows, rabRows] = await prisma.$transaction([
+        prisma.jobComponent.updateMany({ where: { priceItemId: id, section: { not: data.type } }, data: { section: data.type } }),
+        prisma.rabItemComponent.updateMany({ where: { priceItemId: id, section: { not: data.type } }, data: { section: data.type } }),
+      ]);
+      realignedComponents = jobRows.count + rabRows.count;
+    }
     const propagation = await propagatePriceToActiveRab(prisma, id);
-    await audit(req, 200, { message: 'PRICE_ITEM_UPDATE', data: updated, propagation });
+    await audit(req, 200, { message: 'PRICE_ITEM_UPDATE', data: updated, propagation, typeChanged, realignedComponents });
     res.json({
-      message: `Item master diperbarui. ${propagation.touchedItems} item RAB aktif ikut ter-update${propagation.skippedLocked ? `, ${propagation.skippedLocked} komponen dilewati (project locked)` : ''}.`,
-      data: updated,
+      message: `Item master diperbarui. ${propagation.touchedItems} item RAB aktif ikut ter-update${propagation.skippedLocked ? `, ${propagation.skippedLocked} komponen dilewati (project locked)` : ''}.`
+        + (typeChanged ? ` Tipe diubah ${existing.type} → ${data.type}; ${realignedComponents} komponen ikut disesuaikan.` : ''),
+      data: { ...updated, realignedComponents },
       propagation,
     });
   } catch (error) {
