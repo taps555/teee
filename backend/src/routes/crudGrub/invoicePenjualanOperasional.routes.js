@@ -1,6 +1,8 @@
 "use strict";
 
 const express = require("express");
+const fs = require("fs");
+const path = require("path");
 const router = express.Router();
 const prisma = require("../../lib/prisma");
 const { verifyToken } = require("../../middleware/auth");
@@ -130,25 +132,32 @@ function fmtRp(v) {
   return `Rp ${Number(v || 0).toLocaleString("id-ID", { maximumFractionDigits: 0 })}`;
 }
 
-function formatStatusBayarId(status) {
-  if (status === "PAID") return "Lunas";
-  if (status === "PARTIAL") return "Sebagian";
-  return "Belum Bayar";
+function resolveDivesLogoPath() {
+  const candidates = [
+    path.join(process.cwd(), "public/assets/dives.png"),
+    path.resolve(__dirname, "../../../public/assets/dives.png"),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+function fmtDateShortId(dateInput) {
+  const d = parseDate(dateInput);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${d.getDate()}-${months[d.getMonth()]}-${d.getFullYear()}`;
 }
 
 function streamSalesInvoicePdf(res, {
   filename,
-  title,
-  subtitle,
   noInvoice,
   tanggal,
   projectName,
+  projectLocation,
   pihakName,
-  referenceLabel,
-  statusBayar,
-  jumlahTagihan,
-  jumlahDibayar,
-  sisaTagihan,
+  refLabelTitle,
+  refLabelValue,
+  totalDeal,
+  currentTagihan,
+  sisaTagihanAkhir,
   keterangan,
   lineItems = [],
 }) {
@@ -164,201 +173,154 @@ function streamSalesInvoicePdf(res, {
   const marginX = 40;
   const contentW = pageW - marginX * 2; // 515
 
-  const drawHeader = () => {
-    doc.save();
-    doc.rect(0, 0, pageW, 96).fill("#111827");
-    doc.rect(0, 96, pageW, 4).fill("#D4AF37");
+  // 1. Header: Logo kiri, INVOICE + detail kanan
+  const logoPath = resolveDivesLogoPath();
+  if (logoPath) {
+    doc.image(logoPath, marginX, 26, { fit: [195, 58] });
+  } else {
+    doc.font("Helvetica-Bold").fontSize(22).fillColor("#111827").text("DIVES", marginX, 30);
+    doc.font("Helvetica").fontSize(9).fillColor("#374151").text("INTERIOR CONTRACTOR", marginX, 55);
+  }
 
-    doc.fillColor("#FBBF24").font("Helvetica-Bold").fontSize(9.5).text("PT DIVES JAYA PERKASA", marginX, 22);
-    doc.fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(20).text(title || "INVOICE PENJUALAN", marginX, 38, { width: 320 });
-    doc.fillColor("#D1D5DB").font("Helvetica").fontSize(10).text(subtitle || "-", marginX, 66, { width: 320 });
+  doc.font("Helvetica-Bold").fontSize(20).fillColor("#1E3A8A").text("INVOICE", 340, 26, { width: 215, align: "right" });
 
-    doc.fillColor("#9CA3AF").font("Helvetica").fontSize(8.5).text("NO. INVOICE", 370, 24, { width: 185, align: "right" });
-    doc.fillColor("#FBBF24").font("Helvetica-Bold").fontSize(12).text(noInvoice || "-", 370, 36, { width: 185, align: "right" });
-    doc.fillColor("#D1D5DB").font("Helvetica").fontSize(9.5).text(`Tanggal: ${fmtDateId(tanggal)}`, 370, 56, { width: 185, align: "right" });
-    doc.restore();
+  const drawTopMeta = (lbl, val, yPos) => {
+    doc.font("Helvetica").fontSize(9).fillColor("#374151").text(lbl, 330, yPos, { width: 88 });
+    doc.text(":", 418, yPos, { width: 10 });
+    doc.font("Helvetica").fontSize(9).fillColor("#111827").text(val || "-", 428, yPos, { width: 127, align: "right" });
   };
 
-  drawHeader();
+  drawTopMeta("No Invoice", noInvoice, 56);
+  drawTopMeta("Tanggal Invoice", fmtDateShortId(tanggal), 70);
+  drawTopMeta(refLabelTitle || "No SPK", refLabelValue || "-", 84);
 
-  const safeItems = Array.isArray(lineItems) && lineItems.length > 0
-    ? lineItems
-    : [{
-        label: referenceLabel || "Tagihan Invoice",
-        subLabel: "",
-        nominalTagihan: num(jumlahTagihan),
-        jumlahDibayar: num(jumlahDibayar),
-        sisa: num(sisaTagihan),
-        isCurrent: true,
-      }];
+  // 2. Blok Info Perusahaan & Tagihan Untuk
+  let y = 116;
+  const leftInfoW = 240;
+  const rightInfoX = 305;
+  const rightInfoW = contentW - (rightInfoX - marginX); // 250
 
-  const sumNominal = safeItems.reduce((acc, it) => acc + num(it.nominalTagihan), 0);
-  const sumPaid = safeItems.reduce((acc, it) => acc + num(it.jumlahDibayar), 0);
-  const sumSisa = safeItems.reduce((acc, it) => acc + num(it.sisa), 0);
+  doc.font("Helvetica-Bold").fontSize(9.5).fillColor("#111827").text("Info Perusahaan", marginX, y);
+  doc.moveTo(marginX, y + 13).lineTo(marginX + leftInfoW, y + 13).lineWidth(0.7).strokeColor("#374151").stroke();
 
-  const accumulatedStatus =
-    sumNominal > 0 && sumSisa <= 0
-      ? "PAID"
-      : sumPaid > 0
-        ? "PARTIAL"
-        : "UNPAID";
+  doc.font("Helvetica-Bold").fontSize(9.5).fillColor("#111827").text("Tagihan Untuk", rightInfoX, y);
+  doc.moveTo(rightInfoX, y + 13).lineTo(rightInfoX + rightInfoW, y + 13).lineWidth(0.7).strokeColor("#374151").stroke();
 
-  let y = 118;
-
-  // Kartu informasi Klien & Status Bayar (tanpa Status Approval, Rekening, Tipe Rekening)
-  const leftBoxW = 315;
-  const rightBoxW = contentW - leftBoxW - 12; // 188
-  const rightBoxX = marginX + leftBoxW + 12;
-
-  const clientText = String(pihakName || "-");
-  const projText = String(projectName || "-");
-  const refText = String(referenceLabel || "-");
-
-  const leftTextH =
-    doc.font("Helvetica-Bold").fontSize(10).heightOfString(clientText, { width: leftBoxW - 95 }) +
-    doc.font("Helvetica").fontSize(9.5).heightOfString(projText, { width: leftBoxW - 95 }) +
-    doc.font("Helvetica").fontSize(9).heightOfString(refText, { width: leftBoxW - 95 });
-  const infoBoxH = Math.max(82, leftTextH + 40);
-
-  doc.roundedRect(marginX, y, leftBoxW, infoBoxH, 8).fillAndStroke("#F9FAFB", "#E5E7EB");
-  doc.roundedRect(rightBoxX, y, rightBoxW, infoBoxH, 8).fillAndStroke("#FFFBEB", "#FDE68A");
-
-  let ly = y + 12;
-  const drawInfoRow = (label, val, bold = false) => {
-    doc.font("Helvetica").fontSize(9).fillColor("#6B7280").text(label, marginX + 12, ly, { width: 70 });
-    doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(9.5).fillColor("#111827").text(val || "-", marginX + 84, ly, { width: leftBoxW - 96 });
-    const h = doc.heightOfString(val || "-", { width: leftBoxW - 96 });
-    ly += Math.max(16, h + 5);
-  };
-
-  drawInfoRow("Klien", clientText, true);
-  drawInfoRow("Project", projText, false);
-  drawInfoRow("Referensi", refText, false);
-
-  const statusText = formatStatusBayarId(accumulatedStatus);
-  const statusColor =
-    accumulatedStatus === "PAID" ? "#059669" : accumulatedStatus === "PARTIAL" ? "#D97706" : "#DC2626";
-
-  doc.font("Helvetica").fontSize(8.5).fillColor("#6B7280").text("STATUS PEMBAYARAN", rightBoxX + 12, y + 12, { width: rightBoxW - 24 });
-  doc.font("Helvetica-Bold").fontSize(13).fillColor(statusColor).text(statusText.toUpperCase(), rightBoxX + 12, y + 26, { width: rightBoxW - 24 });
-  doc.font("Helvetica").fontSize(8.5).fillColor("#6B7280").text("Total Dibayar (Proyek)", rightBoxX + 12, y + 48, { width: rightBoxW - 24 });
-  doc.font("Helvetica-Bold").fontSize(11).fillColor("#111827").text(fmtRp(sumPaid), rightBoxX + 12, y + 60, { width: rightBoxW - 24 });
-
-  y += infoBoxH + 18;
-
-  // Judul Tabel Rincian Semua Tagihan
-  doc.font("Helvetica-Bold").fontSize(11).fillColor("#111827").text("Rincian Tagihan & Pembayaran", marginX, y);
   y += 18;
+  doc.font("Helvetica").fontSize(9).fillColor("#1F2937");
+  doc.text("PT. DIVES JAYA PERKASA", marginX, y, { width: leftInfoW });
+  doc.text("Jl. Bulak Rukem Timur I No. 160, Surabaya", marginX, y + 13, { width: leftInfoW });
+  doc.text("Telp. 0813 8813 134", marginX, y + 32, { width: leftInfoW });
 
-  const colNoW = 28;
-  const colNomW = 98;
-  const colPaidW = 98;
-  const colSisaW = 98;
-  const colDescW = contentW - colNoW - colNomW - colPaidW - colSisaW; // 193
+  const clientNameStr = String(pihakName || "-");
+  const locStr = String(projectLocation || projectName || "-");
+  doc.font("Helvetica-Bold").fontSize(9.5).fillColor("#111827").text(clientNameStr, rightInfoX, y, { width: rightInfoW });
+  const cNameH = doc.heightOfString(clientNameStr, { width: rightInfoW });
+  doc.font("Helvetica").fontSize(9).fillColor("#1F2937").text(locStr, rightInfoX, y + cNameH + 3, { width: rightInfoW });
 
-  const xNo = marginX;
-  const xDesc = xNo + colNoW;
-  const xNom = xDesc + colDescW;
-  const xPaid = xNom + colNomW;
-  const xSisa = xPaid + colPaidW;
+  y += Math.max(58, cNameH + doc.heightOfString(locStr, { width: rightInfoW }) + 26);
+
+  // 3. Baris Judul Tabel + Total Deal
+  doc.font("Helvetica").fontSize(9.5).fillColor("#111827").text("Rincian Pembayaran Sebagai Berikut :", marginX, y + 4);
+  doc.font("Helvetica-Bold").fontSize(9.5).fillColor("#111827").text("Total Deal", 370, y + 4, { width: 70 });
+  doc.text(fmtRp(totalDeal), 440, y + 4, { width: 115, align: "right" });
+  doc.moveTo(368, y + 18).lineTo(marginX + contentW, y + 18).lineWidth(0.7).strokeColor("#374151").stroke();
+
+  y += 22;
+
+  // 4. Tabel Rincian (No. Invoice | Tanggal Invoice | Keterangan | Jumlah)
+  const colInvW = 95;
+  const colTglW = 92;
+  const colJmlW = 112;
+  const colKetW = contentW - colInvW - colTglW - colJmlW; // 216
+
+  const xInv = marginX;
+  const xTgl = xInv + colInvW;
+  const xKet = xTgl + colTglW;
+  const xJml = xKet + colKetW;
 
   const drawTableHeader = (yPos) => {
-    doc.rect(marginX, yPos, contentW, 24).fill("#1F2937");
-    doc.fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(8.5);
-    doc.text("No", xNo + 6, yPos + 7, { width: colNoW - 8 });
-    doc.text("Uraian Tagihan", xDesc + 4, yPos + 7, { width: colDescW - 8 });
-    doc.text("Nominal Tagihan", xNom + 4, yPos + 7, { width: colNomW - 8, align: "right" });
-    doc.text("Jumlah Dibayar", xPaid + 4, yPos + 7, { width: colPaidW - 8, align: "right" });
-    doc.text("Sisa", xSisa + 4, yPos + 7, { width: colSisaW - 10, align: "right" });
+    doc.rect(marginX, yPos, contentW, 24).fill("#172554");
+    doc.fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(9);
+    doc.text("No. Invoice", xInv + 6, yPos + 7, { width: colInvW - 10, align: "center" });
+    doc.text("Tanggal Invoice", xTgl + 6, yPos + 7, { width: colTglW - 10, align: "center" });
+    doc.text("Keterangan", xKet + 8, yPos + 7, { width: colKetW - 14, align: "center" });
+    doc.text("Jumlah", xJml + 4, yPos + 7, { width: colJmlW - 12, align: "center" });
     return yPos + 24;
   };
 
   y = drawTableHeader(y);
 
+  const safeItems = Array.isArray(lineItems) && lineItems.length > 0
+    ? lineItems
+    : [{
+        noInvoice,
+        tanggal,
+        keterangan: "-",
+        jumlah: num(currentTagihan),
+        isCurrent: true,
+      }];
+
   safeItems.forEach((item, idx) => {
-    const titleStr = `${item.label || "-"}${item.isCurrent ? "  [Tagihan Ini]" : ""}`;
-    const subStr = item.subLabel ? String(item.subLabel) : "";
+    const ketStr = String(item.keterangan || "-");
+    const ketH = doc.font(item.isCurrent ? "Helvetica-Bold" : "Helvetica").fontSize(9).heightOfString(ketStr, { width: colKetW - 14 });
+    const rowH = Math.max(22, ketH + 10);
 
-    const titleH = doc.font("Helvetica-Bold").fontSize(9).heightOfString(titleStr, { width: colDescW - 10 });
-    const subH = subStr ? doc.font("Helvetica").fontSize(8).heightOfString(subStr, { width: colDescW - 10 }) + 2 : 0;
-    const rowH = Math.max(26, titleH + subH + 12);
-
-    if (y + rowH > pageH - 170) {
+    if (y + rowH > pageH - 165) {
       doc.addPage();
       y = 40;
       y = drawTableHeader(y);
     }
 
-    const rowBg = item.isCurrent ? "#FFFBEB" : idx % 2 === 1 ? "#F9FAFB" : "#FFFFFF";
+    const rowBg = item.isCurrent ? "#EFF6FF" : idx % 2 === 1 ? "#E5E7EB" : "#F3F4F6";
     doc.rect(marginX, y, contentW, rowH).fill(rowBg);
-    doc.moveTo(marginX, y + rowH).lineTo(marginX + contentW, y + rowH).lineWidth(0.5).strokeColor("#E5E7EB").stroke();
 
-    doc.font("Helvetica").fontSize(9).fillColor("#374151").text(String(idx + 1), xNo + 6, y + 7, { width: colNoW - 8 });
-    doc.font("Helvetica-Bold").fontSize(9).fillColor("#111827").text(titleStr, xDesc + 4, y + 6, { width: colDescW - 10 });
-    if (subStr) {
-      doc.font("Helvetica").fontSize(8).fillColor("#6B7280").text(subStr, xDesc + 4, y + 6 + titleH + 2, { width: colDescW - 10 });
-    }
-
-    const nomVal = num(item.nominalTagihan);
-    const paidVal = num(item.jumlahDibayar);
-    const sisaVal = num(item.sisa);
-
-    doc.font("Helvetica").fontSize(9).fillColor("#111827").text(fmtRp(nomVal), xNom + 4, y + 7, { width: colNomW - 8, align: "right" });
-    doc.font("Helvetica-Bold").fontSize(9).fillColor("#059669").text(fmtRp(paidVal), xPaid + 4, y + 7, { width: colPaidW - 8, align: "right" });
-    doc.font("Helvetica-Bold").fontSize(9).fillColor(sisaVal > 0 ? "#D97706" : "#059669").text(fmtRp(sisaVal), xSisa + 4, y + 7, { width: colSisaW - 10, align: "right" });
+    doc.font(item.isCurrent ? "Helvetica-Bold" : "Helvetica").fontSize(9).fillColor("#111827");
+    doc.text(item.noInvoice || "-", xInv + 6, y + 6, { width: colInvW - 10, align: "center" });
+    doc.text(fmtDateShortId(item.tanggal), xTgl + 6, y + 6, { width: colTglW - 10, align: "center" });
+    doc.text(ketStr, xKet + 8, y + 6, { width: colKetW - 14 });
+    doc.text(fmtRp(item.jumlah), xJml + 4, y + 6, { width: colJmlW - 12, align: "right" });
 
     y += rowH;
   });
 
-  // Baris Total Keseluruhan
-  if (y + 28 > pageH - 150) {
+  // Baris kosong pelengkap agar tampilan tabel proporsional seperti template resmi
+  const minEmptyRows = Math.max(0, 5 - safeItems.length);
+  for (let i = 0; i < minEmptyRows; i++) {
+    const idx = safeItems.length + i;
+    const rowBg = idx % 2 === 1 ? "#E5E7EB" : "#F3F4F6";
+    doc.rect(marginX, y, contentW, 20).fill(rowBg);
+    y += 20;
+  }
+
+  y += 10;
+
+  // 5. TOTAL & SISA TAGIHAN (kanan)
+  if (y + 125 > pageH - 40) {
     doc.addPage();
     y = 40;
   }
-  doc.rect(marginX, y, contentW, 26).fill("#F3F4F6");
-  doc.moveTo(marginX, y + 26).lineTo(marginX + contentW, y + 26).lineWidth(1).strokeColor("#D1D5DB").stroke();
+
   doc.font("Helvetica-Bold").fontSize(9.5).fillColor("#111827");
-  doc.text("TOTAL KESELURUHAN", xDesc + 4, y + 8, { width: colDescW - 10 });
-  doc.text(fmtRp(sumNominal), xNom + 4, y + 8, { width: colNomW - 8, align: "right" });
-  doc.fillColor("#059669").text(fmtRp(sumPaid), xPaid + 4, y + 8, { width: colPaidW - 8, align: "right" });
-  doc.fillColor(sumSisa > 0 ? "#B45309" : "#059669").text(fmtRp(sumSisa), xSisa + 4, y + 8, { width: colSisaW - 10, align: "right" });
-  y += 40;
+  doc.text("TOTAL", 370, y, { width: 70, align: "right" });
+  doc.text(fmtRp(currentTagihan), 445, y, { width: 110, align: "right" });
 
-  // Ringkasan Proyek (kanan) & Keterangan (kiri)
+  doc.text("SISA TAGIHAN", 340, y + 16, { width: 100, align: "right" });
+  doc.text(fmtRp(sisaTagihanAkhir), 445, y + 16, { width: 110, align: "right" });
+
+  // 6. Kotak Keterangan di kiri bawah
+  const ketY = y + 36;
   const ketText = String(keterangan || "-");
-  const ketH = Math.max(66, doc.font("Helvetica").fontSize(9).heightOfString(ketText, { width: 230 }) + 34);
-  const summaryH = 92;
-  const bottomBlockH = Math.max(ketH, summaryH);
+  const ketBoxH = Math.max(62, doc.font("Helvetica").fontSize(9).heightOfString(ketText, { width: 225 }) + 20);
 
-  if (y + bottomBlockH + 40 > pageH - 40) {
-    doc.addPage();
-    y = 40;
-  }
+  doc.font("Helvetica-Bold").fontSize(9).fillColor("#111827").text("Keterangan :", marginX, ketY);
+  doc.rect(marginX, ketY + 14, 240, ketBoxH).strokeColor("#374151").lineWidth(0.7).stroke();
+  doc.font("Helvetica").fontSize(9).fillColor("#1F2937").text(ketText, marginX + 8, ketY + 22, { width: 224, lineGap: 2 });
 
-  // Kiri: Keterangan
-  doc.font("Helvetica-Bold").fontSize(9.5).fillColor("#111827").text("Keterangan", marginX, y);
-  doc.roundedRect(marginX, y + 16, 250, bottomBlockH - 16, 6).fillAndStroke("#F9FAFB", "#E5E7EB");
-  doc.font("Helvetica").fontSize(9).fillColor("#374151").text(ketText, marginX + 10, y + 24, { width: 230, lineGap: 2 });
-
-  // Kanan: Ringkasan Akumulasi Proyek
-  const sumBoxX = marginX + 265;
-  const sumBoxW = contentW - 265; // 250
-  doc.roundedRect(sumBoxX, y, sumBoxW, bottomBlockH, 8).fillAndStroke("#FFFBEB", "#FDE68A");
-  doc.font("Helvetica-Bold").fontSize(9.5).fillColor("#111827").text("Ringkasan Tagihan Proyek", sumBoxX + 12, y + 10);
-
-  const drawSumLine = (lbl, val, yPos, bold = false, color = "#111827") => {
-    doc.font("Helvetica").fontSize(9).fillColor("#6B7280").text(lbl, sumBoxX + 12, yPos, { width: 110 });
-    doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(bold ? 10.5 : 9.5).fillColor(color).text(fmtRp(val), sumBoxX + 120, yPos, { width: sumBoxW - 132, align: "right" });
-  };
-
-  drawSumLine("Tagihan Invoice", sumNominal, y + 32);
-  drawSumLine("Jumlah Dibayar", sumPaid, y + 50, true, "#059669");
-  drawSumLine("Sisa Tagihan", sumSisa, y + 68, true, sumSisa > 0 ? "#B45309" : "#059669");
-
-  doc.font("Helvetica").fontSize(8.5).fillColor("#9CA3AF").text(
+  doc.font("Helvetica").fontSize(8).fillColor("#9CA3AF").text(
     "Dokumen ini dihasilkan secara otomatis oleh sistem PT Dives Jaya Perkasa dan sah sebagai bukti penagihan.",
     marginX,
-    pageH - 42,
+    pageH - 36,
     { align: "center", width: contentW }
   );
 
@@ -506,7 +468,7 @@ async function postToGl({
 }
 
 const includeDesain = {
-  project: { select: { id: true, name: true, client: { select: { id: true, name: true } } } },
+  project: { select: { id: true, name: true, location: true, client: { select: { id: true, name: true } } } },
   designQuotation: true,
   rekeningBank: { select: { id: true, namaRekening: true, nomorRekening: true, namaBank: true, tipeRekeningId: true } },
   tipeRekening: { select: { id: true, namaTipe: true } },
@@ -518,7 +480,7 @@ const includeDesain = {
 };
 
 const includeKlien = {
-  project: { select: { id: true, name: true, client: { select: { id: true, name: true } } } },
+  project: { select: { id: true, name: true, location: true, client: { select: { id: true, name: true } } } },
   client: true,
   spkContract: { include: { terms: { orderBy: { order: "asc" } } } },
   spkTerm: true,
@@ -620,6 +582,56 @@ router.get("/invoice-penjualan/lookup/spk-contracts", async (req, res) => {
       orderBy: { createdAt: "desc" },
     });
 
+    // Pastikan kontrak SPK yang memiliki retensi juga memiliki baris SpkTerm (kind: RETENTION)
+    // agar total termin pada dropdown Invoice Penjualan Klien genap 100%.
+    for (const contract of contracts) {
+      const retPercent = num(contract.retentionPercent);
+      const retAmount =
+        num(contract.retentionAmount) > 0
+          ? num(contract.retentionAmount)
+          : retPercent > 0
+            ? Math.round((num(contract.contractValue) * retPercent) / 100)
+            : 0;
+      if (retPercent <= 0 && retAmount <= 0) continue;
+
+      const termsArr = Array.isArray(contract.terms) ? contract.terms : [];
+      const existingRet = termsArr.find((t) => t.kind === "RETENTION");
+      const retLabel = `Retensi (${retPercent}%)`;
+
+      if (!existingRet) {
+        const maxOrder = termsArr.reduce((max, t) => Math.max(max, Number(t.order || 0)), -1);
+        const createdRet = await prisma.spkTerm.create({
+          data: {
+            contractId: contract.id,
+            kind: "RETENTION",
+            label: retLabel,
+            percent: retPercent,
+            amount: retAmount,
+            dueDescription: "Masa Retensi / Setelah BAST-2",
+            order: maxOrder + 1,
+            status: "PENDING",
+          },
+        });
+        termsArr.push(createdRet);
+        contract.terms = termsArr;
+      } else if (num(existingRet.amount) !== retAmount || num(existingRet.percent) !== retPercent) {
+        const invCount = await prisma.invoicePenjualanKlien.count({
+          where: { spkTermId: existingRet.id, approvalStatus: { not: "REJECTED" } },
+        });
+        if (invCount === 0) {
+          const updatedRet = await prisma.spkTerm.update({
+            where: { id: existingRet.id },
+            data: {
+              label: existingRet.label || retLabel,
+              percent: retPercent,
+              amount: retAmount,
+            },
+          });
+          Object.assign(existingRet, updatedRet);
+        }
+      }
+    }
+
     const termIds = contracts.flatMap((c) => (c.terms || []).map((t) => t.id));
     const paidAgg =
       termIds.length > 0
@@ -720,50 +732,85 @@ router.get("/invoice-penjualan/desain/:id/print-pdf", async (req, res) => {
       where: { projectId: row.projectId },
       orderBy: [{ quotationDate: "asc" }, { createdAt: "asc" }],
     });
-    const quotationIds = quotations.map((q) => q.id);
-    const paidAgg =
-      quotationIds.length > 0
-        ? await prisma.invoicePenjualanDesain.groupBy({
-            by: ["designQuotationId"],
-            where: {
-              designQuotationId: { in: quotationIds },
-              approvalStatus: { not: "REJECTED" },
-            },
-            _sum: { jumlahDibayar: true },
-          })
-        : [];
-    const paidMap = new Map(paidAgg.map((r) => [r.designQuotationId, num(r._sum?.jumlahDibayar)]));
+    const totalDeal =
+      quotations.length > 0
+        ? quotations.reduce((acc, q) => acc + calcDesignQuotationTotal(q), 0)
+        : row.designQuotation
+          ? calcDesignQuotationTotal(row.designQuotation)
+          : num(row.jumlahTagihan);
 
-    const lineItems = quotations.map((q) => {
-      const nominalTagihan = calcDesignQuotationTotal(q);
-      const terbayar = paidMap.get(q.id) || 0;
-      const sisa = Math.max(0, nominalTagihan - terbayar);
-      const discText = num(q.discount) > 0 ? ` | Diskon: ${fmtRp(q.discount)}` : "";
+    const allDesainInvoices = await prisma.invoicePenjualanDesain.findMany({
+      where: {
+        projectId: row.projectId,
+        approvalStatus: { not: "REJECTED" },
+      },
+      include: { designQuotation: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+
+    const rowTime = new Date(row.createdAt || 0).getTime();
+    const priorPaidInvoices = allDesainInvoices.filter(
+      (x) =>
+        x.id !== row.id &&
+        num(x.jumlahDibayar) > 0 &&
+        (new Date(x.createdAt).getTime() < rowTime ||
+          (new Date(x.createdAt).getTime() === rowTime && String(x.id) < String(row.id)))
+    );
+
+    const cumPaidByQuotation = new Map();
+    const lineItems = priorPaidInvoices.map((x) => {
+      const qId = x.designQuotationId || "none";
+      const nextCum = (cumPaidByQuotation.get(qId) || 0) + num(x.jumlahDibayar);
+      cumPaidByQuotation.set(qId, nextCum);
+      const qDeal = x.designQuotation ? calcDesignQuotationTotal(x.designQuotation) : num(x.jumlahTagihan);
+      const stLabel = qDeal > 0 && nextCum >= qDeal ? "Lunas" : "Sebagian";
+      const baseDesc = x.keterangan || (x.designQuotation ? `Jasa Design (${fmtDateShortId(x.designQuotation.quotationDate)})` : "Penjualan Desain");
       return {
-        label: `Penawaran Desain (${fmtDateId(q.quotationDate)})`,
-        subLabel: `3D: ${num(q.item3dVolume)} x ${fmtRp(q.item3dPrice)} | 2D: ${num(q.item2dVolume)} x ${fmtRp(q.item2dPrice)}${discText}`,
-        nominalTagihan,
-        jumlahDibayar: terbayar,
-        sisa,
-        isCurrent: q.id === row.designQuotationId,
+        noInvoice: x.noInvoice,
+        tanggal: x.tanggal,
+        keterangan: `${baseDesc} (${stLabel})`,
+        jumlah: num(x.jumlahDibayar),
+        isCurrent: false,
       };
     });
 
+    const priorForCurrentRef = row.designQuotationId ? (cumPaidByQuotation.get(row.designQuotationId) || 0) : 0;
+    const currentRefDeal = row.designQuotation ? calcDesignQuotationTotal(row.designQuotation) : num(row.jumlahTagihan);
+    const totalPaidCurrentRef = priorForCurrentRef + num(row.jumlahDibayar);
+    const currentStatusLabel =
+      currentRefDeal > 0 && totalPaidCurrentRef >= currentRefDeal
+        ? "Lunas"
+        : totalPaidCurrentRef > 0
+          ? "Sebagian"
+          : "Belum Bayar";
+
+    const currentDesc = row.keterangan || (row.designQuotation ? `Jasa Design (${fmtDateShortId(row.designQuotation.quotationDate)})` : "Penjualan Desain");
+    const currentDibayar = num(row.jumlahDibayar);
+    lineItems.push({
+      noInvoice: row.noInvoice,
+      tanggal: row.tanggal,
+      keterangan: `${currentDesc} (${currentStatusLabel})`,
+      jumlah: currentDibayar,
+      isCurrent: true,
+    });
+
+    const sumPriorPaid = priorPaidInvoices.reduce((acc, x) => acc + num(x.jumlahDibayar), 0);
+    const sisaTagihanAkhir = Math.max(0, totalDeal - (sumPriorPaid + currentDibayar));
+
     return streamSalesInvoicePdf(res, {
       filename: `invoice-desain-${row.noInvoice}`,
-      title: "INVOICE PENJUALAN DESAIN",
-      subtitle: row.project?.name || "Project",
       noInvoice: row.noInvoice,
       tanggal: row.tanggal,
       projectName: row.project?.name,
+      projectLocation: row.project?.location,
       pihakName: row.project?.client?.name || "Klien",
-      referenceLabel: row.designQuotation
-        ? `Quotation (${fmtDateId(row.designQuotation.quotationDate)})`
-        : "Penawaran Desain",
-      statusBayar: row.statusBayar,
-      jumlahTagihan: row.jumlahTagihan,
-      jumlahDibayar: row.jumlahDibayar,
-      sisaTagihan: row.sisaTagihan,
+      refLabelTitle: "Referensi",
+      refLabelValue: row.designQuotation
+        ? `Quotation (${fmtDateShortId(row.designQuotation.quotationDate)})`
+        : "Penjualan Desain",
+      totalDeal,
+      currentTagihan: currentDibayar,
+      sisaTagihanAkhir,
       keterangan: row.keterangan,
       lineItems,
     });
@@ -1098,65 +1145,85 @@ router.get("/invoice-penjualan/klien/:id/print-pdf", async (req, res) => {
         type: "CLIENT",
         status: { not: "DIBATALKAN" },
       },
-      include: { terms: { orderBy: { order: "asc" } } },
-      orderBy: [{ createdAt: "asc" }],
+      select: { id: true, contractValue: true, spkNumber: true },
     });
-    const terms =
+    const totalDeal =
       projectContracts.length > 0
-        ? projectContracts.flatMap((c) =>
-            (c.terms || []).map((t) => ({ ...t, spkNumber: c.spkNumber || null }))
-          )
-        : Array.isArray(row.spkContract?.terms)
-          ? row.spkContract.terms
-          : [];
-    const termIds = terms.map((t) => t.id);
-    const paidAgg =
-      termIds.length > 0
-        ? await prisma.invoicePenjualanKlien.groupBy({
-            by: ["spkTermId"],
-            where: {
-              spkTermId: { in: termIds },
-              approvalStatus: { not: "REJECTED" },
-            },
-            _sum: { jumlahDibayar: true },
-          })
-        : [];
-    const paidMap = new Map(paidAgg.map((r) => [r.spkTermId, num(r._sum?.jumlahDibayar)]));
+        ? projectContracts.reduce((acc, c) => acc + num(c.contractValue), 0)
+        : row.spkContract
+          ? num(row.spkContract.contractValue)
+          : num(row.jumlahTagihan);
 
-    const lineItems = terms.map((t) => {
-      const nominalTagihan = num(t.amount);
-      const terbayar = paidMap.get(t.id) || 0;
-      const sisa = Math.max(0, nominalTagihan - terbayar);
-      const subParts = [
-        projectContracts.length > 1 && t.spkNumber ? `SPK: ${t.spkNumber}` : null,
-        t.percent ? `${num(t.percent)}%` : null,
-        t.milestone || t.dueDescription || null,
-      ].filter(Boolean);
+    const allKlienInvoices = await prisma.invoicePenjualanKlien.findMany({
+      where: {
+        projectId: row.projectId,
+        approvalStatus: { not: "REJECTED" },
+      },
+      include: { spkTerm: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+
+    const rowTime = new Date(row.createdAt || 0).getTime();
+    const priorPaidInvoices = allKlienInvoices.filter(
+      (x) =>
+        x.id !== row.id &&
+        num(x.jumlahDibayar) > 0 &&
+        (new Date(x.createdAt).getTime() < rowTime ||
+          (new Date(x.createdAt).getTime() === rowTime && String(x.id) < String(row.id)))
+    );
+
+    const cumPaidByTerm = new Map();
+    const lineItems = priorPaidInvoices.map((x) => {
+      const tId = x.spkTermId || "none";
+      const nextCum = (cumPaidByTerm.get(tId) || 0) + num(x.jumlahDibayar);
+      cumPaidByTerm.set(tId, nextCum);
+      const tDeal = x.spkTerm ? num(x.spkTerm.amount) : num(x.jumlahTagihan);
+      const stLabel = tDeal > 0 && nextCum >= tDeal ? "Lunas" : "Sebagian";
+      const baseDesc = x.spkTerm?.label || x.termLabel || x.keterangan || "Pembayaran Klien";
       return {
-        label: t.label || "Termin SPK",
-        subLabel: subParts.join(" • "),
-        nominalTagihan,
-        jumlahDibayar: terbayar,
-        sisa,
-        isCurrent: t.id === row.spkTermId,
+        noInvoice: x.noInvoice,
+        tanggal: x.tanggal,
+        keterangan: `${baseDesc} (${stLabel})`,
+        jumlah: num(x.jumlahDibayar),
+        isCurrent: false,
       };
     });
 
+    const priorForCurrentTerm = row.spkTermId ? (cumPaidByTerm.get(row.spkTermId) || 0) : 0;
+    const currentTermDeal = row.spkTerm ? num(row.spkTerm.amount) : num(row.jumlahTagihan);
+    const totalPaidCurrentTerm = priorForCurrentTerm + num(row.jumlahDibayar);
+    const currentStatusLabel =
+      currentTermDeal > 0 && totalPaidCurrentTerm >= currentTermDeal
+        ? "Lunas"
+        : totalPaidCurrentTerm > 0
+          ? "Sebagian"
+          : "Belum Bayar";
+
+    const currentDesc = row.spkTerm?.label || row.termLabel || row.keterangan || "Tagihan Klien";
+    const currentDibayar = num(row.jumlahDibayar);
+    lineItems.push({
+      noInvoice: row.noInvoice,
+      tanggal: row.tanggal,
+      keterangan: `${currentDesc} (${currentStatusLabel})`,
+      jumlah: currentDibayar,
+      isCurrent: true,
+    });
+
+    const sumPriorPaid = priorPaidInvoices.reduce((acc, x) => acc + num(x.jumlahDibayar), 0);
+    const sisaTagihanAkhir = Math.max(0, totalDeal - (sumPriorPaid + currentDibayar));
+
     return streamSalesInvoicePdf(res, {
       filename: `invoice-klien-${row.noInvoice}`,
-      title: "INVOICE PENJUALAN KLIEN",
-      subtitle: row.project?.name || "Project",
       noInvoice: row.noInvoice,
       tanggal: row.tanggal,
       projectName: row.project?.name,
+      projectLocation: row.project?.location,
       pihakName: row.client?.name || row.project?.client?.name || "Klien",
-      referenceLabel: row.spkContract?.spkNumber
-        ? `SPK: ${row.spkContract.spkNumber}`
-        : row.spkTerm?.label || row.termLabel || "-",
-      statusBayar: row.statusBayar,
-      jumlahTagihan: row.jumlahTagihan,
-      jumlahDibayar: row.jumlahDibayar,
-      sisaTagihan: row.sisaTagihan,
+      refLabelTitle: "No SPK",
+      refLabelValue: row.spkContract?.spkNumber || "-",
+      totalDeal,
+      currentTagihan: currentDibayar,
+      sisaTagihanAkhir,
       keterangan: row.keterangan,
       lineItems,
     });

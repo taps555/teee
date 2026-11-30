@@ -330,8 +330,9 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     setType(initialType === 'SUBCON' ? 'SUBCON' : 'CLIENT');
     const savedRetention = numberValue(contract.retentionPercent);
     setRetentionPercent(savedRetention);
-    const savedTerms = (contract.terms || []).length
-      ? contract.terms.map((term, index) => ({
+    const paymentTermsOnly = (contract.terms || []).filter((t) => t.kind !== 'RETENTION');
+    const savedTerms = paymentTermsOnly.length
+      ? paymentTermsOnly.map((term, index) => ({
         label: term.label || `Termin ${index + 1}`,
         percent: numberValue(term.percent),
         amount: numberValue(term.amount),

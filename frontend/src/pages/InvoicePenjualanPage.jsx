@@ -970,9 +970,10 @@ function InvoicePenjualanPage() {
                       const rem = t.remainingAmount !== undefined ? Number(t.remainingAmount) : Number(t.amount || 0);
                       const paid = Number(t.paidAmount || 0);
                       const isLunas = rem <= 0 && !editingKlienId;
+                      const pctText = t.percent && !String(t.label || '').includes('%') ? ` (${t.percent}%)` : '';
                       return (
                         <option key={t.id} value={t.id} disabled={isLunas}>
-                          {t.label} • {paid > 0 ? `Sisa ${fmtRp(rem)} / ${fmtRp(t.amount)}` : fmtRp(t.amount)}
+                          {t.label}{pctText} • {paid > 0 ? `Sisa ${fmtRp(rem)} / ${fmtRp(t.amount)}` : fmtRp(t.amount)}
                           {isLunas ? ' (Lunas)' : ''}
                         </option>
                       );
