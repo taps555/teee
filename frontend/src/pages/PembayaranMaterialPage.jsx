@@ -42,14 +42,22 @@ const isRecordLunas = (p) => {
   return (totalTagihan > 0 && totalTerbayar >= totalTagihan) || p.status === 'LUNAS' || p.status === 'PAID';
 };
 
+const isRecordSebagian = (p) => {
+  if (isRecordLunas(p)) return false;
+  const totalTerbayar = Number(p.totalTerbayar ?? p.jumlahBayar ?? 0);
+  return totalTerbayar > 0 || p.status === 'PARTIAL';
+};
+
 const statusBayarBadge = (p) => {
-  return isRecordLunas(p)
-    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-    : 'bg-amber-500/10 text-amber-400 border-amber-500/30';
+  if (isRecordLunas(p)) return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30';
+  if (isRecordSebagian(p)) return 'bg-amber-500/10 text-amber-400 border-amber-500/30';
+  return 'bg-red-500/10 text-red-300 border-red-500/30';
 };
 
 const statusBayarLabel = (p) => {
-  return isRecordLunas(p) ? 'Lunas' : 'Tempo';
+  if (isRecordLunas(p)) return 'Lunas';
+  if (isRecordSebagian(p)) return 'Sebagian';
+  return 'Belum Bayar';
 };
 
 // Cek apakah invoice sudah memiliki aksi pembayaran
@@ -137,6 +145,7 @@ const PembayaranMaterialPage = () => {
     status: 'BELUM_BAYAR',
     keterangan: '',
     tanggal: new Date().toISOString().split('T')[0],
+    jatuhTempo: '',
     tanggalBayar: '',
     rekeningBankId: '',
     tipeRekeningId: '',
@@ -233,8 +242,10 @@ const PembayaranMaterialPage = () => {
     if (filterStatusBayar !== 'ALL') {
       result = result.filter((p) => {
         const isLunas = isRecordLunas(p);
+        const isSebagian = isRecordSebagian(p);
         if (filterStatusBayar === 'LUNAS') return isLunas;
-        if (filterStatusBayar === 'TEMPO') return !isLunas;
+        if (filterStatusBayar === 'SEBAGIAN') return isSebagian;
+        if (filterStatusBayar === 'BELUM_BAYAR') return !isLunas && !isSebagian;
         return true;
       });
     }
@@ -375,6 +386,9 @@ const PembayaranMaterialPage = () => {
         tanggal: pembayaran.tanggal
           ? new Date(pembayaran.tanggal).toISOString().split('T')[0]
           : new Date().toISOString().split('T')[0],
+        jatuhTempo: pembayaran.jatuhTempo
+          ? new Date(pembayaran.jatuhTempo).toISOString().split('T')[0]
+          : '',
         tanggalBayar: pembayaran.tanggalBayar
           ? new Date(pembayaran.tanggalBayar).toISOString().split('T')[0]
           : '',
@@ -393,6 +407,7 @@ const PembayaranMaterialPage = () => {
         status: 'BELUM_BAYAR',
         keterangan: '',
         tanggal: new Date().toISOString().split('T')[0],
+        jatuhTempo: '',
         tanggalBayar: '',
         rekeningBankId: '',
         tipeRekeningId: '',
@@ -422,6 +437,7 @@ const PembayaranMaterialPage = () => {
       status: formData.status,
       keterangan: formData.keterangan,
       tanggal: formData.tanggal,
+      jatuhTempo: formData.jatuhTempo || null,
       tanggalBayar: formData.tanggalBayar || null,
       tipeAkunKasBank: formData.rekeningBankId ? 'BANK' : 'KAS',
       rekeningBankId: formData.rekeningBankId || null,
@@ -516,8 +532,9 @@ const PembayaranMaterialPage = () => {
               className="w-full sm:w-44 bg-[#1a1814] border border-[#2a2a2a] rounded-lg px-3 py-2 text-sm text-white focus:border-[#d4af37] outline-none"
             >
               <option value="ALL">Semua Status Bayar</option>
+              <option value="BELUM_BAYAR">Belum Bayar</option>
+              <option value="SEBAGIAN">Sebagian</option>
               <option value="LUNAS">Lunas</option>
-              <option value="TEMPO">Tempo (Belum Lunas)</option>
             </select>
 
             {/* Filter Status Approval */}
@@ -571,6 +588,7 @@ const PembayaranMaterialPage = () => {
                 <tr className="bg-[#22201c] text-[#888] text-left">
                   <th className="px-4 py-3 font-semibold whitespace-nowrap">Supplier &amp; PO</th>
                   <th className="px-4 py-3 font-semibold whitespace-nowrap">Proyek</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap">Cara Bayar</th>
                   <th className="px-4 py-3 font-semibold whitespace-nowrap">Tgl Tagihan</th>
                   <th className="px-4 py-3 font-semibold whitespace-nowrap text-orange-400">Jatuh Tempo</th>
                   <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Total Tagihan</th>
@@ -584,11 +602,11 @@ const PembayaranMaterialPage = () => {
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={10} className="text-center py-10 text-[#888]">Memuat data...</td>
+                    <td colSpan={11} className="text-center py-10 text-[#888]">Memuat data...</td>
                   </tr>
                 ) : filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="text-center py-10 text-[#888]">
+                    <td colSpan={11} className="text-center py-10 text-[#888]">
                       Belum ada invoice supplier yang disetujui Atasan.
                     </td>
                   </tr>
@@ -642,26 +660,68 @@ const PembayaranMaterialPage = () => {
                         <td className="px-4 py-3 text-[#ccc] text-xs">
                           {p.purchaseOrder?.project?.name || '-'}
                         </td>
+                        <td className="px-4 py-3 text-xs whitespace-nowrap">
+                          <span className="inline-block px-2.5 py-1 rounded-md bg-white/5 border border-[#2a2a2a] text-[#e0d6c3] font-semibold uppercase tracking-wide text-[11px]">
+                            {p.purchaseOrder?.caraPembayaran || p.metodeBayar || '-'}
+                          </span>
+                        </td>
                         <td className="px-4 py-3 text-[#888] text-xs whitespace-nowrap">
                           {fmtTgl(p.tanggal)}
                         </td>
                         <td className="px-4 py-3 text-xs whitespace-nowrap">
                           {(() => {
-                            if (!p.jatuhTempo) return <span className="text-[#666] italic">-</span>;
+                            if (!p.jatuhTempo) {
+                              if (!isLunas) {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setJatuhTempoData({ id: p.id, jatuhTempo: '' });
+                                      setIsJatuhTempoModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-orange-500/40 bg-orange-500/10 text-orange-300 hover:bg-orange-500/20 text-[11px] font-semibold transition-colors"
+                                    title="Set tanggal jatuh tempo"
+                                  >
+                                    <CalendarDays size={12} /> + Set Jatuh Tempo
+                                  </button>
+                                );
+                              }
+                              return <span className="text-[#666] italic">-</span>;
+                            }
                             const jt = new Date(p.jatuhTempo);
                             const today = new Date();
                             const diffTime = jt.getTime() - today.getTime();
                             const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
                             const isWarning = diffDays <= 7 && !isLunas;
                             return (
-                              <div className="flex flex-col">
-                                <span className={isWarning ? 'text-red-400 font-semibold' : 'text-orange-400'}>
-                                  {fmtTgl(p.jatuhTempo)}
-                                </span>
-                                {isWarning && (
-                                  <span className="text-[10px] text-red-500 font-bold mt-0.5">
-                                    H-{diffDays > 0 ? diffDays : 0} Jatuh Tempo!
+                              <div className="flex items-center gap-1.5">
+                                <div className="flex flex-col">
+                                  <span className={isWarning ? 'text-red-400 font-semibold' : 'text-orange-400'}>
+                                    {fmtTgl(p.jatuhTempo)}
                                   </span>
+                                  {isWarning && (
+                                    <span className="text-[10px] text-red-500 font-bold mt-0.5">
+                                      H-{diffDays > 0 ? diffDays : 0} Jatuh Tempo!
+                                    </span>
+                                  )}
+                                </div>
+                                {!isLunas && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setJatuhTempoData({
+                                        id: p.id,
+                                        jatuhTempo: p.jatuhTempo ? p.jatuhTempo.split('T')[0] : '',
+                                      });
+                                      setIsJatuhTempoModalOpen(true);
+                                    }}
+                                    className="p-1 text-[#888] hover:text-orange-400 rounded transition-colors"
+                                    title="Ubah jatuh tempo"
+                                  >
+                                    <Edit2 size={12} />
+                                  </button>
                                 )}
                               </div>
                             );
@@ -1319,10 +1379,13 @@ const PembayaranMaterialPage = () => {
                         onChange={(e) => {
                           const poId = e.target.value;
                           const selectedPo = pos.find((p) => p.id === poId);
+                          const cara = String(selectedPo?.caraPembayaran || '').toUpperCase();
+                          const nextMetode = METODE_BAYAR.includes(cara) ? cara : formData.metode;
                           setFormData({
                             ...formData,
                             poId,
                             supplierId: selectedPo?.supplierId || formData.supplierId,
+                            metode: nextMetode,
                           });
                         }}
                         className="w-full bg-[#0c0b09] border border-[#2a2a2a] rounded-lg px-3 py-2.5 text-white text-sm focus:border-[#d4af37] outline-none"
@@ -1338,7 +1401,7 @@ const PembayaranMaterialPage = () => {
                   </>
                 )}
 
-                <div className="grid grid-cols-1 gap-4">
+                <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm text-[#888] mb-1">Tgl Buat Tagihan</label>
                     <input
@@ -1347,6 +1410,15 @@ const PembayaranMaterialPage = () => {
                       onChange={(e) => setFormData({ ...formData, tanggal: e.target.value })}
                       required
                       className="w-full bg-[#0c0b09] border border-[#2a2a2a] rounded-lg px-3 py-2.5 text-white text-sm focus:border-[#d4af37] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm text-orange-400 mb-1">Jatuh Tempo (Opsional)</label>
+                    <input
+                      type="date"
+                      value={formData.jatuhTempo}
+                      onChange={(e) => setFormData({ ...formData, jatuhTempo: e.target.value })}
+                      className="w-full bg-[#0c0b09] border border-orange-500/30 rounded-lg px-3 py-2.5 text-white text-sm focus:border-orange-500 outline-none"
                     />
                   </div>
                 </div>
@@ -1383,7 +1455,8 @@ const PembayaranMaterialPage = () => {
                       onChange={(e) => setFormData({ ...formData, status: e.target.value })}
                       className="w-full bg-[#0c0b09] border border-[#2a2a2a] rounded-lg px-3 py-2.5 text-white text-sm focus:border-[#d4af37] outline-none"
                     >
-                      <option value="TEMPO">Tempo</option>
+                      <option value="BELUM_BAYAR">Belum Bayar</option>
+                      <option value="PARTIAL">Sebagian</option>
                       <option value="LUNAS">Lunas</option>
                     </select>
                   </div>
@@ -1479,8 +1552,14 @@ const PembayaranMaterialPage = () => {
 
       {/* MODAL JATUH TEMPO */}
       {isJatuhTempoModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-[#161513] border border-[#363024] rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl animate-scale-up">
+        <div
+          className="fixed inset-0 z-[210] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          onClick={() => setIsJatuhTempoModalOpen(false)}
+        >
+          <div
+            className="bg-[#161513] border border-[#363024] rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl animate-scale-up"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between p-5 border-b border-[#363024]">
               <h3 className="text-lg font-bold text-[#f2ead9]">Set Jatuh Tempo</h3>
               <button

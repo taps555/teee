@@ -2109,6 +2109,7 @@ router.post("/pembayaran-supplier", verifyToken, async (req, res) => {
         paymentHistory: initialPaymentHistory,
         buktiBayarUrl,
         status: autoStatus,
+        jatuhTempo: req.body.jatuhTempo ? new Date(req.body.jatuhTempo) : null,
         tanggalBayar: jumlahBayarInput > 0 ? (tanggalBayarInput || tanggalForm) : null,
       },
     });
@@ -2254,6 +2255,57 @@ router.put("/pembayaran-supplier/:id", verifyToken, async (req, res) => {
     });
     if (!existing) return res.status(404).json({ error: "Pembayaran tidak ditemukan" });
 
+    // Jalur khusus update jatuh tempo saja (tanpa mengubah status / paymentHistory / approval)
+    if (
+      jatuhTempo !== undefined &&
+      !tambahPembayaran &&
+      jumlahBayar === undefined &&
+      supplierId === undefined &&
+      jasaId === undefined &&
+      poId === undefined &&
+      status === undefined &&
+      totalTagihanInput === undefined &&
+      metodeBayar === undefined &&
+      keterangan === undefined
+    ) {
+      const updatedJatuhTempo = await prisma.pembayaranSupplier.update({
+        where: { id: req.params.id },
+        data: {
+          jatuhTempo: jatuhTempo ? new Date(jatuhTempo) : null,
+        },
+        include: {
+          supplier: { select: { id: true, name: true } },
+          jasa: { select: { id: true, nama: true } },
+          rekeningBank: { include: { tipeRekening: true } },
+          tipeRekening: true,
+          purchaseOrder: {
+            include: {
+              supplier: { select: { id: true, name: true, type: true } },
+              jasa: { select: { id: true, nama: true } },
+              items: {
+                include: {
+                  materialRequest: true,
+                  rabItem: {
+                    select: {
+                      id: true,
+                      name: true,
+                      rabTotalPrice: true,
+                      dailyProgress: {
+                        select: { id: true, date: true, progressPercent: true },
+                        orderBy: { date: "asc" },
+                      },
+                    },
+                  },
+                },
+              },
+              project: { select: { id: true, name: true } },
+            },
+          },
+        },
+      });
+      return res.json(enrichPembayaranApproval(updatedJatuhTempo));
+    }
+
     const poFinalId = poId ?? existing.poId;
     const poFinal = poFinalId
       ? await prisma.purchaseOrder.findUnique({
@@ -2364,11 +2416,12 @@ router.put("/pembayaran-supplier/:id", verifyToken, async (req, res) => {
       else autoStatus = "BELUM_BAYAR";
     } else {
       if (totalTagihan > 0 && totalTerbayarBaru >= totalTagihan) autoStatus = "LUNAS";
-      else autoStatus = "TEMPO";
+      else if (totalTerbayarBaru > 0) autoStatus = "PARTIAL";
+      else autoStatus = "BELUM_BAYAR";
     }
 
     if (status && ["PENDING", "PARTIAL", "PAID", "BELUM_BAYAR", "BON", "LUNAS", "TEMPO"].includes(status)) {
-      autoStatus = status === "PAID" ? "LUNAS" : status === "PARTIAL" ? "TEMPO" : status;
+      autoStatus = status === "PAID" ? "LUNAS" : status;
     }
 
     const nominalJurnal = isRejectedRevision
@@ -2445,7 +2498,7 @@ router.put("/pembayaran-supplier/:id", verifyToken, async (req, res) => {
         totalTerbayar: totalTerbayarBaru,
         sisaBayar: sisaBayarBaru,
         metodeBayar: metodeFinal,
-        jatuhTempo: jatuhTempo ? new Date(jatuhTempo) : existing.jatuhTempo,
+        jatuhTempo: jatuhTempo !== undefined ? (jatuhTempo ? new Date(jatuhTempo) : null) : existing.jatuhTempo,
         tanggalBayar: nominalJurnal > 0 ? tanggalBayarFinal : existing.tanggalBayar,
         bankAccount,
         rekeningBankId: rekeningBankId || existing.rekeningBankId || null,
