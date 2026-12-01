@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { Banknote, Plus, Search, Save, X, Edit2, Wrench, RotateCcw, AlertCircle, Printer } from 'lucide-react';
+import { Banknote, Plus, Search, Save, X, Edit2, Wrench, RotateCcw, AlertCircle, AlertTriangle, Printer, Trash2 } from 'lucide-react';
 import Header from '../components/Header';
 import { purchasingService } from '../services/purchasingService';
 import { poService } from '../services/poService';
@@ -132,6 +132,25 @@ const PembayaranSupplierPage = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [joProgressData, setJoProgressData] = useState(null);
   const [printingId, setPrintingId] = useState(null);
+
+  const [voidTarget, setVoidTarget] = useState(null);
+  const [isVoiding, setIsVoiding] = useState(false);
+
+  const handleConfirmVoid = async () => {
+    if (!voidTarget) return;
+    setIsVoiding(true);
+    try {
+      const res = await purchasingService.deletePembayaranSupplier(voidTarget.id);
+      toast.success(res?.message || 'Pembayaran & PO Jasa berhasil di-void.');
+      setVoidTarget(null);
+      fetchPembayarans();
+      fetchMasters();
+    } catch (err) {
+      toast.error(err.message || 'Gagal melakukan void pembayaran');
+    } finally {
+      setIsVoiding(false);
+    }
+  };
 
   const handlePrintInvoice = async (id) => {
     try {
@@ -593,6 +612,14 @@ const PembayaranSupplierPage = () => {
                               </button>
                             );
                           })()}
+
+                          <button
+                            onClick={() => setVoidTarget(p)}
+                            className="p-1.5 text-[#888] hover:text-red-400 bg-white/5 hover:bg-red-500/15 rounded transition-colors"
+                            title="Void / Hapus Pembayaran & Kembalikan ke Purchasing"
+                          >
+                            <Trash2 size={14} />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -897,6 +924,79 @@ const PembayaranSupplierPage = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Modal Konfirmasi Void / Hapus Pembayaran Jasa */}
+      {voidTarget && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-[#181510] border border-red-500/40 rounded-2xl w-full max-w-md shadow-2xl">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[#2a2a2a]">
+              <div className="flex items-center gap-2 text-red-400">
+                <AlertTriangle size={20} />
+                <h3 className="text-lg font-bold">Void / Hapus Pembayaran Jasa</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isVoiding && setVoidTarget(null)}
+                className="text-[#888] hover:text-white"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6 space-y-3 text-sm text-[#ccc]">
+              <p>
+                Apakah Anda yakin ingin melakukan <strong className="text-red-400">Void &amp; Hapus</strong> pada invoice jasa ini?
+              </p>
+              <div className="bg-[#0c0b09] border border-[#2a2a2a] rounded-lg p-3 space-y-1 text-xs">
+                <div>
+                  <span className="text-[#888]">No. Invoice / Ref:</span>{' '}
+                  <span className="text-white font-mono">{voidTarget.noPembayaran || voidTarget.id.slice(0, 8)}</span>
+                </div>
+                <div>
+                  <span className="text-[#888]">Jasa / Vendor:</span>{' '}
+                  <span className="text-white">{voidTarget.jasa?.nama || voidTarget.purchaseOrder?.jasa?.nama || '-'}</span>
+                </div>
+                {voidTarget.purchaseOrder?.poNumber && (
+                  <div>
+                    <span className="text-[#888]">No. PO:</span>{' '}
+                    <span className="text-[#38bdf8] font-mono">{voidTarget.purchaseOrder.poNumber}</span>
+                  </div>
+                )}
+                <div>
+                  <span className="text-[#888]">Total Tagihan:</span>{' '}
+                  <span className="text-[#d4af37] font-mono">{fmtRp(voidTarget.totalTagihan || 0)}</span>
+                </div>
+              </div>
+              <ul className="list-disc list-inside text-xs text-amber-300/90 space-y-1">
+                <li>Data invoice/pembayaran jasa ini akan dihapus permanen.</li>
+                {voidTarget.purchaseOrder && (
+                  <li>PO Jasa terkait akan dihapus &amp; kembali ke kondisi sebelum PO (Purchasing).</li>
+                )}
+                {(voidTarget.isPostedKasBank || (voidTarget.bukuBesarTransaksi && voidTarget.bukuBesarTransaksi.length > 0)) && (
+                  <li>Transaksi Kas/Bank terkait akan dihapus &amp; saldo akun dihitung ulang otomatis.</li>
+                )}
+              </ul>
+            </div>
+            <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-[#2a2a2a]">
+              <button
+                type="button"
+                disabled={isVoiding}
+                onClick={() => setVoidTarget(null)}
+                className="px-4 py-2 text-[#888] hover:text-white font-medium rounded-lg hover:bg-white/5 transition-colors"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isVoiding}
+                onClick={handleConfirmVoid}
+                className="flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white font-semibold px-4 py-2 rounded-lg transition-colors disabled:opacity-50"
+              >
+                <Trash2 size={15} />
+                {isVoiding ? 'Memproses Void...' : 'Ya, Void & Hapus'}
+              </button>
+            </div>
           </div>
         </div>
       )}

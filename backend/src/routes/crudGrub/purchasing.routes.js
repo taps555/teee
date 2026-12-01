@@ -3008,6 +3008,171 @@ router.put(
 );
 
 /**
+ * DELETE /api/pembayaran-supplier/:id
+ * Void / Hapus pembayaran supplier atau jasa, rollback Buku Besar Kas/Bank (jika sudah posting),
+ * hapus PengajuanPembayaran & PurchaseOrder terkait, serta kembalikan orderedVolume MaterialRequestItem
+ * agar item kembali ke kondisi sebelum PO (harus buat PO ulang di Purchasing).
+ */
+router.delete(
+  "/pembayaran-supplier/:id",
+  verifyToken,
+  authorizeRoles("OWNER", "FINANCE", "ADMIN"),
+  async (req, res) => {
+    try {
+      const existing = await prisma.pembayaranSupplier.findUnique({
+        where: { id: req.params.id },
+        include: {
+          purchaseOrder: {
+            include: {
+              items: {
+                include: {
+                  deliveryReceipts: { select: { id: true } },
+                },
+              },
+              returPembelian: { select: { id: true } },
+            },
+          },
+        },
+      });
+
+      if (!existing) {
+        return res.status(404).json({ error: "Data invoice/pembayaran tidak ditemukan." });
+      }
+
+      const po = existing.purchaseOrder;
+      if (po) {
+        const hasDeliveryReceipt = (po.items || []).some(
+          (it) => Array.isArray(it.deliveryReceipts) && it.deliveryReceipts.length > 0
+        );
+        if (hasDeliveryReceipt) {
+          return res.status(400).json({
+            error:
+              "Void diblokir: PO ini sudah memiliki Penerimaan Barang (Delivery Receipt). Hapus/batalkan penerimaan barang terlebih dahulu.",
+          });
+        }
+
+        if (Array.isArray(po.returPembelian) && po.returPembelian.length > 0) {
+          return res.status(400).json({
+            error:
+              "Void diblokir: PO ini sudah memiliki data Retur Pembelian. Hapus data retur terlebih dahulu.",
+          });
+        }
+      }
+
+      const affectedAccounts = new Map();
+      let deletedGlCount = 0;
+
+      await prisma.$transaction(async (tx) => {
+        const poId = po?.id || existing.poId || null;
+
+        // 1. Kumpulkan & hapus semua transaksi Buku Besar Kas/Bank terkait
+        const glOrFilters = [{ pembayaranId: existing.id }];
+        if (existing.pengajuanId) glOrFilters.push({ pengajuanId: existing.pengajuanId });
+        if (poId) glOrFilters.push({ poId });
+
+        const glRows = await tx.bukuBesarTransaksi.findMany({
+          where: { OR: glOrFilters },
+          select: { id: true, tipeAkun: true, namaAkun: true },
+        });
+
+        for (const gl of glRows) {
+          if (gl.tipeAkun && gl.namaAkun) {
+            affectedAccounts.set(`${gl.tipeAkun}::${gl.namaAkun}`, {
+              tipeAkun: gl.tipeAkun,
+              namaAkun: gl.namaAkun,
+            });
+          }
+        }
+
+        if (glRows.length > 0) {
+          const delGl = await tx.bukuBesarTransaksi.deleteMany({
+            where: { id: { in: glRows.map((r) => r.id) } },
+          });
+          deletedGlCount = delGl.count;
+        }
+
+        // 2. Hapus PembayaranSupplier terkait (invoice ini & invoice lain pada PO yang sama jika ada)
+        if (poId) {
+          await tx.pembayaranSupplier.deleteMany({
+            where: { OR: [{ id: existing.id }, { poId }] },
+          });
+        } else {
+          await tx.pembayaranSupplier.delete({
+            where: { id: existing.id },
+          });
+        }
+
+        // 3. Hapus PengajuanPembayaran terkait
+        const pengajuanFilters = [];
+        if (existing.pengajuanId) pengajuanFilters.push({ id: existing.pengajuanId });
+        if (poId) pengajuanFilters.push({ poId });
+        if (pengajuanFilters.length > 0) {
+          await tx.pengajuanPembayaran.deleteMany({
+            where: { OR: pengajuanFilters },
+          });
+        }
+
+        // 4. Jika ada PO, lepaskan relasi opsional, rollback orderedVolume MR, dan hapus PO
+        if (po) {
+          await tx.permintaanHabisPakai.updateMany({
+            where: { poHabisPakaiId: po.id },
+            data: { poHabisPakaiId: null, status: "PENDING" },
+          });
+          await tx.permintaanHabisPakai.updateMany({
+            where: { poId: po.id },
+            data: { poId: null },
+          });
+          await tx.invoicePenagihan.updateMany({
+            where: { poId: po.id },
+            data: { poId: null },
+          });
+
+          // Rollback orderedVolume di MaterialRequestItem agar item kembali tersedia di Purchasing
+          for (const item of po.items || []) {
+            if (!item.materialRequestId) continue;
+            const mrItem = await tx.materialRequestItem.findUnique({
+              where: { id: item.materialRequestId },
+              select: { id: true, orderedVolume: true },
+            });
+            if (!mrItem) continue;
+            const rolledBack = Math.max(0, Number(mrItem.orderedVolume || 0) - Number(item.qty || 0));
+            await tx.materialRequestItem.update({
+              where: { id: mrItem.id },
+              data: { orderedVolume: rolledBack },
+            });
+          }
+
+          await tx.purchaseOrder.delete({
+            where: { id: po.id },
+          });
+        }
+      });
+
+      // 5. Hitung ulang saldoBerjalan pada akun Kas/Bank yang terdampak
+      if (affectedAccounts.size > 0) {
+        const { recalcSaldo } = require("./glBank.routes.js");
+        if (typeof recalcSaldo === "function") {
+          for (const acc of affectedAccounts.values()) {
+            await recalcSaldo(acc.tipeAkun, acc.namaAkun);
+          }
+        }
+      }
+
+      res.json({
+        message: po
+          ? `Pembayaran & PO ${po.poNumber || ""} berhasil di-void. Item dikembalikan ke kondisi sebelum PO.`
+          : "Pembayaran berhasil dihapus / di-void.",
+        deletedPoNumber: po?.poNumber || null,
+        rolledBackGlCount: deletedGlCount,
+      });
+    } catch (error) {
+      console.error("Void Pembayaran Supplier Error:", error);
+      res.status(500).json({ error: error.message || "Gagal melakukan void pembayaran" });
+    }
+  }
+);
+
+/**
  * POST /api/pembayaran-supplier/bulk-approve-atasan
  * Atasan menyetujui beberapa permintaan bayar sekaligus di menu Permintaan Bayar
  */

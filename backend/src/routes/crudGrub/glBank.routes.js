@@ -1890,3 +1890,4 @@ router.get("/laporan-laba/export-excel", verifyToken, async (req, res) => {
 
 module.exports = router;
 module.exports.createTransaksiBukuBesar = createTransaksiBukuBesar;
+module.exports.recalcSaldo = recalcSaldo;
