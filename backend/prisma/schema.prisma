@@ -916,10 +916,12 @@ model DesignQuotation {
   quotationDate  DateTime      @default(now())
   discount       Decimal       @default(0) @db.Decimal(18, 2)
 
-  item3dVolume Decimal @db.Decimal(14, 4)
-  item3dPrice  Decimal @db.Decimal(18, 2)
-  item2dVolume Decimal @db.Decimal(14, 4)
-  item2dPrice  Decimal @db.Decimal(18, 2)
+  item3dVolume Decimal @default(0) @db.Decimal(14, 4)
+  item3dPrice  Decimal @default(0) @db.Decimal(18, 2)
+  item2dVolume Decimal @default(0) @db.Decimal(14, 4)
+  item2dPrice  Decimal @default(0) @db.Decimal(18, 2)
+  unitCount    Decimal @default(0) @db.Decimal(14, 4)
+  unitPrice    Decimal @default(0) @db.Decimal(18, 2)
 
   invoicePenjualanDesain InvoicePenjualanDesain[]
 

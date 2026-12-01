@@ -11,6 +11,7 @@ import {
 import { useProjects } from '../hooks/useProjects';
 import { useSurveys } from '../hooks/useSurveys';
 import { surveyService } from '../services/surveyService';
+import { buildDocumentFilename } from '../services/authenticatedDocumentService';
 import toast from 'react-hot-toast';
 import { compressImage } from '../utils/imageCompression';
 
@@ -505,9 +506,10 @@ function SurveyModal({ isOpen, onClose, projectId, onSuccess, initialData }) {
 // ================================================================
 // SUB-KOMPONEN: BARIS SURVEY DENGAN EXPAND DETAIL
 // ================================================================
-function SurveyRow({ survey, onDelete, onEdit }) {
+function SurveyRow({ survey, projectName, onDelete, onEdit }) {
   const [expanded, setExpanded] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const pdfFilename = buildDocumentFilename('Data_Survey', projectName || 'Project', survey.surveyDate);
 
   const handleDelete = async () => {
     if (!window.confirm(`Hapus laporan survey tanggal ${new Date(survey.surveyDate).toLocaleDateString('id-ID')}?`)) return;
@@ -559,7 +561,7 @@ function SurveyRow({ survey, onDelete, onEdit }) {
             <button
               className={styles.btnIcon}
               type="button"
-              onClick={async () => { try { await surveyService.openPdf(survey.id, 'view'); } catch (error) { toast.error(error.message); } }}
+              onClick={async () => { try { await surveyService.openPdf(survey.id, 'view', pdfFilename); } catch (error) { toast.error(error.message); } }}
               style={{ textDecoration: 'none' }}
             >
               <Eye size={14} /> PDF
@@ -567,7 +569,7 @@ function SurveyRow({ survey, onDelete, onEdit }) {
             <button
               className={styles.btnGold}
               type="button"
-              onClick={async () => { try { await surveyService.openPdf(survey.id, 'download'); } catch (error) { toast.error(error.message); } }}
+              onClick={async () => { try { await surveyService.openPdf(survey.id, 'download', pdfFilename); } catch (error) { toast.error(error.message); } }}
               style={{ padding: '7px 12px', fontSize: '0.78rem' }}
             >
               <FileDown size={13} /> Unduh
@@ -855,6 +857,7 @@ const DataSurvey = ({ initialProjectId = null }) => {
                   <SurveyRow
                     key={survey.id}
                     survey={survey}
+                    projectName={selectedProject?.name}
                     onDelete={deleteSurvey}
                     onEdit={() => { setEditingSurvey(survey); setIsModalOpen(true); }}
                   />

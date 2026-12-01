@@ -384,6 +384,22 @@ async function getSurveyForPdf(surveyId) {
   return survey;
 }
 
+function safeSurveyFilenamePart(value, fallback = "Project") {
+  const cleaned = String(value || "")
+    .replace(/[^a-z0-9]+/gi, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 80);
+  return cleaned || fallback;
+}
+
+function buildSurveyPdfFilename(survey) {
+  const projectPart = safeSurveyFilenamePart(survey?.project?.name, "Project");
+  const datePart = survey?.surveyDate
+    ? new Date(survey.surveyDate).toISOString().slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+  return `Data_Survey_${projectPart}_${datePart}.pdf`;
+}
+
 /**
  * GET /surveys/:id/pdf/view
  */
@@ -395,7 +411,7 @@ router.get("/surveys/:id/pdf/view", verifyToken, async (req, res) => {
 
     res.set({
       "Content-Type": "application/pdf",
-      "Content-Disposition": `inline; filename="survey-${req.params.id}.pdf"`,
+      "Content-Disposition": `inline; filename="${buildSurveyPdfFilename(survey)}"`,
     });
     streamSurveyPdf(survey, res);
   } catch (error) {
@@ -413,13 +429,9 @@ router.get("/surveys/:id/pdf/download", verifyToken, async (req, res) => {
     if (!survey)
       return res.status(404).json({ error: "Laporan survey tidak ditemukan." });
 
-    const fileName = `Survey-${survey.surveyorName || "Report"}-${
-      new Date(survey.surveyDate).toISOString().split("T")[0]
-    }.pdf`.replace(/\s+/g, "_");
-
     res.set({
       "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="${fileName}"`,
+      "Content-Disposition": `attachment; filename="${buildSurveyPdfFilename(survey)}"`,
     });
     streamSurveyPdf(survey, res);
   } catch (error) {

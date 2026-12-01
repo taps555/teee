@@ -72,8 +72,9 @@ function calcDesignQuotationTotal(quotation) {
   if (!quotation) return 0;
   const part3d = Math.round(num(quotation.item3dVolume) * num(quotation.item3dPrice));
   const part2d = Math.round(num(quotation.item2dVolume) * num(quotation.item2dPrice));
+  const partUnit = Math.round(num(quotation.unitCount) * num(quotation.unitPrice));
   const discount = Math.round(num(quotation.discount));
-  return Math.max(0, part3d + part2d - discount);
+  return Math.max(0, part3d + part2d + partUnit - discount);
 }
 
 function getYearBounds(dateInput) {

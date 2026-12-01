@@ -248,18 +248,24 @@ function hasPresentValue(val) {
   return val !== null && val !== undefined && val !== "";
 }
 
+function hasPositiveDimension(val) {
+  return hasPresentValue(val) && Number(val) > 0;
+}
+
 function isUnitOnlyDimension(d) {
   if (!d) return false;
   const hasDim =
-    hasPresentValue(d.panjang) ||
-    hasPresentValue(d.lebar) ||
-    hasPresentValue(d.tinggi);
+    hasPositiveDimension(d.panjang) ||
+    hasPositiveDimension(d.lebar) ||
+    hasPositiveDimension(d.tinggi);
   return hasPresentValue(d.unit) && !hasDim;
 }
 
 function getUkuranRowBorderXs(dims, x0, x1, x2, x3, x4, xEnd) {
-  const hasUnitOnly = (dims || []).some(isUnitOnlyDimension);
-  if (hasUnitOnly) {
+  const hasAnyUnit = (dims || []).some(
+    (d) => isUnitOnlyDimension(d) || hasPresentValue(d?.unit),
+  );
+  if (hasAnyUnit) {
     return [x0, x1, x2, x3, x4, xEnd];
   }
   const ukuranSubW = COL.ukuran / UKURAN_SUBCOLS;
@@ -278,6 +284,7 @@ function getUkuranRowBorderXs(dims, x0, x1, x2, x3, x4, xEnd) {
 
 function drawUkuranColumn(doc, dims, x, y, width) {
   const subW = width / UKURAN_SUBCOLS;
+  doc.lineWidth(0.5);
 
   if (!dims || dims.length === 0) {
     doc.rect(x, y, width, UKURAN_VALUE_H).stroke(BORDER);
@@ -298,8 +305,8 @@ function drawUkuranColumn(doc, dims, x, y, width) {
         .text("UNIT", x, cy + 3, { width, align: "center" });
       cy += UKURAN_LABEL_H;
 
+      doc.rect(x, cy, width, UKURAN_VALUE_H).fillAndStroke("#ffffff", BORDER);
       doc.font("Helvetica").fontSize(7.5).fillColor(GREY_TEXT);
-      doc.rect(x, cy, width, UKURAN_VALUE_H).stroke(BORDER);
       doc.text(`${fmtNum(d.unit)} Unit`, x, cy + 4, { width, align: "center" });
       cy += UKURAN_VALUE_H;
       return;

@@ -1,3 +1,19 @@
+export function buildDocumentFilename(prefix, subject, dateValue) {
+  const cleanPrefix = String(prefix || 'Dokumen')
+    .replace(/[^a-z0-9]+/gi, '_')
+    .replace(/^_+|_+$/g, '') || 'Dokumen';
+  const cleanSubject = String(subject || '')
+    .replace(/[^a-z0-9]+/gi, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 80);
+  const parsedDate = dateValue ? new Date(dateValue) : null;
+  const datePart = parsedDate && !Number.isNaN(parsedDate.getTime())
+    ? parsedDate.toISOString().slice(0, 10)
+    : '';
+  const parts = [cleanPrefix, cleanSubject, datePart].filter(Boolean);
+  return `${parts.join('_')}.pdf`;
+}
+
 function parseDispositionFilename(headerValue) {
   if (!headerValue) return null;
   const utf8Match = headerValue.match(/filename\*=UTF-8''([^;]+)/i);
