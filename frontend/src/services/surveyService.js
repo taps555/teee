@@ -1,5 +1,6 @@
 // src/services/surveyService.js
 import { fetchAPI } from './api';
+import { openAuthenticatedDocument } from './authenticatedDocumentService';
 
 const BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
 
@@ -27,28 +28,12 @@ export const surveyService = {
     fetchAPI(`/surveys/${surveyId}`, { method: 'DELETE' }),
 
   // PDF authenticated: browser <a href> tidak dapat mengirim Authorization.
-  openPdf: async (surveyId, mode = 'view') => {
-    const token = localStorage.getItem('token');
+  openPdf: (surveyId, mode = 'view', fallbackFilename = 'Data_Survey.pdf') => {
     const path = mode === 'download' ? 'download' : 'view';
-    const response = await fetch(`${BASE_URL}/api/surveys/${surveyId}/pdf/${path}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    return openAuthenticatedDocument(`${BASE_URL}/api/surveys/${surveyId}/pdf/${path}`, {
+      download: mode === 'download',
+      filename: fallbackFilename,
     });
-    if (!response.ok) {
-      const error = await response.json().catch(() => null);
-      throw new Error(error?.error || `Gagal memuat PDF (${response.status}).`);
-    }
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    if (mode === 'download') {
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `survey-${surveyId}.pdf`;
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } else {
-      window.open(url, '_blank', 'noopener,noreferrer');
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-    }
   },
 
   // Hasil desain 3D per project: screenshot/render + link Google Drive.

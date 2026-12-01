@@ -65,6 +65,7 @@ const corsOptions = {
     return callback(new Error("Not allowed by CORS"));
   },
   credentials: true,
+  exposedHeaders: ["Content-Disposition"],
 };
 app.use(cors(corsOptions));
 app.use(

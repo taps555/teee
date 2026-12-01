@@ -46,13 +46,15 @@
 .searchBox {
   display: flex; align-items: center; background-color: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 20px; padding: 8px 16px; gap: 8px;
+  border-radius: 4px; padding: 0 12px; gap: 8px; height: 36px;
+  width: 100%; max-width: 420px;
+  box-sizing: border-box;
   transition: border-color 0.2s ease;
 }
 .searchBox:focus-within { border-color: var(--gold); }
 .searchBox input {
   background: transparent; border: none; color: var(--text); outline: none;
-  font-family: var(--font-body); font-size: 0.85rem; width: 220px;
+  font-family: var(--font-body); font-size: 0.85rem; width: 100%;
 }
 .searchClearBtn {
   background: transparent;
@@ -85,11 +87,20 @@
 /* Toolbar */
 .boardToolbar {
   display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 32px;
+}
+.toolbarTopRow {
+  display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
   gap: 16px;
-  padding: 20px 32px;
+}
+.toolbarSearchRow {
+  display: flex;
+  align-items: center;
 }
 .filterGroup {
   display: flex;
@@ -230,15 +241,16 @@
     grid-template-columns: 1fr;
   }
   .boardNavbar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 16px;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 20px;
   }
-  .boardActions {
-    justify-content: space-between;
+  .boardToolbar {
+    padding: 16px 20px;
   }
-  .searchBox input {
-    width: 100%;
+  .searchBox {
+    max-width: 100%;
   }
 }
 
@@ -450,6 +462,37 @@
   color: var(--text);
 }
 .clientText { font-size: 0.75rem; color: var(--text-muted); margin: 0 0 16px 0; }
+
+.rabSummaryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  background-color: rgba(201, 162, 75, 0.06);
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+}
+.rabSummaryLabel {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.rabSummaryValue {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--gold-bright);
+}
+.rabSummaryEmpty {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
 
 .progressBarContainer { margin-top: auto; padding-top: 8px; }
 .progressInfo {

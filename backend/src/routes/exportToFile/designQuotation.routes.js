@@ -124,10 +124,16 @@ function placeImage(doc, name, x, y, options) {
   return Boolean(file);
 }
 
-function sumSurveyArea(survey) {
+function sumSurveyMetrics(survey) {
   return (survey?.areas ?? [])
     .flatMap((area) => area.dimensions ?? [])
-    .reduce((total, dimension) => total + toNumber(dimension.luasan), 0);
+    .reduce(
+      (acc, dimension) => ({
+        area: acc.area + toNumber(dimension.luasan),
+        unitCount: acc.unitCount + toNumber(dimension.unit),
+      }),
+      { area: 0, unitCount: 0 },
+    );
 }
 
 function quotationTotals(quotation) {
@@ -135,10 +141,12 @@ function quotationTotals(quotation) {
     toNumber(quotation.item3dVolume) * toNumber(quotation.item3dPrice);
   const item2dTotal =
     toNumber(quotation.item2dVolume) * toNumber(quotation.item2dPrice);
-  const subtotal = item3dTotal + item2dTotal;
+  const unitTotal =
+    toNumber(quotation.unitCount) * toNumber(quotation.unitPrice);
+  const subtotal = item3dTotal + item2dTotal + unitTotal;
   const discount = Math.max(0, toNumber(quotation.discount));
   const total = Math.max(0, subtotal - discount);
-  return { item3dTotal, item2dTotal, subtotal, discount, total };
+  return { item3dTotal, item2dTotal, unitTotal, subtotal, discount, total };
 }
 
 /* ------------------------------------------------------------------ */
@@ -345,8 +353,13 @@ function drawDetailsPage(doc, fonts, quotation) {
   });
 
   // --- Data tabel ---
-  const rows = [
-    [
+  const hasArea =
+    toNumber(quotation.item3dVolume) > 0 ||
+    toNumber(quotation.item2dVolume) > 0;
+  const hasUnit = toNumber(quotation.unitCount) > 0;
+  const rows = [];
+  if (hasArea) {
+    rows.push([
       "1",
       `Desain ${projectName}`,
       "Gambar Visual 3D",
@@ -354,8 +367,8 @@ function drawDetailsPage(doc, fonts, quotation) {
       number(quotation.item3dVolume),
       money(quotation.item3dPrice),
       money(totals.item3dTotal),
-    ],
-    [
+    ]);
+    rows.push([
       "",
       "",
       "Gambar Detail Interior 2D",
@@ -363,8 +376,30 @@ function drawDetailsPage(doc, fonts, quotation) {
       number(quotation.item2dVolume),
       money(quotation.item2dPrice),
       money(totals.item2dTotal),
-    ],
-  ];
+    ]);
+  }
+  if (hasUnit) {
+    rows.push([
+      hasArea ? "2" : "1",
+      hasArea ? "Desain Item / Unit" : `Desain ${projectName}`,
+      "Design 3D & DED (2D)",
+      "unit",
+      number(quotation.unitCount),
+      money(quotation.unitPrice),
+      money(totals.unitTotal),
+    ]);
+  }
+  if (rows.length === 0) {
+    rows.push([
+      "1",
+      `Desain ${projectName}`,
+      "Gambar Visual 3D",
+      "m2",
+      number(0),
+      money(0),
+      money(0),
+    ]);
+  }
   const summary = [
     ["JUMLAH TOTAL", money(totals.subtotal), false],
     ["DISC", totals.discount > 0 ? money(totals.discount) : "Rp -", false],
@@ -434,8 +469,15 @@ function drawDetailsPage(doc, fonts, quotation) {
     );
   }
   drawDashedLine(doc, colX[3], subHeaderY, colX[5], subHeaderY);
-  drawDashedLine(doc, tableX, dataTop, tableX + tableW, dataTop);
-  drawDashedLine(doc, tableX, dataTop + rowH, tableX + tableW, dataTop + rowH);
+  for (let r = 0; r < rows.length; r += 1) {
+    drawDashedLine(
+      doc,
+      tableX,
+      dataTop + r * rowH,
+      tableX + tableW,
+      dataTop + r * rowH,
+    );
+  }
   summary.forEach((_, i) => {
     const y = summaryTop + i * summaryH;
     drawDashedLine(doc, tableX, y, tableX + tableW, y);
@@ -567,64 +609,125 @@ router.get("/projects/:projectId/design-quotations", async (req, res) => {
   }
 });
 
+async function resolveQuotationPayload({ projectId, body, existing = null }) {
+  const price3d =
+    body.item3dPrice !== undefined
+      ? toNumber(body.item3dPrice)
+      : toNumber(existing?.item3dPrice);
+  const price2d =
+    body.item2dPrice !== undefined
+      ? toNumber(body.item2dPrice)
+      : toNumber(existing?.item2dPrice);
+  const unitPrice =
+    body.unitPrice !== undefined
+      ? toNumber(body.unitPrice)
+      : toNumber(existing?.unitPrice);
+  const discount =
+    body.discount !== undefined
+      ? toNumber(body.discount)
+      : toNumber(existing?.discount);
+
+  if (Math.min(price3d, price2d, unitPrice, discount) < 0) {
+    const err = new Error("Harga dan diskon tidak boleh negatif.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const surveyReportId =
+    body.surveyReportId !== undefined
+      ? body.surveyReportId || null
+      : (existing?.surveyReportId ?? null);
+
+  let volume;
+  let unitCount;
+  if (surveyReportId) {
+    const survey = await prisma.surveyReport.findFirst({
+      where: { id: surveyReportId, projectId },
+      include: { areas: { include: { dimensions: true } } },
+    });
+    if (!survey) {
+      const err = new Error("Survey tidak ditemukan di project ini.");
+      err.statusCode = 404;
+      throw err;
+    }
+    const metrics = sumSurveyMetrics(survey);
+    volume = body.volume !== undefined ? toNumber(body.volume) : metrics.area;
+    unitCount =
+      body.unitCount !== undefined ? toNumber(body.unitCount) : metrics.unitCount;
+  } else {
+    volume =
+      body.volume !== undefined
+        ? toNumber(body.volume)
+        : toNumber(existing?.item3dVolume);
+    unitCount =
+      body.unitCount !== undefined
+        ? toNumber(body.unitCount)
+        : toNumber(existing?.unitCount);
+  }
+
+  if (volume < 0 || unitCount < 0) {
+    const err = new Error("Volume dan jumlah unit tidak boleh negatif.");
+    err.statusCode = 400;
+    throw err;
+  }
+  if (volume <= 0 && unitCount <= 0) {
+    const err = new Error(
+      "Pilih survey yang memiliki luasan/unit atau isi volume/unit manual.",
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+  if (volume > 0 && (price3d <= 0 || price2d <= 0)) {
+    const err = new Error("Harga Design 3D dan DED per m² harus diisi.");
+    err.statusCode = 400;
+    throw err;
+  }
+  if (unitCount > 0 && unitPrice <= 0) {
+    const err = new Error("Harga per unit harus diisi.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const quotationDate = body.quotationDate
+    ? new Date(body.quotationDate)
+    : (existing?.quotationDate ?? new Date());
+
+  return {
+    surveyReportId,
+    quotationDate,
+    discount,
+    item3dVolume: volume,
+    item3dPrice: volume > 0 ? price3d : 0,
+    item2dVolume: volume,
+    item2dPrice: volume > 0 ? price2d : 0,
+    unitCount,
+    unitPrice: unitCount > 0 ? unitPrice : 0,
+  };
+}
+
 router.post("/projects/:projectId/design-quotations", async (req, res) => {
   try {
     const { projectId } = req.params;
-    const { surveyReportId, quotationDate } = req.body;
-    const price3d = toNumber(req.body.item3dPrice);
-    const price2d = toNumber(req.body.item2dPrice);
-    const discount = toNumber(req.body.discount);
-
-    if (Math.min(price3d, price2d, discount) < 0) {
-      return res
-        .status(400)
-        .json({ error: "Harga dan diskon tidak boleh negatif." });
-    }
-
     const project = await prisma.project.findUnique({
       where: { id: projectId },
     });
     if (!project)
       return res.status(404).json({ error: "Project tidak ditemukan." });
 
-    let volume;
-    if (surveyReportId) {
-      const survey = await prisma.surveyReport.findFirst({
-        where: { id: surveyReportId, projectId },
-        include: { areas: { include: { dimensions: true } } },
-      });
-      if (!survey)
-        return res
-          .status(404)
-          .json({ error: "Survey tidak ditemukan di project ini." });
-      volume = sumSurveyArea(survey);
-    } else {
-      volume = toNumber(req.body.volume);
-    }
-
-    if (volume <= 0) {
-      return res
-        .status(400)
-        .json({
-          error: "Pilih survey yang memiliki luasan m² atau isi volume manual.",
-        });
-    }
+    const data = await resolveQuotationPayload({
+      projectId,
+      body: req.body || {},
+    });
 
     const row = await prisma.designQuotation.create({
-      data: {
-        projectId,
-        surveyReportId: surveyReportId || null,
-        quotationDate: quotationDate ? new Date(quotationDate) : new Date(),
-        discount,
-        item3dVolume: volume,
-        item3dPrice: price3d,
-        item2dVolume: volume,
-        item2dPrice: price2d,
-      },
+      data: { projectId, ...data },
       include: { surveyReport: true },
     });
     res.status(201).json(row);
   } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     console.error("Error Create Design Quotation:", error);
     res
       .status(400)
@@ -632,7 +735,7 @@ router.post("/projects/:projectId/design-quotations", async (req, res) => {
   }
 });
 
-// Ubah penawaran desain (harga, volume, diskon, tanggal, sumber survey).
+// Ubah penawaran desain (harga, volume, unit, diskon, tanggal, sumber survey).
 router.patch("/design-quotations/:id", async (req, res) => {
   try {
     const existing = await prisma.designQuotation.findUnique({
@@ -641,54 +744,22 @@ router.patch("/design-quotations/:id", async (req, res) => {
     if (!existing)
       return res.status(404).json({ error: "Penawaran desain tidak ditemukan." });
 
-    const price3d = req.body.item3dPrice !== undefined ? toNumber(req.body.item3dPrice) : Number(existing.item3dPrice);
-    const price2d = req.body.item2dPrice !== undefined ? toNumber(req.body.item2dPrice) : Number(existing.item2dPrice);
-    const discount = req.body.discount !== undefined ? toNumber(req.body.discount) : Number(existing.discount);
-    if (Math.min(price3d, price2d, discount) < 0) {
-      return res.status(400).json({ error: "Harga dan diskon tidak boleh negatif." });
-    }
-
-    const surveyReportId = req.body.surveyReportId !== undefined
-      ? (req.body.surveyReportId || null)
-      : existing.surveyReportId;
-
-    let volume;
-    if (surveyReportId) {
-      const survey = await prisma.surveyReport.findFirst({
-        where: { id: surveyReportId, projectId: existing.projectId },
-        include: { areas: { include: { dimensions: true } } },
-      });
-      if (!survey)
-        return res.status(404).json({ error: "Survey tidak ditemukan di project ini." });
-      volume = sumSurveyArea(survey);
-    } else {
-      volume = req.body.volume !== undefined ? toNumber(req.body.volume) : Number(existing.item3dVolume);
-    }
-    if (volume <= 0) {
-      return res.status(400).json({
-        error: "Pilih survey yang memiliki luasan m² atau isi volume manual.",
-      });
-    }
-
-    const quotationDate = req.body.quotationDate
-      ? new Date(req.body.quotationDate)
-      : existing.quotationDate;
+    const data = await resolveQuotationPayload({
+      projectId: existing.projectId,
+      body: req.body || {},
+      existing,
+    });
 
     const row = await prisma.designQuotation.update({
       where: { id: existing.id },
-      data: {
-        surveyReportId,
-        quotationDate,
-        discount,
-        item3dVolume: volume,
-        item3dPrice: price3d,
-        item2dVolume: volume,
-        item2dPrice: price2d,
-      },
+      data,
       include: { surveyReport: { select: { id: true, surveyDate: true, surveyorName: true } } },
     });
     res.json(row);
   } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     console.error("Error Update Design Quotation:", error);
     res.status(400).json({ error: error.message || "Gagal mengubah penawaran desain." });
   }
@@ -720,6 +791,14 @@ router.delete("/design-quotations/:id", async (req, res) => {
   }
 });
 
+function buildQuotationPdfFilename(quotation) {
+  const projectPart = safeFileName(quotation?.project?.name || "Project");
+  const datePart = quotation?.quotationDate
+    ? new Date(quotation.quotationDate).toISOString().slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+  return `Penawaran_Desain_${projectPart}_${datePart}.pdf`;
+}
+
 /** Satu handler untuk view (inline) dan download (attachment). */
 function pdfHandler(disposition, errorMessage) {
   return async (req, res) => {
@@ -740,7 +819,7 @@ function pdfHandler(disposition, errorMessage) {
 
       res.set({
         "Content-Type": "application/pdf",
-        "Content-Disposition": `${disposition}; filename="Penawaran_Desain_${safeFileName(quotation.project.name)}.pdf"`,
+        "Content-Disposition": `${disposition}; filename="${buildQuotationPdfFilename(quotation)}"`,
       });
       doc.pipe(res);
       doc.end();

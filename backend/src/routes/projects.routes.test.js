@@ -29,7 +29,7 @@ function loadProjectsRouterWithPrisma(mockPrisma) {
   };
 }
 
-function invokeRouter(router, { method = 'GET', url = '/', query = {} }) {
+function invokeRouter(router, { method = 'GET', url = '/', query = {}, user = undefined }) {
   return new Promise((resolve, reject) => {
     const req = {
       method,
@@ -37,6 +37,7 @@ function invokeRouter(router, { method = 'GET', url = '/', query = {} }) {
       originalUrl: `/api/projects${url}`,
       query,
       headers: {},
+      user,
     };
     const res = {
       statusCode: 200,
@@ -143,6 +144,136 @@ test('GET /api/projects attaches progress by default', async () => {
     assert.equal(res.body.length, 1);
     assert.equal(res.body[0].progress, 50);
     assert.equal(res.body[0].phase, 'CONSTRUCTION');
+    assert.equal(res.body[0].rabTotal, undefined);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('GET /api/projects attaches rabTotal for OWNER from leaf rabItems only', async () => {
+  const mockProjects = [
+    {
+      id: 'proj-1',
+      name: 'Renovasi Kantor',
+      client: { id: 'c1', name: 'PT Maju' },
+      workCategories: [],
+    },
+  ];
+  const mockPrisma = {
+    project: {
+      findMany: async () => mockProjects,
+    },
+    rabItem: {
+      findMany: async () => [
+        {
+          id: 'header-1',
+          projectId: 'proj-1',
+          parentId: null,
+          rapTotalPrice: 999999,
+          rabTotalPrice: 999999,
+          isHeaderOnly: true,
+          bvItem: null,
+          dailyProgress: [],
+        },
+        {
+          id: 'parent-1',
+          projectId: 'proj-1',
+          parentId: null,
+          rapTotalPrice: 500000,
+          rabTotalPrice: 700000,
+          isHeaderOnly: false,
+          bvItem: null,
+          dailyProgress: [],
+        },
+        {
+          id: 'leaf-1',
+          projectId: 'proj-1',
+          parentId: 'parent-1',
+          rapTotalPrice: 100000000,
+          rabTotalPrice: 150000000,
+          isHeaderOnly: false,
+          bvItem: null,
+          dailyProgress: [{ progressPercent: 20 }],
+        },
+        {
+          id: 'leaf-2',
+          projectId: 'proj-1',
+          parentId: null,
+          rapTotalPrice: 50000000,
+          rabTotalPrice: 75000000,
+          isHeaderOnly: false,
+          bvItem: null,
+          dailyProgress: [],
+        },
+      ],
+    },
+  };
+
+  const loaded = loadProjectsRouterWithPrisma(mockPrisma);
+  try {
+    const res = await invokeRouter(loaded.router, {
+      method: 'GET',
+      url: '/',
+      query: {},
+      user: { id: 'u1', role: 'OWNER' },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body[0].rabTotal, 225000000);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('GET /api/projects omits rabTotal for non-OWNER/ADMIN roles including PERENCANA', async () => {
+  const mockProjects = [
+    {
+      id: 'proj-1',
+      name: 'Renovasi Kantor',
+      client: { id: 'c1', name: 'PT Maju' },
+      workCategories: [],
+    },
+  ];
+  const mockPrisma = {
+    project: {
+      findMany: async () => mockProjects,
+    },
+    rabItem: {
+      findMany: async () => [
+        {
+          id: 'leaf-1',
+          projectId: 'proj-1',
+          parentId: null,
+          rapTotalPrice: 100000000,
+          rabTotalPrice: 150000000,
+          isHeaderOnly: false,
+          bvItem: null,
+          dailyProgress: [],
+        },
+      ],
+    },
+  };
+
+  const loaded = loadProjectsRouterWithPrisma(mockPrisma);
+  try {
+    for (const role of ['PERENCANA', 'PELAKSANA', 'FINANCE', 'PURCHASING']) {
+      const res = await invokeRouter(loaded.router, {
+        method: 'GET',
+        url: '/',
+        query: {},
+        user: { id: 'u2', role },
+      });
+      assert.equal(res.status, 200);
+      assert.equal(res.body[0].rabTotal, undefined);
+    }
+
+    const adminRes = await invokeRouter(loaded.router, {
+      method: 'GET',
+      url: '/',
+      query: {},
+      user: { id: 'u3', role: 'ADMIN' },
+    });
+    assert.equal(adminRes.status, 200);
+    assert.equal(adminRes.body[0].rabTotal, 150000000);
   } finally {
     loaded.restore();
   }

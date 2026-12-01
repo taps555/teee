@@ -50,6 +50,11 @@ const uploadCover = multer({
 
 const PROJECT_MUTATION_ROLES = ["OWNER", "ADMIN", "PERENCANA"];
 
+function isOwnerOrAdmin(user) {
+  const role = String(user?.role || "").toUpperCase();
+  return role === "OWNER" || role === "ADMIN";
+}
+
 // POST /api/projects
 // body: { name, location, hspkPeriod, interiorGrade, sipilGrade, categories?, clientId?, clientName? }
 router.post(
@@ -214,7 +219,9 @@ router.get("/:id", async (req, res, next) => {
     });
     if (!project)
       return res.status(404).json({ error: "Project tidak ditemukan" });
-    const withProgress = await attachProjectProgress(project);
+    const withProgress = await attachProjectProgress(project, {
+      includeRabTotal: isOwnerOrAdmin(req.user),
+    });
     res.json(withProgress);
   } catch (err) {
     next(err);
@@ -239,7 +246,9 @@ router.get("/", async (req, res, next) => {
     if (includeProgress === "false") {
       return res.json(projects);
     }
-    const withProgress = await attachProjectProgress(projects);
+    const withProgress = await attachProjectProgress(projects, {
+      includeRabTotal: isOwnerOrAdmin(req.user),
+    });
     res.json(withProgress);
   } catch (err) {
     next(err);

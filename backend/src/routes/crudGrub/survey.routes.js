@@ -225,6 +225,35 @@ router.put(
 );
 
 // ==========================================
+// HELPER: NORMALISASI BARIS DIMENSI SURVEY
+// ==========================================
+function toNullableDimensionNumber(val) {
+  if (val === null || val === undefined || val === "") return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+}
+
+function mapSurveyDimensions(dimensions = []) {
+  return dimensions.map((dim) => {
+    const panjang = toNullableDimensionNumber(dim.panjang);
+    const lebar = toNullableDimensionNumber(dim.lebar);
+    const tinggi = toNullableDimensionNumber(dim.tinggi);
+    const unit = toNullableDimensionNumber(dim.unit);
+    return {
+      keterangan: dim.keterangan || null,
+      panjang,
+      lebar,
+      tinggi,
+      unit,
+      luasan:
+        panjang !== null && lebar !== null && panjang > 0 && lebar > 0
+          ? panjang * lebar
+          : null,
+    };
+  });
+}
+
+// ==========================================
 // POST: CREATE SURVEY REPORT (Data + Foto multi per area, maks 20/area)
 // ==========================================
 router.post(
@@ -264,16 +293,7 @@ router.post(
           order: i,
         }));
 
-        const dimensionsToCreate = (area.dimensions || []).map((dim) => ({
-          keterangan: dim.keterangan || null,
-          panjang: dim.panjang ? Number(dim.panjang) : null,
-          lebar: dim.lebar ? Number(dim.lebar) : null,
-          tinggi: dim.tinggi ? Number(dim.tinggi) : null,
-          luasan:
-            dim.panjang && dim.lebar
-              ? Number(dim.panjang) * Number(dim.lebar)
-              : null,
-        }));
+        const dimensionsToCreate = mapSurveyDimensions(area.dimensions || []);
 
         return {
           areaName: area.areaName,
@@ -364,6 +384,22 @@ async function getSurveyForPdf(surveyId) {
   return survey;
 }
 
+function safeSurveyFilenamePart(value, fallback = "Project") {
+  const cleaned = String(value || "")
+    .replace(/[^a-z0-9]+/gi, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 80);
+  return cleaned || fallback;
+}
+
+function buildSurveyPdfFilename(survey) {
+  const projectPart = safeSurveyFilenamePart(survey?.project?.name, "Project");
+  const datePart = survey?.surveyDate
+    ? new Date(survey.surveyDate).toISOString().slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+  return `Data_Survey_${projectPart}_${datePart}.pdf`;
+}
+
 /**
  * GET /surveys/:id/pdf/view
  */
@@ -375,7 +411,7 @@ router.get("/surveys/:id/pdf/view", verifyToken, async (req, res) => {
 
     res.set({
       "Content-Type": "application/pdf",
-      "Content-Disposition": `inline; filename="survey-${req.params.id}.pdf"`,
+      "Content-Disposition": `inline; filename="${buildSurveyPdfFilename(survey)}"`,
     });
     streamSurveyPdf(survey, res);
   } catch (error) {
@@ -393,13 +429,9 @@ router.get("/surveys/:id/pdf/download", verifyToken, async (req, res) => {
     if (!survey)
       return res.status(404).json({ error: "Laporan survey tidak ditemukan." });
 
-    const fileName = `Survey-${survey.surveyorName || "Report"}-${
-      new Date(survey.surveyDate).toISOString().split("T")[0]
-    }.pdf`.replace(/\s+/g, "_");
-
     res.set({
       "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="${fileName}"`,
+      "Content-Disposition": `attachment; filename="${buildSurveyPdfFilename(survey)}"`,
     });
     streamSurveyPdf(survey, res);
   } catch (error) {
@@ -478,16 +510,7 @@ router.put("/surveys/:id", uploadSurvey.any(), async (req, res) => {
         (p, i) => ({ url: p.url, order: i }),
       );
 
-      const dimensionsToCreate = (area.dimensions || []).map((dim) => ({
-        keterangan: dim.keterangan || null,
-        panjang: dim.panjang ? Number(dim.panjang) : null,
-        lebar: dim.lebar ? Number(dim.lebar) : null,
-        tinggi: dim.tinggi ? Number(dim.tinggi) : null,
-        luasan:
-          dim.panjang && dim.lebar
-            ? Number(dim.panjang) * Number(dim.lebar)
-            : null,
-      }));
+      const dimensionsToCreate = mapSurveyDimensions(area.dimensions || []);
 
       return {
         areaName: area.areaName,

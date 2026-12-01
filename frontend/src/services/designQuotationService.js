@@ -23,5 +23,9 @@ export const designQuotationService = {
     fetchAPI(`/design-quotations/${id}`, { method: 'DELETE' }),
 
   openPdfView: (id) => openAuthenticatedDocument(`${API_ORIGIN}/api/design-quotations/${id}/pdf/view`),
-  downloadPdf: (id) => openAuthenticatedDocument(`${API_ORIGIN}/api/design-quotations/${id}/pdf/download`, { download: true, filename: `design-quotation-${id}.pdf` }),
+  downloadPdf: (id, filename = 'Penawaran_Desain.pdf') =>
+    openAuthenticatedDocument(`${API_ORIGIN}/api/design-quotations/${id}/pdf/download`, {
+      download: true,
+      filename,
+    }),
 };

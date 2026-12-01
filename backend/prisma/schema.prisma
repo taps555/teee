@@ -898,6 +898,7 @@ model SurveyDimension {
   panjang Decimal? @db.Decimal(10, 4)
   lebar   Decimal? @db.Decimal(10, 4) // Contoh: 4.1
   tinggi  Decimal? @db.Decimal(10, 4) // Contoh: 3.0
+  unit    Decimal? @db.Decimal(10, 4) // Jumlah unit untuk deskripsi berupa benda
   luasan  Decimal? @db.Decimal(10, 4) // Contoh: 12.3
 
   keterangan String? // Opsional (misal: "Jendela Kiri", "Jendela Kanan")
@@ -915,10 +916,12 @@ model DesignQuotation {
   quotationDate  DateTime      @default(now())
   discount       Decimal       @default(0) @db.Decimal(18, 2)
 
-  item3dVolume Decimal @db.Decimal(14, 4)
-  item3dPrice  Decimal @db.Decimal(18, 2)
-  item2dVolume Decimal @db.Decimal(14, 4)
-  item2dPrice  Decimal @db.Decimal(18, 2)
+  item3dVolume Decimal @default(0) @db.Decimal(14, 4)
+  item3dPrice  Decimal @default(0) @db.Decimal(18, 2)
+  item2dVolume Decimal @default(0) @db.Decimal(14, 4)
+  item2dPrice  Decimal @default(0) @db.Decimal(18, 2)
+  unitCount    Decimal @default(0) @db.Decimal(14, 4)
+  unitPrice    Decimal @default(0) @db.Decimal(18, 2)
 
   invoicePenjualanDesain InvoicePenjualanDesain[]
 

@@ -11,6 +11,7 @@ import {
 import { useProjects } from '../hooks/useProjects';
 import { useSurveys } from '../hooks/useSurveys';
 import { surveyService } from '../services/surveyService';
+import { buildDocumentFilename } from '../services/authenticatedDocumentService';
 import toast from 'react-hot-toast';
 import { compressImage } from '../utils/imageCompression';
 
@@ -34,7 +35,16 @@ const emptyDim = () => ({
   panjang: '',
   lebar: '',
   tinggi: '',
+  unit: '',
 });
+
+const parseOptionalDimNumber = (val) => {
+  if (val === '' || val === null || val === undefined) return null;
+  const num = parseFloat(val);
+  return Number.isFinite(num) ? num : null;
+};
+
+const hasDimInput = (val) => val !== '' && val !== null && val !== undefined;
 
 // ================================================================
 // SUB-KOMPONEN: AREA FORM CARD
@@ -141,6 +151,7 @@ function AreaFormCard({ area, index, onChange, onRemove }) {
                 <th>P (m)</th>
                 <th>L (m)</th>
                 <th>T (m)</th>
+                <th>Unit</th>
                 <th></th>
               </tr>
             </thead>
@@ -150,17 +161,19 @@ function AreaFormCard({ area, index, onChange, onRemove }) {
                   <td>
                     <input
                       type="text"
-                      value={dim.keterangan}
+                      value={dim.keterangan ?? ''}
                       onChange={(e) => handleDimField(di, 'keterangan', e.target.value)}
-                      placeholder="Jendela kiri..."
+                      placeholder="Jendela kiri / AC..."
                       style={{ width: '100%', background: '#221e15', border: 'none', color: '#f2ead9', padding: '4px 6px', borderRadius: '3px', fontSize: '0.78rem' }}
                     />
                   </td>
-                  {['panjang', 'lebar', 'tinggi'].map(f => (
+                  {['panjang', 'lebar', 'tinggi', 'unit'].map(f => (
                     <td key={f}>
                       <input
                         type="number"
-                        value={dim[f]}
+                        step="any"
+                        min="0"
+                        value={dim[f] ?? ''}
                         onChange={(e) => handleDimField(di, f, e.target.value)}
                         placeholder="0"
                         style={{ width: '100%', background: '#221e15', border: 'none', color: '#f2ead9', padding: '4px 6px', borderRadius: '3px', fontSize: '0.78rem' }}
@@ -273,7 +286,15 @@ function SurveyModal({ isOpen, onClose, projectId, onSuccess, initialData }) {
             penanganan: a.penanganan || '',
             informasiTambahan: a.informasiTambahan || '',
             photoCaption: a.photoCaption || '',
-            dimensions: a.dimensions && a.dimensions.length > 0 ? a.dimensions : [],
+            dimensions: a.dimensions && a.dimensions.length > 0
+              ? a.dimensions.map((d) => ({
+                  keterangan: d.keterangan ?? '',
+                  panjang: d.panjang ?? '',
+                  lebar: d.lebar ?? '',
+                  tinggi: d.tinggi ?? '',
+                  unit: d.unit ?? '',
+                }))
+              : [],
             existingPhotoUrls: a.photos ? a.photos.map(p => p.url) : [],
             photosFiles: []
           })));
@@ -331,12 +352,13 @@ function SurveyModal({ isOpen, onClose, projectId, onSuccess, initialData }) {
           informasiTambahan: area.informasiTambahan.trim() || null,
           photoCaption: area.photoCaption.trim() || null,
           dimensions: area.dimensions
-            .filter(d => d.keterangan || d.panjang || d.lebar || d.tinggi)
+            .filter(d => d.keterangan || hasDimInput(d.panjang) || hasDimInput(d.lebar) || hasDimInput(d.tinggi) || hasDimInput(d.unit))
             .map(d => ({
               keterangan: d.keterangan || null,
-              panjang: d.panjang ? parseFloat(d.panjang) : null,
-              lebar: d.lebar ? parseFloat(d.lebar) : null,
-              tinggi: d.tinggi ? parseFloat(d.tinggi) : null,
+              panjang: parseOptionalDimNumber(d.panjang),
+              lebar: parseOptionalDimNumber(d.lebar),
+              tinggi: parseOptionalDimNumber(d.tinggi),
+              unit: parseOptionalDimNumber(d.unit),
             })),
           existingPhotoUrls: area.existingPhotoUrls || [],
         })),
@@ -484,9 +506,10 @@ function SurveyModal({ isOpen, onClose, projectId, onSuccess, initialData }) {
 // ================================================================
 // SUB-KOMPONEN: BARIS SURVEY DENGAN EXPAND DETAIL
 // ================================================================
-function SurveyRow({ survey, onDelete, onEdit }) {
+function SurveyRow({ survey, projectName, onDelete, onEdit }) {
   const [expanded, setExpanded] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const pdfFilename = buildDocumentFilename('Data_Survey', projectName || 'Project', survey.surveyDate);
 
   const handleDelete = async () => {
     if (!window.confirm(`Hapus laporan survey tanggal ${new Date(survey.surveyDate).toLocaleDateString('id-ID')}?`)) return;
@@ -538,7 +561,7 @@ function SurveyRow({ survey, onDelete, onEdit }) {
             <button
               className={styles.btnIcon}
               type="button"
-              onClick={async () => { try { await surveyService.openPdf(survey.id, 'view'); } catch (error) { toast.error(error.message); } }}
+              onClick={async () => { try { await surveyService.openPdf(survey.id, 'view', pdfFilename); } catch (error) { toast.error(error.message); } }}
               style={{ textDecoration: 'none' }}
             >
               <Eye size={14} /> PDF
@@ -546,7 +569,7 @@ function SurveyRow({ survey, onDelete, onEdit }) {
             <button
               className={styles.btnGold}
               type="button"
-              onClick={async () => { try { await surveyService.openPdf(survey.id, 'download'); } catch (error) { toast.error(error.message); } }}
+              onClick={async () => { try { await surveyService.openPdf(survey.id, 'download', pdfFilename); } catch (error) { toast.error(error.message); } }}
               style={{ padding: '7px 12px', fontSize: '0.78rem' }}
             >
               <FileDown size={13} /> Unduh
@@ -591,6 +614,7 @@ function SurveyRow({ survey, onDelete, onEdit }) {
                             <th>P</th>
                             <th>L</th>
                             <th>T</th>
+                            <th>Unit</th>
                             <th>Luas</th>
                           </tr>
                         </thead>
@@ -601,6 +625,7 @@ function SurveyRow({ survey, onDelete, onEdit }) {
                               <td>{dim.panjang ?? '-'}</td>
                               <td>{dim.lebar ?? '-'}</td>
                               <td>{dim.tinggi ?? '-'}</td>
+                              <td>{dim.unit ?? '-'}</td>
                               <td style={{ color: '#e8c874' }}>{dim.luasan ?? '-'}</td>
                             </tr>
                           ))}
@@ -832,6 +857,7 @@ const DataSurvey = ({ initialProjectId = null }) => {
                   <SurveyRow
                     key={survey.id}
                     survey={survey}
+                    projectName={selectedProject?.name}
                     onDelete={deleteSurvey}
                     onEdit={() => { setEditingSurvey(survey); setIsModalOpen(true); }}
                   />
