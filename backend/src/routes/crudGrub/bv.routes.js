@@ -378,6 +378,9 @@ router.get("/projects/:projectId/bv-items", verifyToken, async (req, res) => {
       linkedRabItem: {
         select: {
           id: true, parentId: true, groupId: true, name: true, volume: true,
+          // `order` wajib ada: dipakai menandai baris yang posisinya belum
+          // disinkronkan ke RAB (status BELUM_SINKRON / kuning).
+          order: true,
           paymentUnit: true, isHeaderOnly: true, sourceJobTypeId: true,
           workCategoryId: true, workSubCategoryId: true, discipline: true,
         },
@@ -402,7 +405,7 @@ router.get("/projects/:projectId/bv-items", verifyToken, async (req, res) => {
       orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     });
 
-    const result = items.map(withStatus);
+    const result = tandaiPosisiBeda(items.map(withStatus));
     res.json(req.user?.role === "OWNER" ? result : result.map(redactLinkedSelling));
   } catch (error) {
     console.error("Error List BvItem:", error);
@@ -1125,11 +1128,14 @@ router.patch(
             },
           });
 
-          // Sinkronkan posisi RAB bila item sudah ter-link dan pindah group.
+          // Sinkronkan group RAB bila item sudah ter-link dan pindah group.
+          // Urutan (`order`) sengaja TIDAK diikutkan di sini: perpindahan posisi
+          // harus tampil sebagai BELUM_SINKRON (kuning) supaya pengguna yang
+          // memutuskan kapan menekan Sync.
           if (current.linkedRabItemId && it.groupId !== undefined) {
             await tx.rabItem.updateMany({
               where: { id: current.linkedRabItemId, projectId },
-              data: { groupId: nextGroupId, order: Number(it.order) || 0 },
+              data: { groupId: nextGroupId },
             });
           }
 
@@ -1182,12 +1188,8 @@ router.patch(
             if (row.order !== index) {
               await tx.bvItem.update({ where: { id: row.id }, data: { order: index } });
             }
-            if (row.linkedRabItemId) {
-              await tx.rabItem.updateMany({
-                where: { id: row.linkedRabItemId, projectId, order: { not: index } },
-                data: { order: index },
-              });
-            }
+            // RabItem.order tidak disentuh: posisi RAB baru berubah setelah
+            // pengguna menekan Sync (baris tampil kuning sebagai penanda).
           }
         }
       }, { timeout: 120000, maxWait: 15000 });
@@ -1460,6 +1462,59 @@ async function hitungInsertOrderDariBv(tx, bvItem, finalGroupId) {
     data: { order: { increment: 1 } },
   });
   return insertOrder;
+}
+
+/**
+ * Terapkan posisi BV ke RabItem saat Sync: baris RAB digeser ke posisi yang
+ * sama dengan urutan BV di antara saudaranya (bukan sekadar menyalin angka,
+ * karena RAB bisa berisi baris manual yang tidak berasal dari BV).
+ */
+async function terapkanPosisiRab(tx, bvItem, finalGroupId) {
+  if (!bvItem.linkedRabItemId) return null;
+  const target = await hitungInsertOrderDariBv(tx, bvItem, finalGroupId ?? null);
+  await tx.rabItem.update({
+    where: { id: bvItem.linkedRabItemId },
+    data: { order: target },
+  });
+  return target;
+}
+
+/**
+ * Tandai baris BV yang posisinya sudah tidak sama dengan RAB.
+ * Pembandingnya urutan relatif antar-saudara (satu group + satu induk), bukan
+ * angka mentah, supaya baris manual di RAB tidak membuat semua baris kuning.
+ */
+function tandaiPosisiBeda(rows) {
+  const scopes = new Map();
+  const push = (item, parentId) => {
+    const key = `${item.groupId || "null"}::${parentId || "null"}`;
+    if (!scopes.has(key)) scopes.set(key, []);
+    scopes.get(key).push(item);
+  };
+  rows.forEach((row) => {
+    push(row, null);
+    (row.children || []).forEach((child) => push(child, row.id));
+  });
+
+  for (const list of scopes.values()) {
+    const linked = list
+      .filter((item) => item.linkedRabItem && Number.isFinite(Number(item.linkedRabItem.order)))
+      .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+    // Kalau urutan relatif sudah tidak naik, seluruh baris ter-link di scope
+    // itu ditandai — satu baris bergeser berarti pasangannya juga ikut berubah
+    // posisi, jadi keduanya perlu di-sync.
+    let prev = null;
+    let adaYangBeda = false;
+    for (const item of linked) {
+      const ord = Number(item.linkedRabItem.order);
+      if (prev !== null && ord <= prev) adaYangBeda = true;
+      prev = prev === null ? ord : Math.max(prev, ord);
+    }
+    if (adaYangBeda) {
+      linked.forEach((item) => { item.linkStatus = "BELUM_SINKRON"; });
+    }
+  }
+  return rows;
 }
 
 /** POST /bv-items/:id/sync — update volume RAB sesuai BV terbaru */
@@ -1974,6 +2029,12 @@ router.post("/bv-items-bulk/sync", verifyToken, authorizeRoles("OWNER", "ADMIN",
           },
         });
 
+        // Posisi baris root mengikuti urutan BV. Anak dirapikan lewat
+        // rapikanAnak() setelah loop supaya tidak bentrok dengan saudaranya.
+        if (!bvItem.parentBvItemId) {
+          await terapkanPosisiRab(tx, bvItem, bvItem.groupId || null);
+        }
+
         syncedCount++;
       }
 
@@ -2118,6 +2179,10 @@ router.post("/bv-items/:id/sync", verifyToken, authorizeRoles("OWNER", "ADMIN", 
       // Kalau ini child, rapikan barisan saudaranya.
       if (bvItem.parentBvItemId) {
         await rapikanAnak(tx, bvItem.parentBvItemId);
+      } else {
+        // Baris root: posisinya mengikuti urutan BV (baris manual di RAB tetap
+        // di tempatnya, baris RAB lain digeser seperlunya).
+        await terapkanPosisiRab(tx, bvItem, bvItem.groupId || null);
       }
 
       // Kalau ini induk, anak-anaknya ikut dirapikan ke bawahnya
