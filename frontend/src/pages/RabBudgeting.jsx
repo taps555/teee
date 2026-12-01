@@ -554,14 +554,20 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       : [blankComponent()];
     const initialComponents = itemOhComponents(item);
 
-        // Deteksi mode dari data yang tersimpan di item, jangan selalu manual.
+        // Mode awal HARUS sama dengan aturan label di daftar (getItemSource):
+        // ada komponen -> tab Komponen, kalau tidak ada baru AHSP/manual.
+        // Kalau dibalik (AHSP dulu), baris berlabel "Komponen" membuka tab
+        // AHSP — itu yang dikeluhkan.
         let initialPricingMode = "manual";
         let initialSourceJobId = "";
-        if (item.sourceJobTypeId) {
+        const adaKomponen = existingComps.length > 0
+          && String(existingComps[0].name || "").trim() !== "";
+        if (adaKomponen) {
+          initialPricingMode = "komponen";
+          initialSourceJobId = item.sourceJobTypeId || "";
+        } else if (item.sourceJobTypeId) {
           initialPricingMode = "ahsp";
           initialSourceJobId = item.sourceJobTypeId;
-        } else if (existingComps.length > 0 && String(existingComps[0].name || "").trim()) {
-          initialPricingMode = "komponen";
         }
 
         setEditModal({
