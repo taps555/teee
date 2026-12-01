@@ -4,6 +4,7 @@ const express = require("express");
 const router = express.Router();
 const prisma = require("../lib/prisma");
 const { verifyToken, authorizeRoles } = require("../middleware/auth");
+const { canSeeSellingPrice } = require("../middleware/moduleAccess");
 const {
   normalizeRequiredProjectWorkCategoryConfigs,
 } = require("../services/bvCalculationService");
@@ -49,6 +50,18 @@ const uploadCover = multer({
 
 
 const PROJECT_MUTATION_ROLES = ["OWNER", "ADMIN", "PERENCANA"];
+
+async function resolveCanSeeSelling(user) {
+  if (!user) return false;
+  if (user.role === "OWNER" || user.role === "ADMIN") return true;
+  const userId = user.id || user.userId;
+  if (!userId) return false;
+  try {
+    return await canSeeSellingPrice({ id: userId, role: user.role });
+  } catch (err) {
+    return false;
+  }
+}
 
 // POST /api/projects
 // body: { name, location, hspkPeriod, interiorGrade, sipilGrade, categories?, clientId?, clientName? }
@@ -214,7 +227,10 @@ router.get("/:id", async (req, res, next) => {
     });
     if (!project)
       return res.status(404).json({ error: "Project tidak ditemukan" });
-    const withProgress = await attachProjectProgress(project);
+    const canSeeSelling = await resolveCanSeeSelling(req.user);
+    const withProgress = await attachProjectProgress(project, {
+      includeRabTotal: canSeeSelling,
+    });
     res.json(withProgress);
   } catch (err) {
     next(err);
@@ -239,7 +255,10 @@ router.get("/", async (req, res, next) => {
     if (includeProgress === "false") {
       return res.json(projects);
     }
-    const withProgress = await attachProjectProgress(projects);
+    const canSeeSelling = await resolveCanSeeSelling(req.user);
+    const withProgress = await attachProjectProgress(projects, {
+      includeRabTotal: canSeeSelling,
+    });
     res.json(withProgress);
   } catch (err) {
     next(err);

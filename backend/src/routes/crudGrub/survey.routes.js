@@ -225,6 +225,35 @@ router.put(
 );
 
 // ==========================================
+// HELPER: NORMALISASI BARIS DIMENSI SURVEY
+// ==========================================
+function toNullableDimensionNumber(val) {
+  if (val === null || val === undefined || val === "") return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+}
+
+function mapSurveyDimensions(dimensions = []) {
+  return dimensions.map((dim) => {
+    const panjang = toNullableDimensionNumber(dim.panjang);
+    const lebar = toNullableDimensionNumber(dim.lebar);
+    const tinggi = toNullableDimensionNumber(dim.tinggi);
+    const unit = toNullableDimensionNumber(dim.unit);
+    return {
+      keterangan: dim.keterangan || null,
+      panjang,
+      lebar,
+      tinggi,
+      unit,
+      luasan:
+        panjang !== null && lebar !== null && panjang > 0 && lebar > 0
+          ? panjang * lebar
+          : null,
+    };
+  });
+}
+
+// ==========================================
 // POST: CREATE SURVEY REPORT (Data + Foto multi per area, maks 20/area)
 // ==========================================
 router.post(
@@ -264,16 +293,7 @@ router.post(
           order: i,
         }));
 
-        const dimensionsToCreate = (area.dimensions || []).map((dim) => ({
-          keterangan: dim.keterangan || null,
-          panjang: dim.panjang ? Number(dim.panjang) : null,
-          lebar: dim.lebar ? Number(dim.lebar) : null,
-          tinggi: dim.tinggi ? Number(dim.tinggi) : null,
-          luasan:
-            dim.panjang && dim.lebar
-              ? Number(dim.panjang) * Number(dim.lebar)
-              : null,
-        }));
+        const dimensionsToCreate = mapSurveyDimensions(area.dimensions || []);
 
         return {
           areaName: area.areaName,
@@ -478,16 +498,7 @@ router.put("/surveys/:id", uploadSurvey.any(), async (req, res) => {
         (p, i) => ({ url: p.url, order: i }),
       );
 
-      const dimensionsToCreate = (area.dimensions || []).map((dim) => ({
-        keterangan: dim.keterangan || null,
-        panjang: dim.panjang ? Number(dim.panjang) : null,
-        lebar: dim.lebar ? Number(dim.lebar) : null,
-        tinggi: dim.tinggi ? Number(dim.tinggi) : null,
-        luasan:
-          dim.panjang && dim.lebar
-            ? Number(dim.panjang) * Number(dim.lebar)
-            : null,
-      }));
+      const dimensionsToCreate = mapSurveyDimensions(area.dimensions || []);
 
       return {
         areaName: area.areaName,

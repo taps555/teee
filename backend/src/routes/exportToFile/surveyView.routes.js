@@ -244,6 +244,38 @@ function drawPhotoGrid(doc, area, x, y, width) {
 // ==========================================
 // Kolom UKURAN
 // ==========================================
+function hasPresentValue(val) {
+  return val !== null && val !== undefined && val !== "";
+}
+
+function isUnitOnlyDimension(d) {
+  if (!d) return false;
+  const hasDim =
+    hasPresentValue(d.panjang) ||
+    hasPresentValue(d.lebar) ||
+    hasPresentValue(d.tinggi);
+  return hasPresentValue(d.unit) && !hasDim;
+}
+
+function getUkuranRowBorderXs(dims, x0, x1, x2, x3, x4, xEnd) {
+  const hasUnitOnly = (dims || []).some(isUnitOnlyDimension);
+  if (hasUnitOnly) {
+    return [x0, x1, x2, x3, x4, xEnd];
+  }
+  const ukuranSubW = COL.ukuran / UKURAN_SUBCOLS;
+  return [
+    x0,
+    x1,
+    x2,
+    x3,
+    x3 + ukuranSubW,
+    x3 + ukuranSubW * 2,
+    x3 + ukuranSubW * 3,
+    x4,
+    xEnd,
+  ];
+}
+
 function drawUkuranColumn(doc, dims, x, y, width) {
   const subW = width / UKURAN_SUBCOLS;
 
@@ -255,12 +287,31 @@ function drawUkuranColumn(doc, dims, x, y, width) {
 
   let cy = y;
   dims.forEach((d) => {
+    const hasUnit = hasPresentValue(d.unit);
+
+    if (isUnitOnlyDimension(d)) {
+      doc.rect(x, cy, width, UKURAN_LABEL_H).fill(PINK);
+      doc
+        .fillColor("#fff")
+        .font("Helvetica-Bold")
+        .fontSize(6.5)
+        .text("UNIT", x, cy + 3, { width, align: "center" });
+      cy += UKURAN_LABEL_H;
+
+      doc.font("Helvetica").fontSize(7.5).fillColor(GREY_TEXT);
+      doc.rect(x, cy, width, UKURAN_VALUE_H).stroke(BORDER);
+      doc.text(`${fmtNum(d.unit)} Unit`, x, cy + 4, { width, align: "center" });
+      cy += UKURAN_VALUE_H;
+      return;
+    }
+
+    const labelText = hasUnit ? `LUASAN (${fmtNum(d.unit)} Unit)` : "LUASAN";
     doc.rect(x, cy, width, UKURAN_LABEL_H).fill(PINK);
     doc
       .fillColor("#fff")
       .font("Helvetica-Bold")
       .fontSize(6.5)
-      .text("LUASAN", x, cy + 3, { width, align: "center" });
+      .text(labelText, x, cy + 3, { width, align: "center" });
     cy += UKURAN_LABEL_H;
 
     const vals = [
@@ -434,18 +485,7 @@ function drawAreaRowSingle(doc, area, index, y, rowH) {
   drawAnalisaColumn(doc, area, x4, y + 4, COL.analisa);
 
   doc.strokeColor(BORDER).lineWidth(0.5);
-  const ukuranSubW = COL.ukuran / UKURAN_SUBCOLS;
-  [
-    x0,
-    x1,
-    x2,
-    x3,
-    x3 + ukuranSubW,
-    x3 + ukuranSubW * 2,
-    x3 + ukuranSubW * 3,
-    x4,
-    xEnd,
-  ].forEach((x) => {
+  getUkuranRowBorderXs(area.dimensions, x0, x1, x2, x3, x4, xEnd).forEach((x) => {
     doc
       .moveTo(x, y)
       .lineTo(x, y + rowH)
@@ -554,18 +594,15 @@ function drawAreaRowSplit(doc, area, index, y, heights, reserveBottom = 0) {
     }
 
     doc.strokeColor(BORDER).lineWidth(0.5);
-    const ukuranSubW = COL.ukuran / UKURAN_SUBCOLS;
-    [
+    getUkuranRowBorderXs(
+      firstChunk ? area.dimensions : [],
       x0,
       x1,
       x2,
       x3,
-      x3 + ukuranSubW,
-      x3 + ukuranSubW * 2,
-      x3 + ukuranSubW * 3,
       x4,
       xEnd,
-    ].forEach((x) => {
+    ).forEach((x) => {
       doc
         .moveTo(x, y)
         .lineTo(x, y + chunkRowH)

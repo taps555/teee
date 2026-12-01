@@ -16,19 +16,56 @@ import {
   X,
   RefreshCw,
   Building2,
+  Banknote,
 } from 'lucide-react';
 import CreateProjectModal from '../components/CreateProjectModal';
 import { useProjects } from '../hooks/useProjects';
 import { projectService } from '../services/projectService';
 import { fileUrl } from '../services/api';
+import { useAccess } from '../contexts/AccessContext';
 import toast from 'react-hot-toast';
+
+const RAB_LIMIT_200M = 200_000_000;
+const RAB_LIMIT_1B = 1_000_000_000;
+
+function matchesRabRange(rabTotal, range) {
+  const value = Number(rabTotal || 0);
+  switch (range) {
+    case 'NONE':
+      return value <= 0;
+    case 'LTE_200M':
+      return value > 0 && value <= RAB_LIMIT_200M;
+    case '200M_TO_1B':
+      return value > RAB_LIMIT_200M && value <= RAB_LIMIT_1B;
+    case 'GT_1B':
+      return value > RAB_LIMIT_1B;
+    case 'ALL':
+    default:
+      return true;
+  }
+}
+
+function formatRabNominal(value) {
+  const num = Number(value || 0);
+  if (num <= 0) return 'Belum ada RAB';
+  return `Rp ${Math.round(num).toLocaleString('id-ID')}`;
+}
 
 const ProjectBoard = ({ onProjectClick }) => {
   const { projects, loading, error, refresh: loadProjects } = useProjects();
+  const { role, can, hasOverride } = useAccess();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPhase, setSelectedPhase] = useState('ALL'); // 'ALL' | 'PLANNING' | 'CONSTRUCTION' | 'ISSUE'
-  const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'oldest' | 'name_asc' | 'name_desc' | 'progress_desc' | 'progress_asc'
+  const [selectedRabRange, setSelectedRabRange] = useState('ALL'); // 'ALL' | 'NONE' | 'LTE_200M' | '200M_TO_1B' | 'GT_1B'
+  const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'oldest' | 'name_asc' | 'name_desc' | 'progress_desc' | 'progress_asc' | 'rab_desc' | 'rab_asc'
+
+  const canSeeRabSelling = useMemo(() => {
+    if (projects.length > 0) {
+      return projects.some((p) => typeof p.rabTotal === 'number');
+    }
+    return role === 'OWNER' || role === 'ADMIN' || can('rab', 'MANAGE') || hasOverride('rab');
+  }, [projects, role, can, hasOverride]);
 
   // Cover image upload state
   const fileInputRef = useRef(null);
@@ -44,6 +81,11 @@ const ProjectBoard = ({ onProjectClick }) => {
       if (selectedPhase === 'PLANNING' && phaseUpper !== 'PLANNING') return false;
       if (selectedPhase === 'CONSTRUCTION' && phaseUpper !== 'CONSTRUCTION') return false;
       if (selectedPhase === 'ISSUE' && phaseUpper !== 'ISSUE DETECTED') return false;
+
+      // RAB Price Filter (hanya untuk role yang berhak melihat harga jual)
+      if (canSeeRabSelling && selectedRabRange !== 'ALL') {
+        if (!matchesRabRange(p.rabTotal, selectedRabRange)) return false;
+      }
 
       // Search Query Filter
       if (searchQuery.trim()) {
@@ -68,6 +110,10 @@ const ProjectBoard = ({ onProjectClick }) => {
           return (b.progress ?? 0) - (a.progress ?? 0);
         case 'progress_asc':
           return (a.progress ?? 0) - (b.progress ?? 0);
+        case 'rab_desc':
+          return (Number(b.rabTotal) || 0) - (Number(a.rabTotal) || 0);
+        case 'rab_asc':
+          return (Number(a.rabTotal) || 0) - (Number(b.rabTotal) || 0);
         case 'oldest':
           return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
         case 'newest':
@@ -77,7 +123,7 @@ const ProjectBoard = ({ onProjectClick }) => {
     });
 
     return result;
-  }, [projects, selectedPhase, searchQuery, sortBy]);
+  }, [projects, selectedPhase, selectedRabRange, canSeeRabSelling, searchQuery, sortBy]);
 
   // Handle Cover Picker Click
   const handleOpenCoverPicker = (e, projectId) => {
@@ -240,6 +286,21 @@ const ProjectBoard = ({ onProjectClick }) => {
             </p>
           )}
 
+          {canSeeRabSelling && (
+            <div className={styles.rabSummaryRow}>
+              <span className={styles.rabSummaryLabel}>NILAI RAB</span>
+              <span
+                className={
+                  Number(project.rabTotal || 0) > 0
+                    ? styles.rabSummaryValue
+                    : styles.rabSummaryEmpty
+                }
+              >
+                {formatRabNominal(project.rabTotal)}
+              </span>
+            </div>
+          )}
+
           <div className={styles.progressBarContainer}>
             <div className={styles.progressInfo}>
               <span>PROGRES</span>
@@ -284,25 +345,6 @@ const ProjectBoard = ({ onProjectClick }) => {
       <header className={styles.boardNavbar}>
         <h2>PAPAN KERJA PROYEK</h2>
         <div className={styles.boardActions}>
-          <div className={styles.searchBox}>
-            <Search size={16} className={styles.textGray} />
-            <input
-              type="text"
-              placeholder="Cari proyek, klien, lokasi..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                className={styles.searchClearBtn}
-                onClick={() => setSearchQuery('')}
-                title="Hapus pencarian"
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>
           <button className={styles.iconBtn} type="button" title="Notifikasi">
             <Bell size={20} />
           </button>
@@ -316,7 +358,7 @@ const ProjectBoard = ({ onProjectClick }) => {
       {/* TOOLBAR */}
       <div className={styles.boardToolbar}>
         <div className={styles.filterGroup}>
-          {/* Filter Dropdown */}
+          {/* Filter Tahap */}
           <div className={styles.toolbarSelectWrapper}>
             <Filter size={14} className={styles.toolbarSelectIcon} />
             <select
@@ -333,6 +375,26 @@ const ProjectBoard = ({ onProjectClick }) => {
             <ChevronDown size={14} className={styles.toolbarSelectChevron} />
           </div>
 
+          {/* Filter Harga RAB (khusus role yang berhak melihat harga jual) */}
+          {canSeeRabSelling && (
+            <div className={styles.toolbarSelectWrapper}>
+              <Banknote size={14} className={styles.toolbarSelectIcon} />
+              <select
+                className={styles.toolbarSelect}
+                value={selectedRabRange}
+                onChange={(e) => setSelectedRabRange(e.target.value)}
+                title="Filter Nilai RAB Proyek"
+              >
+                <option value="ALL">Semua Harga RAB</option>
+                <option value="NONE">Belum Ada RAB</option>
+                <option value="LTE_200M">RAB &lt;= 200 Jt</option>
+                <option value="200M_TO_1B">200 Jt &lt; RAB &lt;= 1 M</option>
+                <option value="GT_1B">RAB &gt; 1 M</option>
+              </select>
+              <ChevronDown size={14} className={styles.toolbarSelectChevron} />
+            </div>
+          )}
+
           {/* Sorting Dropdown */}
           <div className={styles.toolbarSelectWrapper}>
             <ArrowUpDown size={14} className={styles.toolbarSelectIcon} />
@@ -348,6 +410,12 @@ const ProjectBoard = ({ onProjectClick }) => {
               <option value="name_desc">Nama Proyek (Z - A)</option>
               <option value="progress_desc">Progres Tertinggi</option>
               <option value="progress_asc">Progres Terendah</option>
+              {canSeeRabSelling && (
+                <>
+                  <option value="rab_desc">Nilai RAB Tertinggi</option>
+                  <option value="rab_asc">Nilai RAB Terendah</option>
+                </>
+              )}
             </select>
             <ChevronDown size={14} className={styles.toolbarSelectChevron} />
           </div>
@@ -369,14 +437,36 @@ const ProjectBoard = ({ onProjectClick }) => {
           </button>
         </div>
 
-        {/* Create Project Button */}
-        <button
-          className={styles.createNewBtn}
-          onClick={() => setIsModalOpen(true)}
-          type="button"
-        >
-          <Plus size={16} /> BUAT PROYEK BARU
-        </button>
+        <div className={styles.toolbarRightGroup}>
+          <div className={styles.searchBox}>
+            <Search size={15} className={styles.textGray} />
+            <input
+              type="text"
+              placeholder="Cari proyek, klien, lokasi..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className={styles.searchClearBtn}
+                onClick={() => setSearchQuery('')}
+                title="Hapus pencarian"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+
+          {/* Create Project Button */}
+          <button
+            className={styles.createNewBtn}
+            onClick={() => setIsModalOpen(true)}
+            type="button"
+          >
+            <Plus size={16} /> BUAT PROYEK BARU
+          </button>
+        </div>
       </div>
 
       {/* GRID PROJECTS — 3 kolom, mengalir ke bawah */}
@@ -402,11 +492,11 @@ const ProjectBoard = ({ onProjectClick }) => {
           <div className={styles.emptyState}>
             <Plus size={32} className={styles.textGray} />
             <p className={styles.textGray}>
-              {searchQuery || selectedPhase !== 'ALL'
+              {searchQuery || selectedPhase !== 'ALL' || (canSeeRabSelling && selectedRabRange !== 'ALL')
                 ? 'Tidak ada proyek yang sesuai dengan kriteria pencarian atau filter.'
                 : 'Belum ada proyek. Klik "Buat Proyek Baru" untuk mulai.'}
             </p>
-            {(searchQuery || selectedPhase !== 'ALL') && (
+            {(searchQuery || selectedPhase !== 'ALL' || (canSeeRabSelling && selectedRabRange !== 'ALL')) && (
               <button
                 type="button"
                 className={styles.toolbarBtn}
@@ -414,6 +504,7 @@ const ProjectBoard = ({ onProjectClick }) => {
                 onClick={() => {
                   setSearchQuery('');
                   setSelectedPhase('ALL');
+                  setSelectedRabRange('ALL');
                 }}
               >
                 Reset Filter & Pencarian
