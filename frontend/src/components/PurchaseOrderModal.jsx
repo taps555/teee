@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import styles from '../styles/PurchaseOrderModal.module.css';
 import { X, ShoppingCart, Plus, Package, CheckCircle, Search, Trash2 } from 'lucide-react';
 import { poService } from '../services/poService';
@@ -43,7 +43,7 @@ const createEmptyManualItem = () => ({
   total: 0,
 });
 
-const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems, onConfirmReceipt, initialSupplierId, isManualPo = false, kategoriPO, sumberPo, alasanHabisPakai, permintaanHabisPakaiId, onClose, onSuccess }) => {
+const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems, onConfirmReceipt, initialSupplierId, isManualPo = false, kategoriPO, sumberPo, alasanHabisPakai, permintaanHabisPakaiId, onRemoveSelectedItem, onClose, onSuccess }) => {
   const isManualMode = Boolean(isManualPo || (editingPo && editingPo.sumberPo === 'MANUAL_NON_RAP'));
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -76,6 +76,7 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
   // Items State (editable)
   const [items, setItems] = useState([]);
   const [supplierItems, setSupplierItems] = useState([]);
+  const skipNextSelectedSyncRef = useRef(false);
 
   useEffect(() => {
     if (formData.supplierId) {
@@ -165,6 +166,8 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
       })();
     } else if (isManualPo) {
       setItems([createEmptyManualItem()]);
+    } else if (skipNextSelectedSyncRef.current) {
+      skipNextSelectedSyncRef.current = false;
     } else {
       const initialItems = (selectedItems || []).map(item => {
         const sisaHitung = Math.max(0, (item.estimatedVolume || 0) - (item.orderedQty || 0));
@@ -247,8 +250,14 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
     setItems((prev) => [...prev, createEmptyManualItem()]);
   };
 
-  const handleRemoveManualRow = (index) => {
-    setItems((prev) => (prev.length <= 1 ? prev : prev.filter((_, idx) => idx !== index)));
+  const handleRemoveItemRow = (index) => {
+    if (items.length <= 1) return;
+    const removed = items[index];
+    setItems((prev) => prev.filter((_, idx) => idx !== index));
+    if (!editingPo && !isManualMode && typeof onRemoveSelectedItem === 'function') {
+      skipNextSelectedSyncRef.current = true;
+      onRemoveSelectedItem(removed);
+    }
   };
 
   const handleMappingChange = async (index, suppItemId) => {
@@ -687,12 +696,12 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                       <th>Disc 1 (%)</th>
                       <th>Disc 2 (%)</th>
                       <th>Subtotal (Rp)</th>
-                      {isManualMode && <th>Aksi</th>}
+                      <th>Aksi</th>
                     </tr>
                   </thead>
                   <tbody>
                     {calculatedItems.length === 0 ? (
-                      <tr><td colSpan={isManualMode ? 11 : 10} style={{ textAlign: 'center', padding: '20px' }}>Tidak ada barang yang dipesan.</td></tr>
+                      <tr><td colSpan={11} style={{ textAlign: 'center', padding: '20px' }}>Tidak ada barang yang dipesan.</td></tr>
                     ) : (
                       calculatedItems.map((item, index) => (
                         <tr key={index}>
@@ -826,26 +835,24 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                               readOnly
                             />
                           </td>
-                          {isManualMode && (
-                            <td style={{ textAlign: 'center' }}>
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveManualRow(index)}
-                                disabled={calculatedItems.length <= 1}
-                                title={calculatedItems.length <= 1 ? 'Minimal 1 item' : 'Hapus baris'}
-                                style={{
-                                  padding: '6px',
-                                  borderRadius: '4px',
-                                  border: '1px solid #3a2a2a',
-                                  background: calculatedItems.length <= 1 ? 'transparent' : 'rgba(239, 68, 68, 0.12)',
-                                  color: calculatedItems.length <= 1 ? '#555' : '#ef4444',
-                                  cursor: calculatedItems.length <= 1 ? 'not-allowed' : 'pointer',
-                                }}
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </td>
-                          )}
+                          <td style={{ textAlign: 'center' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveItemRow(index)}
+                              disabled={calculatedItems.length <= 1}
+                              title={calculatedItems.length <= 1 ? 'Minimal 1 item' : 'Hapus / batalkan item ini'}
+                              style={{
+                                padding: '6px',
+                                borderRadius: '4px',
+                                border: '1px solid #3a2a2a',
+                                background: calculatedItems.length <= 1 ? 'transparent' : 'rgba(239, 68, 68, 0.12)',
+                                color: calculatedItems.length <= 1 ? '#555' : '#ef4444',
+                                cursor: calculatedItems.length <= 1 ? 'not-allowed' : 'pointer',
+                              }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </td>
                         </tr>
                       ))
                     )}
