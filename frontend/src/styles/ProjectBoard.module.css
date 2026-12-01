@@ -47,13 +47,14 @@
   display: flex; align-items: center; background-color: var(--surface);
   border: 1px solid var(--border);
   border-radius: 4px; padding: 0 12px; gap: 8px; height: 36px;
+  width: 100%; max-width: 420px;
   box-sizing: border-box;
   transition: border-color 0.2s ease;
 }
 .searchBox:focus-within { border-color: var(--gold); }
 .searchBox input {
   background: transparent; border: none; color: var(--text); outline: none;
-  font-family: var(--font-body); font-size: 0.85rem; width: 220px;
+  font-family: var(--font-body); font-size: 0.85rem; width: 100%;
 }
 .searchClearBtn {
   background: transparent;
@@ -86,20 +87,22 @@
 /* Toolbar */
 .boardToolbar {
   display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 32px;
+}
+.toolbarTopRow {
+  display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
   gap: 16px;
-  padding: 20px 32px;
 }
-.filterGroup {
+.toolbarSearchRow {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
 }
-
-.toolbarRightGroup {
+.filterGroup {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -246,15 +249,8 @@
   .boardToolbar {
     padding: 16px 20px;
   }
-  .toolbarRightGroup {
-    width: 100%;
-  }
   .searchBox {
-    flex: 1;
-    min-width: 180px;
-  }
-  .searchBox input {
-    width: 100%;
+    max-width: 100%;
   }
 }
 

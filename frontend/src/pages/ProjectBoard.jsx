@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import CreateProjectModal from '../components/CreateProjectModal';
 import { useProjects } from '../hooks/useProjects';
+import { useAuth } from '../hooks/useAuth';
 import { projectService } from '../services/projectService';
 import { fileUrl } from '../services/api';
 import { useAccess } from '../contexts/AccessContext';
@@ -53,19 +54,17 @@ function formatRabNominal(value) {
 
 const ProjectBoard = ({ onProjectClick }) => {
   const { projects, loading, error, refresh: loadProjects } = useProjects();
-  const { role, can, hasOverride } = useAccess();
+  const { role } = useAccess();
+  const { user } = useAuth();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPhase, setSelectedPhase] = useState('ALL'); // 'ALL' | 'PLANNING' | 'CONSTRUCTION' | 'ISSUE'
   const [selectedRabRange, setSelectedRabRange] = useState('ALL'); // 'ALL' | 'NONE' | 'LTE_200M' | '200M_TO_1B' | 'GT_1B'
   const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'oldest' | 'name_asc' | 'name_desc' | 'progress_desc' | 'progress_asc' | 'rab_desc' | 'rab_asc'
 
-  const canSeeRabSelling = useMemo(() => {
-    if (projects.length > 0) {
-      return projects.some((p) => typeof p.rabTotal === 'number');
-    }
-    return role === 'OWNER' || role === 'ADMIN' || can('rab', 'MANAGE') || hasOverride('rab');
-  }, [projects, role, can, hasOverride]);
+  const canSeeRabSelling = ['OWNER', 'ADMIN'].includes(
+    String(role || user?.role || '').toUpperCase(),
+  );
 
   // Cover image upload state
   const fileInputRef = useRef(null);
@@ -357,87 +356,99 @@ const ProjectBoard = ({ onProjectClick }) => {
 
       {/* TOOLBAR */}
       <div className={styles.boardToolbar}>
-        <div className={styles.filterGroup}>
-          {/* Filter Tahap */}
-          <div className={styles.toolbarSelectWrapper}>
-            <Filter size={14} className={styles.toolbarSelectIcon} />
-            <select
-              className={styles.toolbarSelect}
-              value={selectedPhase}
-              onChange={(e) => setSelectedPhase(e.target.value)}
-              title="Filter Tahap Proyek"
-            >
-              <option value="ALL">Semua Tahap</option>
-              <option value="PLANNING">Tahap 1: Perencanaan</option>
-              <option value="CONSTRUCTION">Tahap 2: Konstruksi</option>
-              <option value="ISSUE">Perlu Tindakan</option>
-            </select>
-            <ChevronDown size={14} className={styles.toolbarSelectChevron} />
-          </div>
-
-          {/* Filter Harga RAB (khusus role yang berhak melihat harga jual) */}
-          {canSeeRabSelling && (
+        <div className={styles.toolbarTopRow}>
+          <div className={styles.filterGroup}>
+            {/* Filter Tahap */}
             <div className={styles.toolbarSelectWrapper}>
-              <Banknote size={14} className={styles.toolbarSelectIcon} />
+              <Filter size={14} className={styles.toolbarSelectIcon} />
               <select
                 className={styles.toolbarSelect}
-                value={selectedRabRange}
-                onChange={(e) => setSelectedRabRange(e.target.value)}
-                title="Filter Nilai RAB Proyek"
+                value={selectedPhase}
+                onChange={(e) => setSelectedPhase(e.target.value)}
+                title="Filter Tahap Proyek"
               >
-                <option value="ALL">Semua Harga RAB</option>
-                <option value="NONE">Belum Ada RAB</option>
-                <option value="LTE_200M">RAB &lt;= 200 Jt</option>
-                <option value="200M_TO_1B">200 Jt &lt; RAB &lt;= 1 M</option>
-                <option value="GT_1B">RAB &gt; 1 M</option>
+                <option value="ALL">Semua Tahap</option>
+                <option value="PLANNING">Tahap 1: Perencanaan</option>
+                <option value="CONSTRUCTION">Tahap 2: Konstruksi</option>
+                <option value="ISSUE">Perlu Tindakan</option>
               </select>
               <ChevronDown size={14} className={styles.toolbarSelectChevron} />
             </div>
-          )}
 
-          {/* Sorting Dropdown */}
-          <div className={styles.toolbarSelectWrapper}>
-            <ArrowUpDown size={14} className={styles.toolbarSelectIcon} />
-            <select
-              className={styles.toolbarSelect}
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
-              title="Urutkan Proyek"
+            {/* Filter Harga RAB (khusus OWNER & ADMIN) */}
+            {canSeeRabSelling && (
+              <div className={styles.toolbarSelectWrapper}>
+                <Banknote size={14} className={styles.toolbarSelectIcon} />
+                <select
+                  className={styles.toolbarSelect}
+                  value={selectedRabRange}
+                  onChange={(e) => setSelectedRabRange(e.target.value)}
+                  title="Filter Nilai RAB Proyek"
+                >
+                  <option value="ALL">Semua Harga RAB</option>
+                  <option value="NONE">Belum Ada RAB</option>
+                  <option value="LTE_200M">RAB &lt;= 200 Jt</option>
+                  <option value="200M_TO_1B">200 Jt &lt; RAB &lt;= 1 M</option>
+                  <option value="GT_1B">RAB &gt; 1 M</option>
+                </select>
+                <ChevronDown size={14} className={styles.toolbarSelectChevron} />
+              </div>
+            )}
+
+            {/* Sorting Dropdown */}
+            <div className={styles.toolbarSelectWrapper}>
+              <ArrowUpDown size={14} className={styles.toolbarSelectIcon} />
+              <select
+                className={styles.toolbarSelect}
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                title="Urutkan Proyek"
+              >
+                <option value="newest">Urutan: Terbaru</option>
+                <option value="oldest">Urutan: Terlama</option>
+                <option value="name_asc">Nama Proyek (A - Z)</option>
+                <option value="name_desc">Nama Proyek (Z - A)</option>
+                <option value="progress_desc">Progres Tertinggi</option>
+                <option value="progress_asc">Progres Terendah</option>
+                {canSeeRabSelling && (
+                  <>
+                    <option value="rab_desc">Nilai RAB Tertinggi</option>
+                    <option value="rab_asc">Nilai RAB Terendah</option>
+                  </>
+                )}
+              </select>
+              <ChevronDown size={14} className={styles.toolbarSelectChevron} />
+            </div>
+
+            {/* Count Badge */}
+            <span className={styles.toolbarCountBadge}>
+              {filteredAndSorted.length} Proyek
+            </span>
+
+            {/* Refresh Button */}
+            <button
+              className={styles.toolbarRefreshBtn}
+              onClick={loadProjects}
+              disabled={loading}
+              type="button"
+              title="Muat Ulang Data Proyek"
             >
-              <option value="newest">Urutan: Terbaru</option>
-              <option value="oldest">Urutan: Terlama</option>
-              <option value="name_asc">Nama Proyek (A - Z)</option>
-              <option value="name_desc">Nama Proyek (Z - A)</option>
-              <option value="progress_desc">Progres Tertinggi</option>
-              <option value="progress_asc">Progres Terendah</option>
-              {canSeeRabSelling && (
-                <>
-                  <option value="rab_desc">Nilai RAB Tertinggi</option>
-                  <option value="rab_asc">Nilai RAB Terendah</option>
-                </>
-              )}
-            </select>
-            <ChevronDown size={14} className={styles.toolbarSelectChevron} />
+              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+            </button>
           </div>
 
-          {/* Count Badge */}
-          <span className={styles.toolbarCountBadge}>
-            {filteredAndSorted.length} Proyek
-          </span>
-
-          {/* Refresh Button */}
+          {/* Create Project Button */}
           <button
-            className={styles.toolbarRefreshBtn}
-            onClick={loadProjects}
-            disabled={loading}
+            className={styles.createNewBtn}
+            onClick={() => setIsModalOpen(true)}
             type="button"
-            title="Muat Ulang Data Proyek"
           >
-            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+            <Plus size={16} /> BUAT PROYEK BARU
           </button>
         </div>
 
-        <div className={styles.toolbarRightGroup}>
+        {/* Search Bar di bawah filter */}
+        <div className={styles.toolbarSearchRow}>
           <div className={styles.searchBox}>
             <Search size={15} className={styles.textGray} />
             <input
@@ -457,15 +468,6 @@ const ProjectBoard = ({ onProjectClick }) => {
               </button>
             )}
           </div>
-
-          {/* Create Project Button */}
-          <button
-            className={styles.createNewBtn}
-            onClick={() => setIsModalOpen(true)}
-            type="button"
-          >
-            <Plus size={16} /> BUAT PROYEK BARU
-          </button>
         </div>
       </div>
 

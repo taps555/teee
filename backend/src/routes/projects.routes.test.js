@@ -224,7 +224,7 @@ test('GET /api/projects attaches rabTotal for OWNER from leaf rabItems only', as
   }
 });
 
-test('GET /api/projects omits rabTotal when user lacks selling permission', async () => {
+test('GET /api/projects omits rabTotal for non-OWNER/ADMIN roles including PERENCANA', async () => {
   const mockProjects = [
     {
       id: 'proj-1',
@@ -251,27 +251,29 @@ test('GET /api/projects omits rabTotal when user lacks selling permission', asyn
         },
       ],
     },
-    permission: {
-      findMany: async () => [{ id: 'p-read', key: 'rab.READ' }],
-    },
-    rolePermission: {
-      findMany: async () => [{ permission: { key: 'rab.READ' } }],
-    },
-    userPermissionOverride: {
-      findMany: async () => [],
-    },
   };
 
   const loaded = loadProjectsRouterWithPrisma(mockPrisma);
   try {
-    const res = await invokeRouter(loaded.router, {
+    for (const role of ['PERENCANA', 'PELAKSANA', 'FINANCE', 'PURCHASING']) {
+      const res = await invokeRouter(loaded.router, {
+        method: 'GET',
+        url: '/',
+        query: {},
+        user: { id: 'u2', role },
+      });
+      assert.equal(res.status, 200);
+      assert.equal(res.body[0].rabTotal, undefined);
+    }
+
+    const adminRes = await invokeRouter(loaded.router, {
       method: 'GET',
       url: '/',
       query: {},
-      user: { id: 'u2', role: 'PELAKSANA' },
+      user: { id: 'u3', role: 'ADMIN' },
     });
-    assert.equal(res.status, 200);
-    assert.equal(res.body[0].rabTotal, undefined);
+    assert.equal(adminRes.status, 200);
+    assert.equal(adminRes.body[0].rabTotal, 150000000);
   } finally {
     loaded.restore();
   }
