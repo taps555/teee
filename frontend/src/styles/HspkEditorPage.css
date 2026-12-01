@@ -73,6 +73,13 @@
 .hspk-master-pagination button:disabled{opacity:.4;cursor:not-allowed}
 .hspk-save{display:flex;justify-content:center;align-items:center;gap:8px;width:100%;margin-top:20px;background:linear-gradient(135deg,#7d6733,#e8c874);color:#17140f;border:0;border-radius:4px;padding:11px;font-weight:700;font-size:14px;cursor:pointer}
 .hspk-save:disabled{opacity:.6;cursor:not-allowed}
+/* Kotak nilai total rincian HSPK */
+.hspk-total-box{margin-top:16px;border:1px solid #322b1e;border-radius:6px;background:rgba(201,162,75,.05);padding:10px 12px}
+.hspk-total-breakdown{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11px;color:#a89c85;margin-bottom:8px}
+.hspk-total-breakdown b{color:#e8c874;font-family:'JetBrains Mono',monospace;font-weight:600}
+.hspk-total-main{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid #322b1e;padding-top:8px}
+.hspk-total-main span{font-size:12px;color:#a89c85}
+.hspk-total-main strong{font-size:16px;color:#e8c874;font-family:'JetBrains Mono',monospace}
 .hspk-pagination{display:flex;justify-content:center;align-items:center;gap:12px;padding:14px;border-top:1px solid #322b1e}
 .hspk-pagination button{background:rgba(201,162,75,.08);color:#f2ead9;border:1px solid #322b1e;border-radius:4px;padding:8px 14px;cursor:pointer;font-family:inherit;font-size:13px}
 .hspk-pagination button:hover:not(:disabled){background:rgba(201,162,75,.14)}
