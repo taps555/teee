@@ -237,7 +237,7 @@ export default function BukuBesarPage() {
     setTransaksiMode(row.jenis || "MASUK");
     setForm({
       tanggal: row.tanggal ? new Date(row.tanggal).toISOString().split("T")[0] : "",
-      tipeAkun: "BANK",
+      tipeAkun: row.tipeAkun || "BANK",
       jenis: row.jenis,
       projectId: row.projectId || row.purchaseOrder?.projectId || row.pembayaran?.purchaseOrder?.projectId || "",
       rekeningBankId: row.rekeningBankId || row.rekeningBank?.id || "",
@@ -255,16 +255,18 @@ export default function BukuBesarPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
+    const resolvedTipeAkun = editing ? (editing.tipeAkun || form.tipeAkun || "BANK") : "BANK";
     const rekeningTerpilih = rekeningBankList.find((r) => r.id === form.rekeningBankId);
-    const selectedTipeRekeningId = form.tipeRekeningId || rekeningTerpilih?.tipeRekeningId || null;
+    const selectedTipeRekeningId = form.tipeRekeningId ? form.tipeRekeningId : null;
 
     const payload = {
       ...form,
       jenis: transaksiMode,
       nominal: Number(form.nominal),
-      tipeAkun: "BANK",
+      tipeAkun: resolvedTipeAkun,
+      projectId: form.projectId || null,
       tipeRekeningId: selectedTipeRekeningId,
-      sumberTransaksi: "MANUAL",
+      sumberTransaksi: editing ? (editing.sumberTransaksi || "MANUAL") : "MANUAL",
     };
 
     if (!form.tanggal || Number.isNaN(payload.nominal) || payload.nominal <= 0) {
@@ -272,25 +274,23 @@ export default function BukuBesarPage() {
       return;
     }
 
-    if (!form.projectId) {
+    if (!editing && !form.projectId) {
       toast.error("Project wajib dipilih");
       return;
     }
 
-    if (!form.rekeningBankId) {
-      toast.error("Rekening bank wajib dipilih");
-      return;
-    }
-    if (!rekeningTerpilih) {
-      toast.error("Rekening bank tidak valid");
-      return;
-    }
-    if (!selectedTipeRekeningId) {
-      toast.error("Tipe rekening wajib dipilih");
-      return;
+    if (resolvedTipeAkun === "BANK") {
+      if (!form.rekeningBankId) {
+        toast.error("Rekening bank wajib dipilih");
+        return;
+      }
+      if (!rekeningTerpilih) {
+        toast.error("Rekening bank tidak valid");
+        return;
+      }
     }
 
-    payload.rekeningBankId = form.rekeningBankId;
+    payload.rekeningBankId = form.rekeningBankId || null;
 
     try {
       if (editing) {
@@ -804,8 +804,8 @@ export default function BukuBesarPage() {
       {/* Filter */}
       <div className="bg-[#11100e] border border-[#2a2a2a] rounded-2xl p-4 mb-6">
         <div className="flex flex-col md:flex-row gap-3 flex-wrap">
-          <div className="flex items-center gap-2 bg-[#0c0b09] border border-[#333] rounded-lg px-3 py-2 min-w-[180px]">
-            <Filter size={16} className="text-[#888]" />
+          <div className="flex items-center gap-2 bg-[#0c0b09] border border-[#333] hover:border-[#4a4a4a] rounded-lg px-3 py-2 min-w-[200px] focus-within:border-[#d4af37] transition-colors">
+            <Filter size={16} className="text-[#888] shrink-0" />
             <select
               value={filter.tipeRekeningId}
               onChange={(e) => {
@@ -813,16 +813,17 @@ export default function BukuBesarPage() {
                 setCursorHistory([]);
                 setCursorPage(1);
               }}
-              className="bg-transparent text-sm text-white outline-none w-full"
+              style={{ colorScheme: "dark" }}
+              className="bg-[#0c0b09] text-sm text-white outline-none w-full cursor-pointer"
             >
-              <option value="">Semua Tipe Rekening</option>
+              <option value="" className="bg-[#161513] text-white">Semua Tipe Rekening</option>
               {tipeRekeningList.map((t) => (
-                <option key={t.id} value={t.id}>{t.namaTipe}</option>
+                <option key={t.id} value={t.id} className="bg-[#161513] text-white">{t.namaTipe}</option>
               ))}
             </select>
           </div>
-          <div className="flex items-center gap-2 bg-[#0c0b09] border border-[#333] rounded-lg px-3 py-2 min-w-[220px]">
-            <Landmark size={16} className="text-[#888]" />
+          <div className="flex items-center gap-2 bg-[#0c0b09] border border-[#333] hover:border-[#4a4a4a] rounded-lg px-3 py-2 min-w-[230px] focus-within:border-[#d4af37] transition-colors">
+            <Landmark size={16} className="text-[#888] shrink-0" />
             <select
               value={filter.rekeningBankId}
               onChange={(e) => {
@@ -830,16 +831,17 @@ export default function BukuBesarPage() {
                 setCursorHistory([]);
                 setCursorPage(1);
               }}
-              className="bg-transparent text-sm text-white outline-none w-full"
+              style={{ colorScheme: "dark" }}
+              className="bg-[#0c0b09] text-sm text-white outline-none w-full cursor-pointer"
             >
-              <option value="">Semua Rekening</option>
+              <option value="" className="bg-[#161513] text-white">Semua Rekening</option>
               {rekeningBankList.map((r) => (
-                <option key={r.id} value={r.id}>{`${r.namaRekening} - ${r.nomorRekening}`}</option>
+                <option key={r.id} value={r.id} className="bg-[#161513] text-white">{`${r.namaRekening} - ${r.nomorRekening}`}</option>
               ))}
             </select>
           </div>
-          <div className="flex items-center gap-2 bg-[#0c0b09] border border-[#333] rounded-lg px-3 py-2 min-w-[220px]">
-            <Landmark size={16} className="text-[#888]" />
+          <div className="flex items-center gap-2 bg-[#0c0b09] border border-[#333] hover:border-[#4a4a4a] rounded-lg px-3 py-2 min-w-[220px] focus-within:border-[#d4af37] transition-colors">
+            <Landmark size={16} className="text-[#888] shrink-0" />
             <select
               value={filter.projectId}
               onChange={(e) => {
@@ -847,11 +849,12 @@ export default function BukuBesarPage() {
                 setCursorHistory([]);
                 setCursorPage(1);
               }}
-              className="bg-transparent text-sm text-white outline-none w-full"
+              style={{ colorScheme: "dark" }}
+              className="bg-[#0c0b09] text-sm text-white outline-none w-full cursor-pointer"
             >
-              <option value="">Semua Project (General)</option>
+              <option value="" className="bg-[#161513] text-white">Semua Project (General)</option>
               {projects.map((p) => (
-                <option key={p.id} value={p.id}>{p.name || p.projectName || p.id}</option>
+                <option key={p.id} value={p.id} className="bg-[#161513] text-white">{p.name || p.projectName || p.id}</option>
               ))}
             </select>
           </div>
@@ -1133,12 +1136,12 @@ export default function BukuBesarPage() {
                 <div>
                   <label className="block text-xs text-[#a8a8a8] mb-1">Project</label>
                   <select
-                    required
+                    required={!editing}
                     value={form.projectId}
                     onChange={(e) => setForm({ ...form, projectId: e.target.value })}
                     className="w-full bg-[#0c0b09] border border-[#3a3a3a] rounded-lg px-3 py-2 text-white text-sm outline-none focus:border-[#d4af37]"
                   >
-                    <option value="">Pilih Project</option>
+                    <option value="">{editing ? "-- Tanpa Project --" : "Pilih Project"}</option>
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>{p.name || p.projectName || p.id}</option>
                     ))}
@@ -1174,12 +1177,12 @@ export default function BukuBesarPage() {
                 <div>
                   <label className="block text-xs text-[#a8a8a8] mb-1">Tipe Rekening</label>
                   <select
-                    required
                     value={form.tipeRekeningId || ""}
                     onChange={(e) => setForm({ ...form, tipeRekeningId: e.target.value })}
+                    style={{ colorScheme: "dark" }}
                     className="w-full bg-[#0c0b09] border border-[#3a3a3a] rounded-lg px-3 py-2 text-white text-sm outline-none focus:border-[#d4af37]"
                   >
-                    <option value="">Pilih Tipe Rekening</option>
+                    <option value="">-- Tanpa Tipe Rekening --</option>
                     {tipeRekeningList.map((t) => (
                       <option key={t.id} value={t.id}>{t.namaTipe}</option>
                     ))}
