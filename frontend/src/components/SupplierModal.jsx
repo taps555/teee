@@ -69,6 +69,8 @@ const SupplierModal = ({ onClose, onSuccess, isInline, masterMode = 'supplier' }
   const [itemSearch, setItemSearch] = useState('');
   const [itemKategoriFilter, setItemKategoriFilter] = useState('');
   const [itemSupplierFilter, setItemSupplierFilter] = useState('');
+  const [itemSupplierQuery, setItemSupplierQuery] = useState('');
+  const [showItemSupplierDropdown, setShowItemSupplierDropdown] = useState(false);
   const [itemLimit, setItemLimit] = useState(10);
   const [itemPage, setItemPage] = useState(1);
 
@@ -865,14 +867,144 @@ const SupplierModal = ({ onClose, onSuccess, isInline, masterMode = 'supplier' }
                     <input type="text" placeholder="Cari item / supplier..." value={itemSearch} onChange={e => setItemSearch(e.target.value)} className={styles.formInput} style={{ paddingLeft: '34px', width: '200px' }} />
                   </div>
                   
-                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                    <Building size={16} style={{ position: 'absolute', left: '10px', color: '#888' }} />
-                    <select value={itemSupplierFilter} onChange={e => setItemSupplierFilter(e.target.value)} className={styles.formSelect} style={{ paddingLeft: '34px', width: '150px' }}>
-                      <option value="">Semua Supplier</option>
-                      {suppliers.map(sup => (
-                        <option key={sup.id} value={sup.id}>{sup.name}</option>
-                      ))}
-                    </select>
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '210px' }}>
+                    <Building size={16} style={{ position: 'absolute', left: '10px', color: '#888', pointerEvents: 'none' }} />
+                    <input
+                      type="text"
+                      className={styles.formInput}
+                      style={{ paddingLeft: '34px', paddingRight: '26px', width: '100%' }}
+                      placeholder="Semua Supplier (ketik cari...)"
+                      value={
+                        itemSupplierFilter
+                          ? (suppliers.find((s) => s.id === itemSupplierFilter)?.name || itemSupplierQuery)
+                          : itemSupplierQuery
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setItemSupplierQuery(val);
+                        setShowItemSupplierDropdown(true);
+                        if (itemSupplierFilter) {
+                          setItemSupplierFilter('');
+                          setItemPage(1);
+                        }
+                      }}
+                      onFocus={() => setShowItemSupplierDropdown(true)}
+                      onBlur={() => setTimeout(() => setShowItemSupplierDropdown(false), 150)}
+                    />
+                    {(itemSupplierFilter || itemSupplierQuery) && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setItemSupplierFilter('');
+                          setItemSupplierQuery('');
+                          setItemPage(1);
+                          setShowItemSupplierDropdown(false);
+                        }}
+                        title="Reset filter supplier"
+                        style={{
+                          position: 'absolute',
+                          right: '8px',
+                          background: 'transparent',
+                          border: 'none',
+                          color: '#888',
+                          cursor: 'pointer',
+                          fontSize: '14px',
+                          lineHeight: 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                    {showItemSupplierDropdown && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: '100%',
+                          left: 0,
+                          right: 0,
+                          zIndex: 60,
+                          background: '#1a1814',
+                          border: '1px solid #444',
+                          borderRadius: '6px',
+                          marginTop: '4px',
+                          maxHeight: '220px',
+                          overflowY: 'auto',
+                          boxShadow: '0 8px 24px rgba(0,0,0,0.55)',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setItemSupplierFilter('');
+                            setItemSupplierQuery('');
+                            setItemPage(1);
+                            setShowItemSupplierDropdown(false);
+                          }}
+                          style={{
+                            display: 'block',
+                            width: '100%',
+                            textAlign: 'left',
+                            padding: '8px 10px',
+                            background: !itemSupplierFilter ? 'rgba(212,175,55,0.12)' : 'transparent',
+                            border: 'none',
+                            borderBottom: '1px solid #2a2a2a',
+                            color: '#d4af37',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Semua Supplier
+                        </button>
+                        {(() => {
+                          const q = itemSupplierQuery.trim().toLowerCase();
+                          const matched = q
+                            ? suppliers.filter(
+                                (s) =>
+                                  (s.name || '').toLowerCase().includes(q) ||
+                                  (s.code || '').toLowerCase().includes(q)
+                              )
+                            : suppliers;
+                          if (matched.length === 0) {
+                            return (
+                              <div style={{ padding: '10px', color: '#888', fontSize: '12px', textAlign: 'center' }}>
+                                Supplier tidak ditemukan
+                              </div>
+                            );
+                          }
+                          return matched.slice(0, 30).map((sup) => (
+                            <button
+                              key={sup.id}
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                setItemSupplierFilter(sup.id);
+                                setItemSupplierQuery('');
+                                setItemPage(1);
+                                setShowItemSupplierDropdown(false);
+                              }}
+                              style={{
+                                display: 'block',
+                                width: '100%',
+                                textAlign: 'left',
+                                padding: '8px 10px',
+                                background: itemSupplierFilter === sup.id ? 'rgba(212,175,55,0.12)' : 'transparent',
+                                border: 'none',
+                                borderBottom: '1px solid #2a2a2a',
+                                color: '#eee',
+                                fontSize: '12px',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {sup.name}
+                              {sup.code ? <span style={{ color: '#888', marginLeft: '6px', fontSize: '11px' }}>({sup.code})</span> : null}
+                            </button>
+                          ));
+                        })()}
+                      </div>
+                    )}
                   </div>
 
                   <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
