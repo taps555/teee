@@ -899,6 +899,7 @@ model SurveyDimension {
   lebar   Decimal? @db.Decimal(10, 4) // Contoh: 4.1
   tinggi  Decimal? @db.Decimal(10, 4) // Contoh: 3.0
   unit    Decimal? @db.Decimal(10, 4) // Jumlah unit untuk deskripsi berupa benda
+  ls      Decimal? @db.Decimal(10, 4) // Langsam (maksimal 1)
   luasan  Decimal? @db.Decimal(10, 4) // Contoh: 12.3
 
   keterangan String? // Opsional (misal: "Jendela Kiri", "Jendela Kanan")
