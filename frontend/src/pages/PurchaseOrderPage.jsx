@@ -1109,6 +1109,12 @@ const PurchaseOrderPage = () => {
           sumberPo={isManualPoMode ? 'MANUAL_NON_RAP' : (hpContext?.sumberPo || null)}
           alasanHabisPakai={hpContext?.alasanHabisPakai || null}
           permintaanHabisPakaiId={hpContext?.permintaanHabisPakaiId || null}
+          onRemoveSelectedItem={(removedItem) => {
+            if (!removedItem) return;
+            const targetKey = String(removedItem.materialRequestId || removedItem.mrItemId || removedItem.id || '');
+            if (!targetKey) return;
+            setSelectedItems((prev) => prev.filter((it) => getSelectionKey(it) !== targetKey));
+          }}
           onClose={resetPoModal}
           onSuccess={() => {
             handlePoSuccess();
