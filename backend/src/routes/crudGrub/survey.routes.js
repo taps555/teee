@@ -239,12 +239,19 @@ function mapSurveyDimensions(dimensions = []) {
     const lebar = toNullableDimensionNumber(dim.lebar);
     const tinggi = toNullableDimensionNumber(dim.tinggi);
     const unit = toNullableDimensionNumber(dim.unit);
+    const ls = toNullableDimensionNumber(dim.ls);
+    if (ls !== null && (ls < 0 || ls > 1)) {
+      const err = new Error("Nilai LS (Langsam) harus di antara 0 dan 1.");
+      err.statusCode = 400;
+      throw err;
+    }
     return {
       keterangan: dim.keterangan || null,
       panjang,
       lebar,
       tinggi,
       unit,
+      ls,
       luasan:
         panjang !== null && lebar !== null && panjang > 0 && lebar > 0
           ? panjang * lebar
@@ -336,7 +343,7 @@ router.post(
       });
     } catch (error) {
       console.error("Error Create Survey:", error);
-      res.status(500).json({
+      res.status(error.statusCode || 500).json({
         error:
           error.message || "Terjadi kesalahan server saat menyimpan survey.",
       });
@@ -557,7 +564,7 @@ router.put("/surveys/:id", uploadSurvey.any(), async (req, res) => {
     });
   } catch (error) {
     console.error("Error Update Survey:", error);
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       error:
         error.message || "Terjadi kesalahan server saat memperbarui survey.",
     });

@@ -36,6 +36,7 @@ const emptyDim = () => ({
   lebar: '',
   tinggi: '',
   unit: '',
+  ls: '',
 });
 
 const parseOptionalDimNumber = (val) => {
@@ -66,6 +67,13 @@ function AreaFormCard({ area, index, onChange, onRemove }) {
   };
 
   const handleDimField = (di, field, value) => {
+    if (field === 'ls' && value !== '') {
+      const num = parseFloat(value);
+      if (Number.isFinite(num) && (num > 1 || num < 0)) {
+        toast.error('Nilai LS (Langsam) harus antara 0 sampai 1.', { id: 'survey-ls-limit' });
+        return;
+      }
+    }
     const dims = area.dimensions.map((d, i) => i === di ? { ...d, [field]: value } : d);
     onChange(index, { ...area, dimensions: dims });
   };
@@ -152,6 +160,7 @@ function AreaFormCard({ area, index, onChange, onRemove }) {
                 <th>L (m)</th>
                 <th>T (m)</th>
                 <th>Unit</th>
+                <th>LS</th>
                 <th></th>
               </tr>
             </thead>
@@ -167,15 +176,16 @@ function AreaFormCard({ area, index, onChange, onRemove }) {
                       style={{ width: '100%', background: '#221e15', border: 'none', color: '#f2ead9', padding: '4px 6px', borderRadius: '3px', fontSize: '0.78rem' }}
                     />
                   </td>
-                  {['panjang', 'lebar', 'tinggi', 'unit'].map(f => (
+                  {['panjang', 'lebar', 'tinggi', 'unit', 'ls'].map(f => (
                     <td key={f}>
                       <input
                         type="number"
                         step="any"
                         min="0"
+                        max={f === 'ls' ? '1' : undefined}
                         value={dim[f] ?? ''}
                         onChange={(e) => handleDimField(di, f, e.target.value)}
-                        placeholder="0"
+                        placeholder={f === 'ls' ? '0-1' : '0'}
                         style={{ width: '100%', background: '#221e15', border: 'none', color: '#f2ead9', padding: '4px 6px', borderRadius: '3px', fontSize: '0.78rem' }}
                       />
                     </td>
@@ -293,6 +303,7 @@ function SurveyModal({ isOpen, onClose, projectId, onSuccess, initialData }) {
                   lebar: d.lebar ?? '',
                   tinggi: d.tinggi ?? '',
                   unit: d.unit ?? '',
+                  ls: d.ls ?? '',
                 }))
               : [],
             existingPhotoUrls: a.photos ? a.photos.map(p => p.url) : [],
@@ -337,6 +348,14 @@ function SurveyModal({ isOpen, onClose, projectId, onSuccess, initialData }) {
         setError('Semua nama area wajib diisi.');
         return;
       }
+      for (const dim of area.dimensions || []) {
+        const lsVal = parseOptionalDimNumber(dim.ls);
+        if (lsVal !== null && (lsVal < 0 || lsVal > 1)) {
+          toast.error('Nilai LS (Langsam) maksimal 1 dan tidak boleh kurang dari 0.');
+          setError('Nilai LS (Langsam) maksimal 1 dan tidak boleh kurang dari 0.');
+          return;
+        }
+      }
     }
 
     const savePromise = (async () => {
@@ -352,13 +371,14 @@ function SurveyModal({ isOpen, onClose, projectId, onSuccess, initialData }) {
           informasiTambahan: area.informasiTambahan.trim() || null,
           photoCaption: area.photoCaption.trim() || null,
           dimensions: area.dimensions
-            .filter(d => d.keterangan || hasDimInput(d.panjang) || hasDimInput(d.lebar) || hasDimInput(d.tinggi) || hasDimInput(d.unit))
+            .filter(d => d.keterangan || hasDimInput(d.panjang) || hasDimInput(d.lebar) || hasDimInput(d.tinggi) || hasDimInput(d.unit) || hasDimInput(d.ls))
             .map(d => ({
               keterangan: d.keterangan || null,
               panjang: parseOptionalDimNumber(d.panjang),
               lebar: parseOptionalDimNumber(d.lebar),
               tinggi: parseOptionalDimNumber(d.tinggi),
               unit: parseOptionalDimNumber(d.unit),
+              ls: parseOptionalDimNumber(d.ls),
             })),
           existingPhotoUrls: area.existingPhotoUrls || [],
         })),
@@ -615,6 +635,7 @@ function SurveyRow({ survey, projectName, onDelete, onEdit }) {
                             <th>L</th>
                             <th>T</th>
                             <th>Unit</th>
+                            <th>LS</th>
                             <th>Luas</th>
                           </tr>
                         </thead>
@@ -626,6 +647,7 @@ function SurveyRow({ survey, projectName, onDelete, onEdit }) {
                               <td>{dim.lebar ?? '-'}</td>
                               <td>{dim.tinggi ?? '-'}</td>
                               <td>{dim.unit ?? '-'}</td>
+                              <td>{dim.ls ?? '-'}</td>
                               <td style={{ color: '#e8c874' }}>{dim.luasan ?? '-'}</td>
                             </tr>
                           ))}

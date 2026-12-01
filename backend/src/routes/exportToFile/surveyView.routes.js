@@ -252,20 +252,31 @@ function hasPositiveDimension(val) {
   return hasPresentValue(val) && Number(val) > 0;
 }
 
-function isUnitOnlyDimension(d) {
+function hasSpatialDimensions(d) {
   if (!d) return false;
-  const hasDim =
+  return (
     hasPositiveDimension(d.panjang) ||
     hasPositiveDimension(d.lebar) ||
-    hasPositiveDimension(d.tinggi);
-  return hasPresentValue(d.unit) && !hasDim;
+    hasPositiveDimension(d.tinggi)
+  );
+}
+
+function isNonSpatialOnlyDimension(d) {
+  if (!d) return false;
+  return (
+    !hasSpatialDimensions(d) &&
+    (hasPresentValue(d.unit) || hasPresentValue(d.ls))
+  );
 }
 
 function getUkuranRowBorderXs(dims, x0, x1, x2, x3, x4, xEnd) {
-  const hasAnyUnit = (dims || []).some(
-    (d) => isUnitOnlyDimension(d) || hasPresentValue(d?.unit),
+  const hasUnitOrLs = (dims || []).some(
+    (d) =>
+      isNonSpatialOnlyDimension(d) ||
+      hasPresentValue(d?.unit) ||
+      hasPresentValue(d?.ls),
   );
-  if (hasAnyUnit) {
+  if (hasUnitOrLs) {
     return [x0, x1, x2, x3, x4, xEnd];
   }
   const ukuranSubW = COL.ukuran / UKURAN_SUBCOLS;
@@ -295,30 +306,58 @@ function drawUkuranColumn(doc, dims, x, y, width) {
   let cy = y;
   dims.forEach((d) => {
     const hasUnit = hasPresentValue(d.unit);
+    const hasLs = hasPresentValue(d.ls);
 
-    if (isUnitOnlyDimension(d)) {
+    if (isNonSpatialOnlyDimension(d)) {
+      const barTitle = hasUnit && hasLs ? "UNIT | LS" : hasUnit ? "UNIT" : "LS";
       doc.rect(x, cy, width, UKURAN_LABEL_H).fill(PINK);
       doc
         .fillColor("#fff")
         .font("Helvetica-Bold")
         .fontSize(6.5)
-        .text("UNIT", x, cy + 3, { width, align: "center" });
+        .text(barTitle, x, cy + 3, { width, align: "center" });
       cy += UKURAN_LABEL_H;
 
-      doc.rect(x, cy, width, UKURAN_VALUE_H).fillAndStroke("#ffffff", BORDER);
-      doc.font("Helvetica").fontSize(7.5).fillColor(GREY_TEXT);
-      doc.text(`${fmtNum(d.unit)} Unit`, x, cy + 4, { width, align: "center" });
+      if (hasUnit && hasLs) {
+        const halfW = width / 2;
+        [
+          `${fmtNum(d.unit)} Unit`,
+          `${fmtNum(d.ls)} LS`,
+        ].forEach((val, idx) => {
+          doc
+            .rect(x + idx * halfW, cy, halfW, UKURAN_VALUE_H)
+            .fillAndStroke("#ffffff", BORDER);
+          doc.font("Helvetica").fontSize(7).fillColor(GREY_TEXT);
+          doc.text(val, x + idx * halfW, cy + 4, {
+            width: halfW,
+            align: "center",
+          });
+        });
+      } else {
+        const val = hasUnit ? `${fmtNum(d.unit)} Unit` : `${fmtNum(d.ls)} LS`;
+        doc.rect(x, cy, width, UKURAN_VALUE_H).fillAndStroke("#ffffff", BORDER);
+        doc.font("Helvetica").fontSize(7.5).fillColor(GREY_TEXT);
+        doc.text(val, x, cy + 4, { width, align: "center" });
+      }
       cy += UKURAN_VALUE_H;
       return;
     }
 
-    const labelText = hasUnit ? `LUASAN (${fmtNum(d.unit)} Unit)` : "LUASAN";
+    const extras = [];
+    if (hasUnit) extras.push(`${fmtNum(d.unit)} Unit`);
+    if (hasLs) extras.push(`${fmtNum(d.ls)} LS`);
+    const labelText = extras.length ? `LUASAN (${extras.join(" · ")})` : "LUASAN";
     doc.rect(x, cy, width, UKURAN_LABEL_H).fill(PINK);
     doc
       .fillColor("#fff")
       .font("Helvetica-Bold")
-      .fontSize(6.5)
-      .text(labelText, x, cy + 3, { width, align: "center" });
+      .fontSize(extras.length > 1 ? 5.5 : 6.5)
+      .text(labelText, x, cy + (extras.length > 1 ? 3.5 : 3), {
+        width,
+        align: "center",
+        lineBreak: false,
+        ellipsis: true,
+      });
     cy += UKURAN_LABEL_H;
 
     const vals = [
