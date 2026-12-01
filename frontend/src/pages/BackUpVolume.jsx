@@ -1528,14 +1528,33 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
         return;
       }
       if (checkedIds.length === 0 || rabBusyMessage) return;
-    if (!window.confirm(`Sync ${checkedIds.length} item terpilih ke RAB?`)) return;
+    // Pilihan boleh campur: item yang belum ter-link akan di-link dulu, lalu
+    // semuanya disinkronkan. Jadi "pilih semua -> sync" selalu bisa.
+    // Catatan: baris anak tidak ada di `bvItems` (hanya root), jadi cari lewat
+    // peta root+children supaya status link-nya ikut terbaca.
+    const rowById = new Map();
+    bvItems.forEach((root) => {
+      rowById.set(root.id, root);
+      (root.children || []).forEach((child) => rowById.set(child.id, child));
+    });
+    const selected = checkedIds.map((id) => rowById.get(id)).filter(Boolean);
+    const needLink = selected
+      .filter((item) => item.linkStatus === 'BELUM_DILINK' && !item.linkedRabItemId)
+      .map((item) => item.id);
+    const confirmText = needLink.length > 0
+      ? `Link ${needLink.length} item baru lalu sync ${checkedIds.length} item terpilih ke RAB?`
+      : `Sync ${checkedIds.length} item terpilih ke RAB?`;
+    if (!window.confirm(confirmText)) return;
 
     const action = runRabAction(
       `Menyinkronkan ${checkedIds.length} item BV dengan RAB...`,
-      () => syncBulk(checkedIds),
+      async () => {
+        if (needLink.length > 0) await linkToRabBulk(needLink);
+        return syncBulk(checkedIds);
+      },
     );
     toast.promise(action, {
-      loading: 'Mensinkronkan item ke RAB...',
+      loading: needLink.length > 0 ? 'Menautkan lalu mensinkronkan...' : 'Mensinkronkan item ke RAB...',
       success: 'Berhasil mensinkronkan item ke RAB!',
       error: 'Gagal mensinkronkan item.'
     }).then(() => {
@@ -2869,21 +2888,27 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
               <Trash2 size={15} /> Hapus
             </button>
             {(() => {
-               const selectedItems = bvItems.filter(i => checkedIds.includes(i.id));
-               const allBelumSinkron = selectedItems.length > 0 && selectedItems.every(i => i.linkStatus === 'BELUM_SINKRON');
-
-               if (allBelumSinkron) {
-                 return (
-                    <button type="button" className={styles.btnPrimary} disabled={approvalLocked} onClick={handleBulkSync}>
-                      <RefreshCw size={15} /> Sync ke RAB
-                    </button>
-                 );
-               }
+               // Sertakan baris anak: status link mereka tidak ada di bvItems.
+               const rowById = new Map();
+               bvItems.forEach((root) => {
+                 rowById.set(root.id, root);
+                 (root.children || []).forEach((child) => rowById.set(child.id, child));
+               });
+               const selectedItems = checkedIds.map((id) => rowById.get(id)).filter(Boolean);
+               const needLinkCount = selectedItems.filter(i => i.linkStatus === 'BELUM_DILINK' && !i.linkedRabItemId).length;
+               const linkedCount = selectedItems.length - needLinkCount;
 
                return (
-                  <button type="button" className={styles.btnPrimary} disabled={approvalLocked} onClick={handleBulkLink}>
-                    Link ke RAB
-                  </button>
+                 <>
+                   <button type="button" className={styles.btnPrimary} disabled={approvalLocked} onClick={handleBulkSync}>
+                     <RefreshCw size={15} /> Sync ke RAB{needLinkCount > 0 && linkedCount > 0 ? ' (link + sync)' : ''}
+                   </button>
+                   {needLinkCount > 0 && (
+                     <button type="button" className={styles.btnSubtle} disabled={approvalLocked} onClick={handleBulkLink} title="Hanya tautkan tanpa menyinkronkan nilai">
+                       Link saja
+                     </button>
+                   )}
+                 </>
                );
             })()}
           </div>
