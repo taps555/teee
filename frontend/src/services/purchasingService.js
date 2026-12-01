@@ -152,6 +152,12 @@ export const purchasingService = {
       body: JSON.stringify(data),
     });
   },
+  deletePembayaranSupplier: (id) => {
+    return fetchAPI(`/pembayaran-supplier/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
+  },
   getInvoiceSupplierPdfBlob: async (id, entryIndex) => {
     const token = localStorage.getItem('token');
     const q = entryIndex !== undefined && entryIndex !== null ? `?entryIndex=${entryIndex}` : '';

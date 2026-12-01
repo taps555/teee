@@ -25,6 +25,7 @@ const getSelectionKey = (item) => String(item?.mrItemId || item?.id || '');
 const PurchaseOrderPage = () => {
   const [activeTab, setActiveTab] = useState('buat-po');
   const [search, setSearch] = useState('');
+  const [mrSearch, setMrSearch] = useState('');
   const [projectId, setProjectId] = useState(null);
   const [selectedItems, setSelectedItems] = useState([]);
   const [isPoModalOpen, setIsPoModalOpen] = useState(false);
@@ -154,10 +155,26 @@ const PurchaseOrderPage = () => {
   const displayItems = displayItemsRaw.filter(item => item.category !== 'UPAH');
   const hasFinanceData = financeMrItems.length > 0;
 
+  const isMrSearching = mrSearch.trim().length > 0;
+  const filteredDisplayItems = useMemo(() => {
+    const q = mrSearch.trim().toLowerCase();
+    if (!q) return displayItems;
+    return displayItems.filter((item) =>
+      [
+        item.itemName,
+        item.groupName,
+        item.jobName,
+        item.unit,
+        item.supplierName,
+        item.poNumber,
+      ].some((val) => String(val || '').toLowerCase().includes(q))
+    );
+  }, [displayItems, mrSearch]);
+
   // Grouping 4-level: Grup Pekerjaan → Uraian Pekerjaan → Nama Material → Split Items (Riwayat PO)
   const groupedMrItems = useMemo(() => {
     const groups = {};
-    displayItems.forEach(item => {
+    filteredDisplayItems.forEach(item => {
       let gName = item.groupName || 'Tanpa Group';
       let jName = item.jobName || 'Tanpa Uraian';
 
@@ -176,7 +193,7 @@ const PurchaseOrderPage = () => {
       groups[gName][jName][matKey].push(item);
     });
     return groups;
-  }, [displayItems]);
+  }, [filteredDisplayItems]);
 
   // Helper: cek apakah item sudah terpenuhi (tidak bisa di-PO lagi)
   const isItemFulfilled = (item) => item.status === 'COMPLETED' || item.isForceClosed;
@@ -348,16 +365,57 @@ const PurchaseOrderPage = () => {
               <div>
                 <h3 className={styles.sectionTitle}>Daftar Kebutuhan Material</h3>
                 <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#888' }}>
-                  Klik grup untuk expand. Centang item yang belum terpenuhi untuk dibuat Surat PO.
+                  Klik grup untuk expand atau gunakan pencarian untuk langsung melihat item material.
                 </p>
               </div>
-              <button
-                className={styles.createPoBtn}
-                onClick={handleCreatePoClick}
-                style={selectedItems.length === 0 ? { opacity: 0.5 } : {}}
-              >
-                <Plus size={16} /> Buat PO ({selectedItems.length} item dipilih)
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <div style={{ position: 'relative', minWidth: '260px' }}>
+                  <Search size={15} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#888' }} />
+                  <input
+                    type="text"
+                    value={mrSearch}
+                    onChange={(e) => setMrSearch(e.target.value)}
+                    placeholder="Cari nama item, grup, pekerjaan, supplier, no PO..."
+                    style={{
+                      width: '100%',
+                      padding: '8px 28px 8px 32px',
+                      backgroundColor: '#14120e',
+                      border: '1px solid #2a2a2a',
+                      borderRadius: '8px',
+                      color: '#f2ead9',
+                      fontSize: '13px',
+                      outline: 'none',
+                    }}
+                  />
+                  {isMrSearching && (
+                    <button
+                      type="button"
+                      onClick={() => setMrSearch('')}
+                      title="Hapus pencarian"
+                      style={{
+                        position: 'absolute',
+                        right: '8px',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'transparent',
+                        border: 'none',
+                        color: '#888',
+                        cursor: 'pointer',
+                        fontSize: '14px',
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                <button
+                  className={styles.createPoBtn}
+                  onClick={handleCreatePoClick}
+                  style={selectedItems.length === 0 ? { opacity: 0.5 } : {}}
+                >
+                  <Plus size={16} /> Buat PO ({selectedItems.length} item dipilih)
+                </button>
+              </div>
             </div>
 
             {!projectId ? (
@@ -375,6 +433,20 @@ const PurchaseOrderPage = () => {
                 <Package size={48} className={styles.emptyIcon} />
                 <h3>Tidak Ada Material Request</h3>
                 <p>Belum ada kebutuhan material yang terdaftar untuk project ini.</p>
+              </div>
+            ) : filteredDisplayItems.length === 0 ? (
+              <div className={styles.emptyState}>
+                <Search size={48} className={styles.emptyIcon} />
+                <h3>Item Tidak Ditemukan</h3>
+                <p>Tidak ada item material yang cocok dengan kata kunci &ldquo;{mrSearch}&rdquo;.</p>
+                <button
+                  type="button"
+                  onClick={() => setMrSearch('')}
+                  className={styles.createPoBtn}
+                  style={{ marginTop: '12px' }}
+                >
+                  Reset Pencarian
+                </button>
               </div>
             ) : (
               <div className={styles.mrGroups}>
@@ -394,7 +466,7 @@ const PurchaseOrderPage = () => {
                       </thead>
                       <tbody>
                         {Object.entries(groupedMrItems).map(([groupName, jobsObj]) => {
-                          const isGroupOpen = !!expandedGroups[groupName];
+                          const isGroupOpen = isMrSearching || !!expandedGroups[groupName];
 
                           // Flatten material unik untuk stats
                           const allGroupMaterials = Object.values(jobsObj).flatMap(matObj => Object.values(matObj));
@@ -446,7 +518,7 @@ const PurchaseOrderPage = () => {
                               {/* ══ LEVEL 2: URAIAN PEKERJAAN ══ */}
                               {isGroupOpen && Object.entries(jobsObj).map(([jobName, matObj]) => {
                                 const jobKey = `${groupName}::${jobName}`;
-                                const isJobOpen = !!expandedJobs[jobKey];
+                                const isJobOpen = isMrSearching || !!expandedJobs[jobKey];
 
                                 const allJobMaterials = Object.values(matObj);
                                 const jCompleted = allJobMaterials.filter(matItems => isMaterialFulfilled(matItems)).length;

@@ -126,8 +126,9 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
             materialRequestId: item.materialRequestId,
             description: item.description,
             description2: item.description2 || '',
-            estVol: mr ? `${fmtVol(estVol)} ${item.unit || mr.unit || ''}` : '-',
-            sisa: mr ? `${fmtVol(sisaVal)} ${item.unit || mr.unit || ''}` : '-',
+            estVol: mr ? fmtVol(estVol) : '-',
+            rapUnit: mr ? (mr.unit || '') : (item.unit || ''),
+            sisa: mr ? `${fmtVol(sisaVal)} ${mr.unit || item.unit || ''}` : '-',
             qty: normalizeQty2(item.qty),
             unit: item.unit || '',
             unitPrice: item.unitPrice || 0,
@@ -155,7 +156,8 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
           materialRequestId: mrId,
           description: item.itemName,
           description2: '',
-          estVol: `${fmtVol(item.estimatedVolume)} ${item.unit || ''}`,
+          estVol: fmtVol(item.estimatedVolume),
+          rapUnit: item.unit || '',
           sisa: `${fmtVol(sisaHitung)} ${item.unit || ''}`,
           qty: parseFloat(Number(sisaHitung).toFixed(2)),
           unit: item.unit || '',
@@ -225,6 +227,7 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
     newItems[index].supplierItemId = suppItemId;
 
     if (selectedItem) {
+      newItems[index].unit = selectedItem.unit || newItems[index].unit || '';
       newItems[index].unitPrice = Number(selectedItem.currentPrice || 0);
       newItems[index].description2 = selectedItem.variantName || '';
       newItems[index].kategoriItem = selectedItem.kategori || '';
@@ -589,9 +592,11 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                   <thead>
                     <tr>
                       <th>Deskripsi Barang</th>
+                      <th>Est. Vol &amp; Satuan (RAP)</th>
                       <th>Mapping (Pilih Item Toko)</th>
                       <th>Kategori</th>
                       <th>Qty Beli</th>
+                      <th>Satuan (Supplier)</th>
                       <th>Harga Satuan (Rp)</th>
                       <th>Disc 1 (%)</th>
                       <th>Disc 2 (%)</th>
@@ -600,11 +605,31 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                   </thead>
                   <tbody>
                     {calculatedItems.length === 0 ? (
-                      <tr><td colSpan="8" style={{ textAlign: 'center', padding: '20px' }}>Tidak ada barang yang dipesan.</td></tr>
+                      <tr><td colSpan="10" style={{ textAlign: 'center', padding: '20px' }}>Tidak ada barang yang dipesan.</td></tr>
                     ) : (
                       calculatedItems.map((item, index) => (
                         <tr key={index}>
                           <td>{item.description}</td>
+                          <td>
+                            <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                              <input
+                                type="text"
+                                className={styles.smallInput}
+                                style={{ width: '72px', backgroundColor: '#1a1814', color: '#9ca3af', cursor: 'not-allowed' }}
+                                value={item.estVol || '-'}
+                                readOnly
+                                title="Estimasi Volume RAP (Read-Only)"
+                              />
+                              <input
+                                type="text"
+                                className={styles.smallInput}
+                                style={{ width: '64px', backgroundColor: '#1a1814', color: '#9ca3af', cursor: 'not-allowed' }}
+                                value={item.rapUnit || '-'}
+                                readOnly
+                                title="Satuan RAP (Read-Only)"
+                              />
+                            </div>
+                          </td>
                           <td>
                             <AutocompleteSupplierItem
                               items={supplierItems}
@@ -634,6 +659,18 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                               onBlur={(e) => handleItemChange(index, 'qty', normalizeQty2(e.target.value))}
                               min="0"
                               step="0.01"
+                              required
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              className={styles.smallInput}
+                              style={{ width: '80px' }}
+                              value={item.unit || ''}
+                              onChange={(e) => handleItemChange(index, 'unit', e.target.value)}
+                              placeholder="Satuan..."
+                              title="Satuan item berdasarkan supplier (masuk ke PO)"
                               required
                             />
                           </td>
@@ -819,7 +856,7 @@ function AutocompleteSupplierItem({ items, value, onChange, disabled }) {
                   borderBottom: '1px solid #2a2a2a', cursor: 'pointer'
                 }}
               >
-                {i.itemName} {i.variantName ? `(${i.variantName})` : ''} — {fmtRp(i.currentPrice)}
+                {i.itemName} {i.variantName ? `(${i.variantName})` : ''} — {fmtRp(i.currentPrice)}{i.unit ? ` / ${i.unit}` : ''}
               </button>
             ))
           )}
