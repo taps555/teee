@@ -523,6 +523,34 @@ Item yang masih terikat ke BV/RAB akan dilewati.`)) return;
               </div>
             )}
 
+            {/* Nilai total rincian: jumlah seluruh subtotal komponen. Angka ini
+                adalah harga satuan pekerjaan (per satuan pembayaran). */}
+            {(() => {
+              const totals = GROUPS.map(([section, label]) => ({
+                section,
+                label,
+                value: detail.components
+                  .filter((item) => item.section === section)
+                  .reduce((sum, item) => sum + Number(item.coefficient || 0) * Number(item.unitPrice || 0), 0),
+              }));
+              const grandTotal = totals.reduce((sum, row) => sum + row.value, 0);
+              return (
+                <div className="hspk-total-box">
+                  <div className="hspk-total-breakdown">
+                    {totals.map((row) => (
+                      <span key={row.section}>
+                        {row.label}: <b>Rp {Math.round(row.value).toLocaleString('id-ID')}</b>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="hspk-total-main">
+                    <span>Total harga satuan{detail.paymentUnit ? ` per ${detail.paymentUnit}` : ''}</span>
+                    <strong>Rp {Math.round(grandTotal).toLocaleString('id-ID')}</strong>
+                  </div>
+                </div>
+              );
+            })()}
+
             <button type="button" className="hspk-save" disabled={saving} onClick={save}>
               <Save size={15}/> {saving ? "Menyimpan..." : "Simpan perubahan"}
             </button>
