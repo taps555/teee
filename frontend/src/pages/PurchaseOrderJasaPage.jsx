@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   Search,
   Plus,
@@ -9,6 +9,7 @@ import {
   Printer,
   Edit,
   AlertCircle,
+  X,
 } from 'lucide-react';
 import styles from '../styles/PurchaseOrderPage.module.css';
 import Header from '../components/Header';
@@ -110,6 +111,7 @@ const PurchaseOrderJasaPage = () => {
   const [selectedItems, setSelectedItems] = useState([]);
   const [isPoModalOpen, setIsPoModalOpen] = useState(false);
   const [editingPo, setEditingPo] = useState(null);
+  const [editingItems, setEditingItems] = useState([]);
 
   const [rapItems, setRapItems] = useState([]);
   const [loadingRap, setLoadingRap] = useState(false);
@@ -120,6 +122,50 @@ const PurchaseOrderJasaPage = () => {
 
   const { projects: projectList, loading: loadingProjects } = useProjects();
   const { pos, refreshPOs } = usePO();
+  const [showFloatingPoBtn, setShowFloatingPoBtn] = useState(false);
+  const createPoBtnRef = useRef(null);
+
+  useEffect(() => {
+    if (activeTab !== 'buat-po') return;
+
+    const findScrollParent = (node) => {
+      let curr = node?.parentElement;
+      while (curr) {
+        const style = window.getComputedStyle(curr);
+        if (/(auto|scroll)/.test(style.overflowY)) {
+          return curr;
+        }
+        curr = curr.parentElement;
+      }
+      return window;
+    };
+
+    const btnEl = createPoBtnRef.current;
+    if (!btnEl) return;
+
+    const scrollParent = findScrollParent(btnEl);
+
+    const checkPosition = () => {
+      const el = createPoBtnRef.current;
+      if (!el) return;
+      const topBoundary =
+        scrollParent === window
+          ? 0
+          : scrollParent.getBoundingClientRect().top;
+      const rect = el.getBoundingClientRect();
+      setShowFloatingPoBtn(rect.bottom < topBoundary + 16);
+    };
+
+    const rafId = window.requestAnimationFrame(checkPosition);
+    scrollParent.addEventListener('scroll', checkPosition, { passive: true });
+    window.addEventListener('resize', checkPosition, { passive: true });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      scrollParent.removeEventListener('scroll', checkPosition);
+      window.removeEventListener('resize', checkPosition);
+    };
+  }, [activeTab, projectId]);
 
   const fetchRapPlan = useCallback(async () => {
     if (!projectId) {
@@ -141,6 +187,15 @@ const PurchaseOrderJasaPage = () => {
   useEffect(() => {
     fetchRapPlan();
   }, [fetchRapPlan]);
+
+  useEffect(() => {
+    const onPoChanged = () => {
+      refreshPOs?.();
+      fetchRapPlan();
+    };
+    window.addEventListener('po-status-changed', onPoChanged);
+    return () => window.removeEventListener('po-status-changed', onPoChanged);
+  }, [refreshPOs, fetchRapPlan]);
 
   const poJasaProject = useMemo(() => {
     return (pos || []).filter((po) => {
@@ -164,6 +219,7 @@ const PurchaseOrderJasaPage = () => {
             tanggal: po.tanggal,
             jasaName: po.jasa?.nama || po.supplier?.name || '-',
             status: po.status,
+            rejectReason: po.rejectReason || null,
             caraPembayaran: po.caraPembayaran,
             qty: Number(it.qty || 0),
             unitPrice: Number(it.unitPrice || 0),
@@ -172,20 +228,52 @@ const PurchaseOrderJasaPage = () => {
         });
       });
 
-      const orderedQty = histories.reduce((sum, h) => sum + Number(h.qty || 0), 0);
+      const activeHistories = histories.filter((h) => h.status !== 'REJECTED');
+      const rejectedHistories = histories.filter((h) => h.status === 'REJECTED');
+      const approvedQty = activeHistories
+        .filter((h) => h.status === 'APPROVED')
+        .reduce((sum, h) => sum + Number(h.qty || 0), 0);
+      const hasPendingFinance = activeHistories.some((h) => h.status === 'BELUM_APPROVE');
+      const hasPendingAtasan = activeHistories.some((h) => h.status === 'MENUNGGU_ATASAN');
+      const hasPendingApproval = hasPendingFinance || hasPendingAtasan;
+      const hasRejected = rejectedHistories.length > 0;
+      const latestRejected = rejectedHistories[rejectedHistories.length - 1] || null;
+
+      const orderedQty = activeHistories.reduce((sum, h) => sum + Number(h.qty || 0), 0);
       const rapQty = Number(rap.rapQty || 0);
       const diff = Math.round((orderedQty - rapQty) * 100) / 100;
+
       let overUnderNotes = rap.notes || null;
-      if (diff >= 0.01) overUnderNotes = `${overUnderNotes ? `${overUnderNotes}; ` : ''}Over volume +${fmtNum(diff)} ${rap.unit || ''}`;
-      if (diff <= -0.01) overUnderNotes = `${overUnderNotes ? `${overUnderNotes}; ` : ''}Under volume ${fmtNum(Math.abs(diff))} ${rap.unit || ''}`;
-      if (Math.abs(diff) < 0.01 && !overUnderNotes) overUnderNotes = 'Sesuai RAP';
+      let noteTone;
+
+      if (orderedQty === 0) {
+        if (hasRejected) {
+          const rejNote = `PO ditolak (${latestRejected?.poNumber || 'PO'})${latestRejected?.rejectReason ? `: ${latestRejected.rejectReason}` : ''}`;
+          overUnderNotes = overUnderNotes ? `${overUnderNotes}; ${rejNote}` : rejNote;
+          noteTone = '#f87171';
+        } else {
+          overUnderNotes = overUnderNotes || 'Belum ada PO';
+          noteTone = '#888';
+        }
+      } else {
+        if (diff >= 0.01) overUnderNotes = `${overUnderNotes ? `${overUnderNotes}; ` : ''}Over volume +${fmtNum(diff)} ${rap.unit || ''}`;
+        else if (diff <= -0.01) overUnderNotes = `${overUnderNotes ? `${overUnderNotes}; ` : ''}Under volume ${fmtNum(Math.abs(diff))} ${rap.unit || ''}`;
+        else if (!overUnderNotes) overUnderNotes = 'Sesuai RAP';
+        noteTone = getVolumeTone(orderedQty, rapQty);
+      }
 
       return {
         ...rap,
         rapQty,
         rapPrice: Number(rap.rapPrice || 0),
         orderedQty,
+        approvedQty,
         remainingQty: rapQty - orderedQty,
+        hasPendingFinance,
+        hasPendingAtasan,
+        hasPendingApproval,
+        hasRejected,
+        noteTone,
         histories,
         overUnderNotes,
       };
@@ -266,6 +354,10 @@ const PurchaseOrderJasaPage = () => {
   }, [filteredRapRows]);
 
   const toggleSelect = (row) => {
+    if (row.hasPendingApproval) {
+      toast.error(`Item "${row.itemName}" masih menunggu approval dan belum bisa dibuatkan PO baru.`);
+      return;
+    }
     setSelectedItems((prev) => {
       const uId = row.uniqueId || row.rabItemId;
       const exists = prev.some((x) => (x.uniqueId || x.rabItemId) === uId);
@@ -284,7 +376,7 @@ const PurchaseOrderJasaPage = () => {
           rapQty: Number(suggestedQty || 0),
           rapPrice: Number(row.rapPrice || 0),
           rapTotal: Number(suggestedQty || 0) * Number(row.rapPrice || 0),
-          notes: row.overUnderNotes,
+          notes: '',
           groupName: row.groupName,
           jobName: row.jobName,
           parentWorkCategoryCode: row.parentWorkCategoryCode,
@@ -306,30 +398,42 @@ const PurchaseOrderJasaPage = () => {
       return;
     }
     setEditingPo(null);
+    setEditingItems([]);
     setIsPoModalOpen(true);
   };
 
   const handlePoSuccess = () => {
+    const wasEditing = Boolean(editingPo);
     setIsPoModalOpen(false);
     setEditingPo(null);
-    setSelectedItems([]);
+    setEditingItems([]);
+    if (!wasEditing) setSelectedItems([]);
     refreshPOs?.();
     fetchRapPlan();
   };
 
   const handleEditPo = (po) => {
     setEditingPo(po);
-    setSelectedItems(
-      (po.items || []).map((it) => ({
-        id: it.id,
-        rabItemId: it.rabItemId || null,
-        itemName: it.description,
-        description: it.description,
-        unit: it.unit,
-        rapQty: Number(it.qty || 0),
-        rapPrice: Number(it.unitPrice || 0),
-        rapTotal: Number(it.total || 0),
-      })),
+    setEditingItems(
+      (po.items || []).map((it) => {
+        const matchedRap = rapItems.find((r) => {
+          const sameDesc = String(r.itemName || '').trim().toLowerCase() === String(it.description || '').trim().toLowerCase();
+          const sameRab = !it.rabItemId || !r.rabItemId || r.rabItemId === it.rabItemId;
+          return sameDesc && sameRab;
+        });
+        return {
+          id: it.id,
+          rabItemId: it.rabItemId || matchedRap?.rabItemId || null,
+          itemName: it.description,
+          description: it.description,
+          unit: it.unit,
+          qtyBeli: Number(it.qty || 0),
+          harga: Number(it.unitPrice || 0),
+          rapQty: matchedRap ? Number(matchedRap.rapQty || 0) : Number(it.qty || 0),
+          rapPrice: matchedRap ? Number(matchedRap.rapPrice || 0) : Number(it.unitPrice || 0),
+          rapTotal: Number(it.total || 0),
+        };
+      }),
     );
     setIsPoModalOpen(true);
   };
@@ -408,14 +512,80 @@ const PurchaseOrderJasaPage = () => {
                   />
                 </div>
                 <button
+                  ref={createPoBtnRef}
                   className={styles.createPoBtn}
                   onClick={handleCreatePoClick}
                   style={selectedItems.length === 0 ? { opacity: 0.5 } : {}}
                 >
                   <Plus size={16} /> Buat PO ({selectedItems.length})
                 </button>
+                {selectedItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedItems([])}
+                    title="Bersihkan semua item terpilih"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '10px 14px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(239, 68, 68, 0.35)',
+                      background: 'rgba(239, 68, 68, 0.12)',
+                      color: '#fca5a5',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <X size={14} /> Reset
+                  </button>
+                )}
               </div>
             </div>
+
+            {activeTab === 'buat-po' && showFloatingPoBtn && (
+              <div className={styles.createPoFloatingWrap} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  className={`${styles.createPoBtn} ${styles.createPoFloatingBtn}`}
+                  onClick={handleCreatePoClick}
+                  style={
+                    selectedItems.length === 0
+                      ? {
+                          backgroundColor: '#2a2414',
+                          color: '#d4af37',
+                          border: '1px solid rgba(212, 175, 55, 0.45)',
+                        }
+                      : undefined
+                  }
+                >
+                  <Plus size={16} /> Buat PO ({selectedItems.length})
+                </button>
+                {selectedItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedItems([])}
+                    title="Bersihkan semua item terpilih"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      padding: '12px 14px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(239, 68, 68, 0.45)',
+                      background: '#2a1414',
+                      color: '#fca5a5',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      boxShadow: '0 10px 28px rgba(0, 0, 0, 0.65)',
+                    }}
+                  >
+                    <X size={14} /> Reset
+                  </button>
+                )}
+              </div>
+            )}
 
             {projectId && availableCategories.length > 0 && (
               <div style={{ marginBottom: 16, padding: '12px 16px', background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: 8 }}>
@@ -545,7 +715,7 @@ const PurchaseOrderJasaPage = () => {
                         const totalItems = Object.values(jobsObj).reduce((sum, arr) => sum + arr.length, 0);
                         const selectedCount = Object.values(jobsObj)
                           .flatMap((arr) => arr)
-                          .filter((row) => selectedItems.some((s) => s.rabItemId === row.rabItemId)).length;
+                          .filter((row) => selectedItems.some((s) => (s.uniqueId || s.rabItemId) === (row.uniqueId || row.rabItemId))).length;
                         return (
                           <React.Fragment key={groupName}>
                             <tr className={styles.groupRow} onClick={() => setExpandedGroups((p) => ({ ...p, [groupName]: !p[groupName] }))}>
@@ -613,7 +783,7 @@ const PurchaseOrderJasaPage = () => {
                                       </div>
                                     </td>
                                     <td style={{ textAlign: 'center', color: '#777', fontSize: 12 }}>{rows.length}</td>
-                                    <td style={{ textAlign: 'center', color: '#d4af37', fontSize: 12 }}>{rows.filter((r) => selectedItems.some((s) => s.rabItemId === r.rabItemId)).length}</td>
+                                    <td style={{ textAlign: 'center', color: '#d4af37', fontSize: 12 }}>{rows.filter((r) => selectedItems.some((s) => (s.uniqueId || s.rabItemId) === (r.uniqueId || r.rabItemId))).length}</td>
                                   </tr>
 
                                   {isJobOpen && (
@@ -646,6 +816,25 @@ const PurchaseOrderJasaPage = () => {
                                                 const itemSub = row.workSubCategoryCode || row.workSubCategoryName || row.parentWorkSubCategoryCode || row.parentWorkSubCategoryName;
                                                 const itemSubName = row.workSubCategoryName || row.parentWorkSubCategoryName;
 
+                                                let rowStatusLabel = 'Bisa PO Lagi';
+                                                let rowStatusClass = styles.statusPending;
+                                                if (row.hasPendingFinance) {
+                                                  rowStatusLabel = 'Menunggu Finance';
+                                                  rowStatusClass = styles.statusPending;
+                                                } else if (row.hasPendingAtasan) {
+                                                  rowStatusLabel = 'Menunggu Atasan';
+                                                  rowStatusClass = styles.statusPending;
+                                                } else if (row.approvedQty >= row.rapQty && row.rapQty > 0) {
+                                                  rowStatusLabel = 'RAP Tercapai';
+                                                  rowStatusClass = styles.statusApproved;
+                                                } else if (row.orderedQty === 0 && row.hasRejected) {
+                                                  rowStatusLabel = 'Ditolak';
+                                                  rowStatusClass = styles.statusRejected;
+                                                } else if (row.hasRejected) {
+                                                  rowStatusLabel = 'Ada PO Ditolak (Bisa PO Lagi)';
+                                                  rowStatusClass = styles.statusRejected;
+                                                }
+
                                                 return (
                                                   <React.Fragment key={itemKey}>
                                                     <tr className={selected ? styles.selectedRow : styles.subItemRow}>
@@ -653,8 +842,15 @@ const PurchaseOrderJasaPage = () => {
                                                         <input
                                                           type="checkbox"
                                                           checked={selected}
+                                                          disabled={row.hasPendingApproval}
                                                           onChange={() => toggleSelect(row)}
                                                           className={styles.checkbox}
+                                                          style={row.hasPendingApproval ? { opacity: 0.35, cursor: 'not-allowed' } : undefined}
+                                                          title={
+                                                            row.hasPendingApproval
+                                                              ? 'Item ini masih menunggu approval dan belum bisa dibuatkan PO baru'
+                                                              : 'Pilih untuk PO'
+                                                          }
                                                         />
                                                       </td>
                                                       <td>
@@ -691,18 +887,18 @@ const PurchaseOrderJasaPage = () => {
                                                       </td>
                                                       <td>{row.unit || '-'}</td>
                                                       <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtNum(row.rapQty)}</td>
-                                                      <td className={`${styles.cellMono} ${styles.cellRight}`} style={{ color: getVolumeTone(row.orderedQty, row.rapQty) }}>
+                                                      <td className={`${styles.cellMono} ${styles.cellRight}`} style={{ color: row.orderedQty === 0 ? '#888' : getVolumeTone(row.orderedQty, row.rapQty) }}>
                                                         {fmtNum(row.orderedQty)}
                                                       </td>
                                                       <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtRp(row.rapPrice)}</td>
-                                                      <td style={{ fontSize: 11, color: getVolumeTone(row.orderedQty, row.rapQty) }}>
+                                                      <td style={{ fontSize: 11, color: row.noteTone || '#888' }}>
                                                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                                                           <AlertCircle size={10} /> {row.overUnderNotes || '-'}
                                                         </span>
                                                       </td>
                                                       <td style={{ textAlign: 'center' }}>
-                                                        <span className={`${styles.statusBadge} ${row.orderedQty >= row.rapQty && row.rapQty > 0 ? styles.statusApproved : styles.statusPending}`}>
-                                                          {row.orderedQty >= row.rapQty && row.rapQty > 0 ? 'RAP Tercapai' : 'Bisa PO Lagi'}
+                                                        <span className={`${styles.statusBadge} ${rowStatusClass}`}>
+                                                          {rowStatusLabel}
                                                         </span>
                                                       </td>
                                                     </tr>
@@ -747,17 +943,24 @@ const PurchaseOrderJasaPage = () => {
                                                                         <td style={{ padding: 6, fontSize: 12, textAlign: 'right', color: '#ddd' }}>{fmtRp(h.unitPrice)}</td>
                                                                         <td style={{ padding: 6, textAlign: 'center' }}>
                                                                           {poFull ? (
-                                                                            <div className={styles.actionCell} style={{ justifyContent: 'center' }}>
-                                                                              <span className={statusChip(poFull.status)}>{statusLabel(poFull.status)}</span>
-                                                                              <button className={styles.printBtn} onClick={(e) => { e.stopPropagation(); poService.printPO(poFull.id); }} title="Cetak PDF">
-                                                                                <Printer size={14} />
-                                                                              </button>
-                                                                              {(poFull.status === 'REJECTED' || poFull.status === 'BELUM_APPROVE') && (
-                                                                                <button className={styles.printBtn} onClick={(e) => { e.stopPropagation(); handleEditPo(poFull); }} title="Edit PO Jasa">
-                                                                                  <Edit size={14} />
+                                                                            <>
+                                                                              <div className={styles.actionCell} style={{ justifyContent: 'center' }}>
+                                                                                <span className={statusChip(poFull.status)}>{statusLabel(poFull.status)}</span>
+                                                                                <button className={styles.printBtn} onClick={(e) => { e.stopPropagation(); poService.printPO(poFull.id); }} title="Cetak PDF">
+                                                                                  <Printer size={14} />
                                                                                 </button>
+                                                                                {(poFull.status === 'REJECTED' || poFull.status === 'BELUM_APPROVE') && (
+                                                                                  <button className={styles.printBtn} onClick={(e) => { e.stopPropagation(); handleEditPo(poFull); }} title="Edit PO Jasa">
+                                                                                    <Edit size={14} />
+                                                                                  </button>
+                                                                                )}
+                                                                              </div>
+                                                                              {poFull.status === 'REJECTED' && poFull.rejectReason && (
+                                                                                <div style={{ fontSize: 10, color: '#f87171', marginTop: 4 }}>
+                                                                                  Alasan: {poFull.rejectReason}
+                                                                                </div>
                                                                               )}
-                                                                            </div>
+                                                                            </>
                                                                           ) : '-'}
                                                                         </td>
                                                                       </tr>
@@ -796,11 +999,13 @@ const PurchaseOrderJasaPage = () => {
 
       {(isPoModalOpen || editingPo) && (
         <POJasaModal
-          selectedItems={selectedItems}
+          selectedItems={editingPo ? editingItems : selectedItems}
           projectId={projectId}
+          editingPo={editingPo}
           onClose={() => {
             setIsPoModalOpen(false);
             setEditingPo(null);
+            setEditingItems([]);
           }}
           onSuccess={handlePoSuccess}
         />

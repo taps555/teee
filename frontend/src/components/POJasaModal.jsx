@@ -37,7 +37,7 @@ const subLabelSmStyle = {
   alignItems: 'center',
 };
 
-const POJasaModal = ({ selectedItems, projectId, onClose, onSuccess }) => {
+const POJasaModal = ({ selectedItems, projectId, editingPo = null, onClose, onSuccess }) => {
   const [jasaList, setJasaList] = useState([]);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -57,33 +57,98 @@ const POJasaModal = ({ selectedItems, projectId, onClose, onSuccess }) => {
     // Initialize items state
     setItems(selectedItems.map(it => ({
       ...it,
-      jasaId: '',
-      qtyBeli: it.rapQty || 0,
-      harga: it.rapPrice || 0,
-      notes: it.notes || ''
+      jasaId: editingPo?.jasaId || '',
+      qtyBeli: it.qtyBeli !== undefined ? it.qtyBeli : (it.rapQty || 0),
+      harga: it.harga !== undefined ? it.harga : (it.rapPrice || 0),
+      notes: ''
     })));
-  }, [selectedItems]);
+  }, [selectedItems, editingPo]);
+
+  const isBulkSingleJasa = items.length > 1;
 
   const handleChange = (index, field, value) => {
-    const newItems = [...items];
-    newItems[index][field] = value;
-    setItems(newItems);
+    setItems((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, [field]: value } : item))
+    );
+  };
+
+  const handleBulkJasaChange = (jasaId) => {
+    setItems((prev) => prev.map((item) => ({ ...item, jasaId })));
   };
 
   const calculateTotal = () => {
     return items.reduce((sum, item) => sum + (Number(item.qtyBeli) * Number(item.harga)), 0);
   };
 
+  const buildPayloadItems = (sourceItems) =>
+    sourceItems.map((it) => {
+      const noteParts = [];
+      const rapQty = Number(it.rapQty || 0);
+      const rapPrice = Number(it.rapPrice || 0);
+      const qtyBeli = Number(it.qtyBeli || 0);
+      const harga = Number(it.harga || 0);
+
+      if (rapQty > 0) {
+        const diffQty = Math.round((qtyBeli - rapQty) * 100) / 100;
+        if (diffQty >= 0.01) noteParts.push(`Over Qty +${fmtNum(diffQty)}`);
+        else if (diffQty <= -0.01) noteParts.push(`Under Qty ${fmtNum(Math.abs(diffQty))}`);
+      }
+      if (rapPrice > 0) {
+        const diffPrice = Math.round(harga - rapPrice);
+        if (diffPrice > 0) noteParts.push(`Over Harga +${fmtRp(diffPrice)}`);
+        else if (diffPrice < 0) noteParts.push(`Under Harga ${fmtRp(Math.abs(diffPrice))}`);
+      }
+
+      return {
+        rabItemId: it.rabItemId,
+        description: it.itemName,
+        qty: qtyBeli,
+        unit: it.unit,
+        unitPrice: harga,
+        total: qtyBeli * harga,
+        description2: noteParts.length > 0 ? noteParts.join(' | ') : null,
+      };
+    });
+
   const handleSimpan = async () => {
     // Validate
+    if (isBulkSingleJasa && !items[0]?.jasaId) {
+      toast.error('Pilih Jasa terlebih dahulu untuk semua item');
+      return;
+    }
     const invalidItem = items.find(it => !it.jasaId);
     if (invalidItem) {
       toast.error(`Pilih Jasa untuk item: ${invalidItem.itemName}`);
       return;
     }
+    const zeroQtyItem = items.find((it) => Number(it.qtyBeli || 0) <= 0);
+    if (zeroQtyItem) {
+      toast.error(`Qty Beli untuk "${zeroQtyItem.itemName}" harus lebih dari 0`);
+      return;
+    }
 
     setLoading(true);
     try {
+      if (editingPo?.id) {
+        const totalAll = items.reduce((sum, it) => sum + (Number(it.qtyBeli) * Number(it.harga)), 0);
+        const payload = {
+          projectId: editingPo.projectId || projectId,
+          jasaId: items[0]?.jasaId,
+          isJasa: true,
+          kategoriPO: 'JASA',
+          tanggal: editingPo.tanggal || new Date().toISOString(),
+          caraPembayaran: editingPo.caraPembayaran || undefined,
+          subTotal: totalAll,
+          grandTotal: totalAll,
+          keterangan: editingPo.keterangan || "Dibuat otomatis dari RAP",
+          items: buildPayloadItems(items),
+        };
+        await poService.updatePO(editingPo.id, payload);
+        toast.success('PO Jasa berhasil diperbarui');
+        onSuccess();
+        return;
+      }
+
       // Group by jasaId
       const grouped = items.reduce((acc, item) => {
         if (!acc[item.jasaId]) acc[item.jasaId] = [];
@@ -94,31 +159,17 @@ const POJasaModal = ({ selectedItems, projectId, onClose, onSuccess }) => {
       // Create PO for each Jasa
       const promises = Object.keys(grouped).map(jasaId => {
         const groupItems = grouped[jasaId];
+        const totalGroup = groupItems.reduce((sum, it) => sum + (Number(it.qtyBeli) * Number(it.harga)), 0);
         const payload = {
           projectId,
           jasaId,
           isJasa: true,
           kategoriPO: 'JASA',
           tanggal: new Date().toISOString(),
-          subTotal: groupItems.reduce((sum, it) => sum + (Number(it.qtyBeli) * Number(it.harga)), 0),
-          grandTotal: groupItems.reduce((sum, it) => sum + (Number(it.qtyBeli) * Number(it.harga)), 0),
+          subTotal: totalGroup,
+          grandTotal: totalGroup,
           keterangan: "Dibuat otomatis dari RAP",
-          items: groupItems.map(it => {
-            // Recalculate notes if qty or price deviates from RAP
-            let itemNotes = it.notes || "";
-            const diffQty = Math.round((Number(it.qtyBeli) - Number(it.rapQty || 0)) * 100) / 100;
-            if (Math.abs(diffQty) >= 0.01) itemNotes += ` (Over/Under Qty: ${fmtNum(diffQty)})`;
-            
-            return {
-              rabItemId: it.rabItemId, // this could be RabItem or RabItemComponent id
-              description: it.itemName,
-              qty: Number(it.qtyBeli),
-              unit: it.unit,
-              unitPrice: Number(it.harga),
-              total: Number(it.qtyBeli) * Number(it.harga),
-              description2: itemNotes // store notes in description2
-            };
-          })
+          items: buildPayloadItems(groupItems),
         };
         return poService.createPO(payload);
       });
@@ -127,7 +178,7 @@ const POJasaModal = ({ selectedItems, projectId, onClose, onSuccess }) => {
       toast.success('PO Jasa berhasil dibuat');
       onSuccess();
     } catch (e) {
-      toast.error('Terjadi kesalahan saat menyimpan PO Jasa');
+      toast.error(e?.message || 'Terjadi kesalahan saat menyimpan PO Jasa');
       console.error(e);
     } finally {
       setLoading(false);
@@ -139,7 +190,9 @@ const POJasaModal = ({ selectedItems, projectId, onClose, onSuccess }) => {
       <div className={styles.modalContent} style={{ maxWidth: '1000px' }}>
         <div className={styles.modalHeader}>
           <div className="flex items-center gap-2">
-            <h2 className={styles.modalTitle}>BUAT PO JASA</h2>
+            <h2 className={styles.modalTitle}>
+              {editingPo ? `EDIT PO JASA (${editingPo.poNumber || ''})` : 'BUAT PO JASA'}
+            </h2>
           </div>
           <button onClick={onClose} className={styles.closeBtn} disabled={loading}>
             <X size={24} />
@@ -151,7 +204,11 @@ const POJasaModal = ({ selectedItems, projectId, onClose, onSuccess }) => {
             <AlertCircle size={16} className="mt-0.5 shrink-0" />
             <div>
               <strong>Informasi PO Jasa</strong>
-              <p>Pilih "Nama Jasa" untuk masing-masing baris pekerjaan. Sistem akan memecah dokumen PO secara otomatis berdasarkan Jasa yang dipilih setelah Anda menekan tombol Simpan.</p>
+              <p>
+                {isBulkSingleJasa
+                  ? `Pilih satu "Nama Jasa" untuk seluruh item terpilih (${items.length} item). Semua baris pekerjaan akan menggunakan jasa yang sama dalam satu dokumen PO.`
+                  : 'Pilih "Nama Jasa" untuk baris pekerjaan yang dipilih sebelum menekan tombol Simpan.'}
+              </p>
             </div>
           </div>
 
@@ -172,19 +229,49 @@ const POJasaModal = ({ selectedItems, projectId, onClose, onSuccess }) => {
                 <tbody>
                   {items.map((item, idx) => (
                     <tr key={idx}>
-                      <td>
-                        <select
-                          className={styles.smallInput}
-                          style={{ width: '100%', minWidth: '150px' }}
-                          value={item.jasaId}
-                          onChange={(e) => handleChange(idx, 'jasaId', e.target.value)}
-                        >
-                          <option value="">- Pilih Jasa -</option>
-                          {jasaList.map(j => (
-                            <option key={j.id} value={j.id}>{j.nama || j.name}</option>
-                          ))}
-                        </select>
-                      </td>
+                      {isBulkSingleJasa ? (
+                        idx === 0 && (
+                          <td
+                            rowSpan={items.length}
+                            style={{
+                              verticalAlign: 'top',
+                              backgroundColor: 'rgba(212, 175, 55, 0.03)',
+                              minWidth: '180px',
+                            }}
+                          >
+                            <div style={{ position: 'sticky', top: '8px' }}>
+                              <select
+                                className={styles.smallInput}
+                                style={{ width: '100%', minWidth: '160px' }}
+                                value={items[0]?.jasaId || ''}
+                                onChange={(e) => handleBulkJasaChange(e.target.value)}
+                              >
+                                <option value="">- Pilih Jasa -</option>
+                                {jasaList.map(j => (
+                                  <option key={j.id} value={j.id}>{j.nama || j.name}</option>
+                                ))}
+                              </select>
+                              <div style={{ marginTop: 6, fontSize: '11px', color: '#a89c85' }}>
+                                Diterapkan ke semua {items.length} item
+                              </div>
+                            </div>
+                          </td>
+                        )
+                      ) : (
+                        <td>
+                          <select
+                            className={styles.smallInput}
+                            style={{ width: '100%', minWidth: '150px' }}
+                            value={item.jasaId}
+                            onChange={(e) => handleChange(idx, 'jasaId', e.target.value)}
+                          >
+                            <option value="">- Pilih Jasa -</option>
+                            {jasaList.map(j => (
+                              <option key={j.id} value={j.id}>{j.nama || j.name}</option>
+                            ))}
+                          </select>
+                        </td>
+                      )}
                       <td>
                         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '4px' }}>
                           {item.jobName && (
