@@ -64,10 +64,16 @@ const POJasaModal = ({ selectedItems, projectId, onClose, onSuccess }) => {
     })));
   }, [selectedItems]);
 
+  const isBulkSingleJasa = items.length > 1;
+
   const handleChange = (index, field, value) => {
-    const newItems = [...items];
-    newItems[index][field] = value;
-    setItems(newItems);
+    setItems((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, [field]: value } : item))
+    );
+  };
+
+  const handleBulkJasaChange = (jasaId) => {
+    setItems((prev) => prev.map((item) => ({ ...item, jasaId })));
   };
 
   const calculateTotal = () => {
@@ -76,6 +82,10 @@ const POJasaModal = ({ selectedItems, projectId, onClose, onSuccess }) => {
 
   const handleSimpan = async () => {
     // Validate
+    if (isBulkSingleJasa && !items[0]?.jasaId) {
+      toast.error('Pilih Jasa terlebih dahulu untuk semua item');
+      return;
+    }
     const invalidItem = items.find(it => !it.jasaId);
     if (invalidItem) {
       toast.error(`Pilih Jasa untuk item: ${invalidItem.itemName}`);
@@ -151,7 +161,11 @@ const POJasaModal = ({ selectedItems, projectId, onClose, onSuccess }) => {
             <AlertCircle size={16} className="mt-0.5 shrink-0" />
             <div>
               <strong>Informasi PO Jasa</strong>
-              <p>Pilih "Nama Jasa" untuk masing-masing baris pekerjaan. Sistem akan memecah dokumen PO secara otomatis berdasarkan Jasa yang dipilih setelah Anda menekan tombol Simpan.</p>
+              <p>
+                {isBulkSingleJasa
+                  ? `Pilih satu "Nama Jasa" untuk seluruh item terpilih (${items.length} item). Semua baris pekerjaan akan menggunakan jasa yang sama dalam satu dokumen PO.`
+                  : 'Pilih "Nama Jasa" untuk baris pekerjaan yang dipilih sebelum menekan tombol Simpan.'}
+              </p>
             </div>
           </div>
 
@@ -172,19 +186,49 @@ const POJasaModal = ({ selectedItems, projectId, onClose, onSuccess }) => {
                 <tbody>
                   {items.map((item, idx) => (
                     <tr key={idx}>
-                      <td>
-                        <select
-                          className={styles.smallInput}
-                          style={{ width: '100%', minWidth: '150px' }}
-                          value={item.jasaId}
-                          onChange={(e) => handleChange(idx, 'jasaId', e.target.value)}
-                        >
-                          <option value="">- Pilih Jasa -</option>
-                          {jasaList.map(j => (
-                            <option key={j.id} value={j.id}>{j.nama || j.name}</option>
-                          ))}
-                        </select>
-                      </td>
+                      {isBulkSingleJasa ? (
+                        idx === 0 && (
+                          <td
+                            rowSpan={items.length}
+                            style={{
+                              verticalAlign: 'top',
+                              backgroundColor: 'rgba(212, 175, 55, 0.03)',
+                              minWidth: '180px',
+                            }}
+                          >
+                            <div style={{ position: 'sticky', top: '8px' }}>
+                              <select
+                                className={styles.smallInput}
+                                style={{ width: '100%', minWidth: '160px' }}
+                                value={items[0]?.jasaId || ''}
+                                onChange={(e) => handleBulkJasaChange(e.target.value)}
+                              >
+                                <option value="">- Pilih Jasa -</option>
+                                {jasaList.map(j => (
+                                  <option key={j.id} value={j.id}>{j.nama || j.name}</option>
+                                ))}
+                              </select>
+                              <div style={{ marginTop: 6, fontSize: '11px', color: '#a89c85' }}>
+                                Diterapkan ke semua {items.length} item
+                              </div>
+                            </div>
+                          </td>
+                        )
+                      ) : (
+                        <td>
+                          <select
+                            className={styles.smallInput}
+                            style={{ width: '100%', minWidth: '150px' }}
+                            value={item.jasaId}
+                            onChange={(e) => handleChange(idx, 'jasaId', e.target.value)}
+                          >
+                            <option value="">- Pilih Jasa -</option>
+                            {jasaList.map(j => (
+                              <option key={j.id} value={j.id}>{j.nama || j.name}</option>
+                            ))}
+                          </select>
+                        </td>
+                      )}
                       <td>
                         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '4px' }}>
                           {item.jobName && (

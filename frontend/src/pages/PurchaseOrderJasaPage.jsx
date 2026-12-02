@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   Search,
   Plus,
@@ -120,6 +120,50 @@ const PurchaseOrderJasaPage = () => {
 
   const { projects: projectList, loading: loadingProjects } = useProjects();
   const { pos, refreshPOs } = usePO();
+  const [showFloatingPoBtn, setShowFloatingPoBtn] = useState(false);
+  const createPoBtnRef = useRef(null);
+
+  useEffect(() => {
+    if (activeTab !== 'buat-po') return;
+
+    const findScrollParent = (node) => {
+      let curr = node?.parentElement;
+      while (curr) {
+        const style = window.getComputedStyle(curr);
+        if (/(auto|scroll)/.test(style.overflowY)) {
+          return curr;
+        }
+        curr = curr.parentElement;
+      }
+      return window;
+    };
+
+    const btnEl = createPoBtnRef.current;
+    if (!btnEl) return;
+
+    const scrollParent = findScrollParent(btnEl);
+
+    const checkPosition = () => {
+      const el = createPoBtnRef.current;
+      if (!el) return;
+      const topBoundary =
+        scrollParent === window
+          ? 0
+          : scrollParent.getBoundingClientRect().top;
+      const rect = el.getBoundingClientRect();
+      setShowFloatingPoBtn(rect.bottom < topBoundary + 16);
+    };
+
+    const rafId = window.requestAnimationFrame(checkPosition);
+    scrollParent.addEventListener('scroll', checkPosition, { passive: true });
+    window.addEventListener('resize', checkPosition, { passive: true });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      scrollParent.removeEventListener('scroll', checkPosition);
+      window.removeEventListener('resize', checkPosition);
+    };
+  }, [activeTab, projectId]);
 
   const fetchRapPlan = useCallback(async () => {
     if (!projectId) {
@@ -408,6 +452,7 @@ const PurchaseOrderJasaPage = () => {
                   />
                 </div>
                 <button
+                  ref={createPoBtnRef}
                   className={styles.createPoBtn}
                   onClick={handleCreatePoClick}
                   style={selectedItems.length === 0 ? { opacity: 0.5 } : {}}
@@ -416,6 +461,26 @@ const PurchaseOrderJasaPage = () => {
                 </button>
               </div>
             </div>
+
+            {activeTab === 'buat-po' && showFloatingPoBtn && (
+              <div className={styles.createPoFloatingWrap}>
+                <button
+                  className={`${styles.createPoBtn} ${styles.createPoFloatingBtn}`}
+                  onClick={handleCreatePoClick}
+                  style={
+                    selectedItems.length === 0
+                      ? {
+                          backgroundColor: '#2a2414',
+                          color: '#d4af37',
+                          border: '1px solid rgba(212, 175, 55, 0.45)',
+                        }
+                      : undefined
+                  }
+                >
+                  <Plus size={16} /> Buat PO ({selectedItems.length})
+                </button>
+              </div>
+            )}
 
             {projectId && availableCategories.length > 0 && (
               <div style={{ marginBottom: 16, padding: '12px 16px', background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: 8 }}>
