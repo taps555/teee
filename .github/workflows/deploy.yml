@@ -62,9 +62,10 @@ jobs:
             docker compose exec -T backend node -e "fetch('http://localhost:3000/health').then(r => { if (!r.ok) process.exit(1); console.log('Backend Health OK (HTTP ' + r.status + ')'); }).catch(e => { console.error('Health Check Failed:', e.message); process.exit(1); })"
 
             echo "=================================================="
-            echo " [6/6] Membersihkan Docker Image Lama...          "
+            echo " [6/6] Membersihkan Image & Build Cache Lama...   "
             echo "=================================================="
             docker image prune -f
+            docker builder prune -f --filter "until=168h"
 
             echo "=================================================="
             echo " DEPLOYMENT BERHASIL & SELESAI DENGAN SUKSES!    "
