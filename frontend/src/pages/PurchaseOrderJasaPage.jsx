@@ -9,6 +9,7 @@ import {
   Printer,
   Edit,
   AlertCircle,
+  X,
 } from 'lucide-react';
 import styles from '../styles/PurchaseOrderPage.module.css';
 import Header from '../components/Header';
@@ -110,6 +111,7 @@ const PurchaseOrderJasaPage = () => {
   const [selectedItems, setSelectedItems] = useState([]);
   const [isPoModalOpen, setIsPoModalOpen] = useState(false);
   const [editingPo, setEditingPo] = useState(null);
+  const [editingItems, setEditingItems] = useState([]);
 
   const [rapItems, setRapItems] = useState([]);
   const [loadingRap, setLoadingRap] = useState(false);
@@ -396,20 +398,23 @@ const PurchaseOrderJasaPage = () => {
       return;
     }
     setEditingPo(null);
+    setEditingItems([]);
     setIsPoModalOpen(true);
   };
 
   const handlePoSuccess = () => {
+    const wasEditing = Boolean(editingPo);
     setIsPoModalOpen(false);
     setEditingPo(null);
-    setSelectedItems([]);
+    setEditingItems([]);
+    if (!wasEditing) setSelectedItems([]);
     refreshPOs?.();
     fetchRapPlan();
   };
 
   const handleEditPo = (po) => {
     setEditingPo(po);
-    setSelectedItems(
+    setEditingItems(
       (po.items || []).map((it) => {
         const matchedRap = rapItems.find((r) => {
           const sameDesc = String(r.itemName || '').trim().toLowerCase() === String(it.description || '').trim().toLowerCase();
@@ -514,11 +519,33 @@ const PurchaseOrderJasaPage = () => {
                 >
                   <Plus size={16} /> Buat PO ({selectedItems.length})
                 </button>
+                {selectedItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedItems([])}
+                    title="Bersihkan semua item terpilih"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '10px 14px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(239, 68, 68, 0.35)',
+                      background: 'rgba(239, 68, 68, 0.12)',
+                      color: '#fca5a5',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <X size={14} /> Reset
+                  </button>
+                )}
               </div>
             </div>
 
             {activeTab === 'buat-po' && showFloatingPoBtn && (
-              <div className={styles.createPoFloatingWrap}>
+              <div className={styles.createPoFloatingWrap} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <button
                   className={`${styles.createPoBtn} ${styles.createPoFloatingBtn}`}
                   onClick={handleCreatePoClick}
@@ -534,6 +561,29 @@ const PurchaseOrderJasaPage = () => {
                 >
                   <Plus size={16} /> Buat PO ({selectedItems.length})
                 </button>
+                {selectedItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedItems([])}
+                    title="Bersihkan semua item terpilih"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      padding: '12px 14px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(239, 68, 68, 0.45)',
+                      background: '#2a1414',
+                      color: '#fca5a5',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      boxShadow: '0 10px 28px rgba(0, 0, 0, 0.65)',
+                    }}
+                  >
+                    <X size={14} /> Reset
+                  </button>
+                )}
               </div>
             )}
 
@@ -949,12 +999,13 @@ const PurchaseOrderJasaPage = () => {
 
       {(isPoModalOpen || editingPo) && (
         <POJasaModal
-          selectedItems={selectedItems}
+          selectedItems={editingPo ? editingItems : selectedItems}
           projectId={projectId}
           editingPo={editingPo}
           onClose={() => {
             setIsPoModalOpen(false);
             setEditingPo(null);
+            setEditingItems([]);
           }}
           onSuccess={handlePoSuccess}
         />
