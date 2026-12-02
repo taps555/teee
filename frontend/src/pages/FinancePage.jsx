@@ -76,10 +76,12 @@ const [busyPoId, setBusyPoId] = useState(null);
   }, [groups]);
 
   const getRapForJasa = useCallback((it) => {
-    return allRabItems.find(r => 
-      r.id === it.rabItemId || 
-      String(r.itemName || '').trim().toLowerCase() === String(it.description || '').trim().toLowerCase()
-    ) || null;
+    const descNorm = String(it.description || '').trim().toLowerCase();
+    return allRabItems.find(r => {
+      const rNameNorm = String(r.name || r.itemName || '').trim().toLowerCase();
+      if (r.id === it.rabItemId && (!rNameNorm || rNameNorm === descNorm)) return true;
+      return Boolean(descNorm && rNameNorm === descNorm);
+    }) || null;
   }, [allRabItems]);
   const { mrItems, loadingMr, mrError, updateBulkMaterialRequests, refreshMaterialRequests } = useMaterialRequests(projectId);
   const { refreshPOs } = usePO();
@@ -458,7 +460,12 @@ const [busyPoId, setBusyPoId] = useState(null);
                                               ? (po.keteranganVolume || it.keteranganVolume || '-')
                                               : (() => {
                                                   const rapData = getRapForJasa(it);
-                                                  const rap = it.materialRequest?.estimatedVolume || it.estimatedVolume || rapData?.volume || 0;
+                                                  const rap =
+                                                    (it.rapQty !== undefined && it.rapQty !== null ? Number(it.rapQty) : 0) ||
+                                                    it.materialRequest?.estimatedVolume ||
+                                                    it.estimatedVolume ||
+                                                    rapData?.volume ||
+                                                    0;
                                                   if (!rap) return <span style={{ color: '#444' }}>-</span>;
                                                   const diff = Math.round((Number(it.qty || 0) - Number(rap)) * 100) / 100;
                                                   if (diff >= 0.01) return <span>Over +{fmtVol(diff)}</span>;
@@ -471,7 +478,12 @@ const [busyPoId, setBusyPoId] = useState(null);
                                               ? (po.keteranganHarga || it.keteranganHarga || '-')
                                               : (() => {
                                                   const rapData = getRapForJasa(it);
-                                                  const rapP = it.materialRequest?.pricePerUnit || it.pricePerUnit || rapData?.rapUnitPrice || 0;
+                                                  const rapP =
+                                                    (it.rapPrice !== undefined && it.rapPrice !== null ? Number(it.rapPrice) : 0) ||
+                                                    it.materialRequest?.pricePerUnit ||
+                                                    it.pricePerUnit ||
+                                                    (Number(rapData?.rapUnitPrice || 0) > 0 ? Number(rapData?.rapUnitPrice) : Number(rapData?.rabUnitPrice || 0)) ||
+                                                    0;
                                                   if (!rapP) return <span style={{ color: '#444' }}>-</span>;
                                                   const diff = Math.round(Number(it.unitPrice || 0) - Number(rapP));
                                                   if (diff > 0) return <span>Over +{fmtRp(diff)}</span>;

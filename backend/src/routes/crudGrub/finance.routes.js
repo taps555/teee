@@ -3,6 +3,7 @@ const router = express.Router();
 const prisma = require("../../lib/prisma"); // Sesuaikan path menuju file prisma Anda
 const { verifyToken, authorizeRoles } = require("../../middleware/auth"); // Sesuaikan path middleware auth Anda
 const { getKeteranganVolumeHarga } = require("../../lib/keteranganVolumeHarga.js");
+const { attachJasaRapFields, findPendingPoJasaConflict } = require("../../lib/poJasaHelper");
 const { buildNoPembayaran } = require("../../lib/paymentNumber");
 
 /**
@@ -429,6 +430,35 @@ router.post("/po", verifyToken, async (req, res) => {
       });
     }
 
+    if (isPoJasa) {
+      const pendingPoItems = await prisma.purchaseOrderItem.findMany({
+        where: {
+          purchaseOrder: {
+            projectId,
+            kategoriPO: "JASA",
+            status: { in: ["BELUM_APPROVE", "MENUNGGU_ATASAN"] },
+          },
+        },
+        select: {
+          rabItemId: true,
+          description: true,
+          purchaseOrder: { select: { poNumber: true, status: true } },
+        },
+      });
+
+      for (const item of normalizedItems) {
+        const conflict = findPendingPoJasaConflict(item, pendingPoItems);
+        if (conflict) {
+          const statusLabel = conflict.purchaseOrder?.status === "MENUNGGU_ATASAN"
+            ? "menunggu approval atasan"
+            : "menunggu approval finance";
+          return res.status(400).json({
+            error: `Item "${item.description}" masih ${statusLabel} pada PO ${conflict.purchaseOrder?.poNumber || ""} dan belum bisa dibuatkan PO baru.`,
+          });
+        }
+      }
+    }
+
     // Kumpulkan warning kalau ada item yang melebihi estimasi
     const qtyWarnings = [];
     for (const item of normalizedItems) {
@@ -598,7 +628,10 @@ router.get("/po", verifyToken, async (req, res) => {
               select: { groupName: true, jobName: true, estimatedVolume: true, pricePerUnit: true },
             },
             rabItem: {
-              include: { dailyProgress: true },
+              include: {
+                dailyProgress: true,
+                components: { where: { section: "UPAH" } },
+              },
             },
           },
         },
@@ -613,7 +646,11 @@ router.get("/po", verifyToken, async (req, res) => {
           console.error("getKeteranganVolumeHarga error:", e);
           return { ketVolume: "-", ketHarga: "-" };
         });
-        return { ...po, keteranganVolume: ket.ketVolume, keteranganHarga: ket.ketHarga };
+        return attachJasaRapFields({
+          ...po,
+          keteranganVolume: ket.ketVolume,
+          keteranganHarga: ket.ketHarga,
+        });
       })
     );
     res.json(enrichedPos);
@@ -739,11 +776,17 @@ router.get("/po/inbox-atasan", verifyToken, async (req, res) => {
         jasa: true,
         project: { select: { id: true, name: true } },
         verifiedBy: { select: { id: true, name: true, role: true } },
-        items: { include: { rabItem: true, materialRequest: true }, orderBy: { id: "asc" } },
+        items: {
+          include: {
+            rabItem: { include: { components: { where: { section: "UPAH" } } } },
+            materialRequest: true,
+          },
+          orderBy: { id: "asc" },
+        },
       },
       orderBy: { verifiedAt: "asc" },
     });
-    res.json(pos);
+    res.json(pos.map(attachJasaRapFields));
   } catch (error) {
     console.error("Get Inbox Atasan Error:", error);
     res.status(500).json({ error: "Gagal mengambil inbox approval atasan" });
@@ -766,11 +809,17 @@ router.get("/po/inbox-finance", verifyToken, async (req, res) => {
         supplier: true,
         jasa: true,
         project: { select: { id: true, name: true } },
-        items: { include: { rabItem: true, materialRequest: true }, orderBy: { id: "asc" } },
+        items: {
+          include: {
+            rabItem: { include: { components: { where: { section: "UPAH" } } } },
+            materialRequest: true,
+          },
+          orderBy: { id: "asc" },
+        },
       },
       orderBy: { createdAt: "asc" },
     });
-    res.json(pos);
+    res.json(pos.map(attachJasaRapFields));
   } catch (error) {
     console.error("Get Inbox Finance Error:", error);
     res.status(500).json({ error: "Gagal mengambil inbox verifikasi finance" });
@@ -1309,6 +1358,7 @@ router.put("/po/:id", verifyToken, async (req, res) => {
           items: {
             create: normalizedItems.map((item) => ({
               materialRequestId: item.materialRequestId,
+              rabItemId: !item.rabItemId || item.rabItemId === "null" || item.rabItemId === "undefined" || item.rabItemId === "" ? null : item.rabItemId,
               description: item.description,
               description2: item.description2 || null,
               qty: toQty2(item.qty),
@@ -1513,7 +1563,8 @@ router.post("/po-jasa/rap-plan", verifyToken, async (req, res) => {
 
     const resultItems = rabItems.map((it) => {
       const rapQty = Number(it.volume || 0);
-      const rapPrice = Number(it.rabUnitPrice || 0);
+      const rapUnitPrice = Number(it.rapUnitPrice || 0);
+      const rapPrice = rapUnitPrice > 0 ? rapUnitPrice : Number(it.rabUnitPrice || 0);
       const rapTotal = rapQty * rapPrice;
       const overUnderNotes = [];
       if (!rapQty || rapQty <= 0) overUnderNotes.push("Volume RAP belum terisi");
