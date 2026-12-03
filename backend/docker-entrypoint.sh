@@ -5,6 +5,7 @@ set -e
 mkdir -p /app/public/uploads/surveys \
          /app/public/uploads/project-covers \
          /app/public/uploads/progress \
+         /app/public/uploads/progress-subcon \
          /app/public/uploads/surat-jalan \
          /app/public/uploads/bast \
          /app/public/uploads/complaints \

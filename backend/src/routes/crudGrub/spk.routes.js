@@ -20,6 +20,7 @@ const {
 } = require('../../services/spkService');
 const { renderSpkClientPdf, safeSpkPdfFilename } = require('../../services/spkClientPdfService');
 const { renderSpkSubconPdf, safeSpkSubconPdfFilename } = require('../../services/spkSubconPdfService');
+const { unlinkSubconPhotoFiles } = require('../../services/joinOpnameSubconService');
 const { terbilangRupiah } = require('../../lib/terbilang');
 
 const router = express.Router();
@@ -225,7 +226,25 @@ router.get('/projects/:projectId/spk-contracts', async (req, res) => {
       }),
     ]);
     if (!project) return res.status(404).json({ error: 'Project tidak ditemukan.' });
-    res.json({ project, contracts: contracts.map(serializeContract) });
+    const subconIds = contracts.filter((c) => c.type === 'SUBCON').map((c) => c.id);
+    const progressCountMap = new Map();
+    if (subconIds.length > 0 && prisma.dailyProgressSubcon?.groupBy) {
+      const grouped = await prisma.dailyProgressSubcon.groupBy({
+        by: ['spkContractId'],
+        where: { spkContractId: { in: subconIds } },
+        _count: { _all: true },
+      });
+      for (const row of grouped) {
+        progressCountMap.set(row.spkContractId, row._count?._all || 0);
+      }
+    }
+    res.json({
+      project,
+      contracts: contracts.map((contract) => ({
+        ...serializeContract(contract),
+        subconProgressCount: progressCountMap.get(contract.id) || 0,
+      })),
+    });
   } catch (error) {
     console.error('List SPK error:', error);
     res.status(500).json({ error: 'Gagal mengambil data SPK.' });
@@ -659,27 +678,66 @@ router.post('/spk-contracts/:id/cancel', async (req, res) => {
       return res.json({ deleted: true, id: deleted.id });
     }
     if (existing.status === 'SELESAI' || existing.status === 'DIBATALKAN') return res.status(400).json({ error: 'SPK tidak dapat dibatalkan pada status ini.' });
+
+    let existingProgressRows = [];
+    if (existing.type === 'SUBCON' && prisma.dailyProgressSubcon?.findMany) {
+      existingProgressRows = await prisma.dailyProgressSubcon.findMany({
+        where: { spkContractId: existing.id },
+        select: { id: true, photoUrls: true },
+      });
+      if (existingProgressRows.length > 0 && req.body?.confirmDeleteJoSubcon !== true) {
+        return res.status(409).json({
+          error: `SPK Subcon ini memiliki ${existingProgressRows.length} data progress Join Opname Subcon yang akan dihapus permanen. Konfirmasi pembatalan diperlukan.`,
+          requiresConfirmation: true,
+          subconProgressCount: existingProgressRows.length,
+        });
+      }
+    }
+
     // Nomor SPK dilepas supaya bisa dipakai proyek lain. Nomor lama tetap
     // tercatat di snapshot (arsip) karena kolom spkNumber unik dan nullable.
     const releasedNumber = existing.spkNumber || null;
-    const cancelled = await prisma.spkContract.update({
-      where: { id: existing.id },
-      data: {
-        status: 'DIBATALKAN',
-        cancellationReason: req.body.reason || null,
-        spkNumber: null,
-        snapshot: releasedNumber
-          ? {
-              ...(existing.snapshot || {}),
-              releasedSpkNumber: releasedNumber,
-              releasedAt: new Date().toISOString(),
-              releasedReason: req.body.reason || null,
-            }
-          : existing.snapshot,
-      },
-      include: { terms: true },
+    const reason = req.body?.reason || null;
+    const runCancel = async (tx) => {
+      if (existing.type === 'SUBCON' && tx.dailyProgressSubcon?.deleteMany) {
+        await tx.dailyProgressSubcon.deleteMany({
+          where: { spkContractId: existing.id },
+        });
+      }
+      return tx.spkContract.update({
+        where: { id: existing.id },
+        data: {
+          status: 'DIBATALKAN',
+          cancellationReason: reason,
+          spkNumber: null,
+          snapshot: releasedNumber
+            ? {
+                ...(existing.snapshot || {}),
+                releasedSpkNumber: releasedNumber,
+                releasedAt: new Date().toISOString(),
+                releasedReason: reason,
+              }
+            : existing.snapshot,
+        },
+        include: { terms: true },
+      });
+    };
+
+    const cancelled = typeof prisma.$transaction === 'function'
+      ? await prisma.$transaction(runCancel)
+      : await runCancel(prisma);
+
+    if (existing.type === 'SUBCON' && existingProgressRows.length > 0) {
+      const photoUrls = existingProgressRows.flatMap((row) =>
+        Array.isArray(row.photoUrls) ? row.photoUrls : [],
+      );
+      unlinkSubconPhotoFiles(photoUrls);
+    }
+
+    res.json({
+      ...serializeContract(cancelled),
+      deletedJoSubconCount: existingProgressRows.length,
     });
-    res.json(serializeContract(cancelled));
   } catch (error) {
     res.status(400).json({ error: error.message || 'Gagal membatalkan SPK.' });
   }

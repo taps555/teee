@@ -55,10 +55,10 @@ export const spkService = {
       body: JSON.stringify(payload),
     }),
 
-  cancelSpk: (contractId, reason = '') =>
+  cancelSpk: (contractId, reason = '', extra = {}) =>
     fetchAPI(`/spk-contracts/${contractId}/cancel`, {
       method: 'POST',
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ reason, ...extra }),
     }),
 
   getPdfViewUrl: (contractId) =>

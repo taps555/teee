@@ -169,6 +169,7 @@ app.use(
   require("./routes/exportToFile/joinOpnameExcel.routes"),
 );
 app.use("/api", require("./routes/crudGrub/joinOpname.routes"));
+app.use("/api", require("./routes/crudGrub/joinOpnameSubcon.routes"));
 
 app.use("/api", require("./routes/crudGrub/survey.routes"));
 

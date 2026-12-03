@@ -379,3 +379,93 @@ test('po-jasa-source menandai item yang sudah dipakai SPK subcon aktif dan menol
     loaded.restore();
   }
 });
+
+test('cancel SPK Subcon requires confirmation when JO Subcon data exists and permanently deletes it when confirmed', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const uploadDir = path.resolve(process.cwd(), 'public/uploads/progress-subcon');
+  fs.mkdirSync(uploadDir, { recursive: true });
+  const filename = `progress-subcon-cancel-${Date.now()}.jpg`;
+  const filePath = path.join(uploadDir, filename);
+  fs.writeFileSync(filePath, 'dummy');
+  const photoUrl = `/uploads/progress-subcon/${filename}`;
+
+  let deletedWhere = null;
+  let updatedPayload = null;
+  const subconContract = {
+    id: 'spk-sub-cancel-1',
+    projectId: 'proj-1',
+    type: 'SUBCON',
+    status: 'DITANDATANGANI',
+    spkNumber: '005/SPK/010/011/DJP/2026',
+    contractValue: 1000000,
+    retentionPercent: 0,
+    retentionAmount: 0,
+    partyData: {},
+    snapshot: { workScope: [{ poJasaItemId: 'poj-1', name: 'Item Subcon' }] },
+  };
+  const mockPrisma = {
+    spkContract: {
+      findUnique: async () => subconContract,
+      update: async ({ data }) => {
+        updatedPayload = data;
+        return { ...subconContract, ...data, terms: [] };
+      },
+    },
+    dailyProgressSubcon: {
+      findMany: async () => [{ id: 'dps-1', photoUrls: [photoUrl] }],
+      deleteMany: async ({ where }) => {
+        deletedWhere = where;
+        return { count: 1 };
+      },
+    },
+    $transaction: async (cb) => cb({
+      spkContract: {
+        update: async ({ data }) => {
+          updatedPayload = data;
+          return { ...subconContract, ...data, terms: [] };
+        },
+      },
+      dailyProgressSubcon: {
+        deleteMany: async ({ where }) => {
+          deletedWhere = where;
+          return { count: 1 };
+        },
+      },
+    }),
+  };
+
+  const loaded = loadRouterWithPrisma(mockPrisma);
+  const token = jwt.sign({ userId: 'user-1' }, process.env.JWT_SECRET || 'rahasia_super_aman_123');
+  try {
+    await withServer(loaded.router, async (baseUrl) => {
+      const unconfirmed = await fetch(`${baseUrl}/api/spk-contracts/${subconContract.id}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ reason: 'Salah vendor' }),
+      });
+      assert.equal(unconfirmed.status, 409);
+      const unconfirmedBody = await unconfirmed.json();
+      assert.equal(unconfirmedBody.requiresConfirmation, true);
+      assert.equal(unconfirmedBody.subconProgressCount, 1);
+
+      const confirmed = await fetch(`${baseUrl}/api/spk-contracts/${subconContract.id}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ reason: 'Salah vendor', confirmDeleteJoSubcon: true }),
+      });
+      assert.equal(confirmed.status, 200);
+      const confirmedBody = await confirmed.json();
+      assert.equal(confirmedBody.status, 'DIBATALKAN');
+      assert.equal(confirmedBody.deletedJoSubconCount, 1);
+      assert.deepEqual(deletedWhere, { spkContractId: subconContract.id });
+      assert.equal(updatedPayload.spkNumber, null);
+
+      await new Promise((r) => setTimeout(r, 80));
+      assert.equal(fs.existsSync(filePath), false);
+    });
+  } finally {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    loaded.restore();
+  }
+});
