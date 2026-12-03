@@ -168,6 +168,11 @@ app.use(
   "/api/projects",
   require("./routes/exportToFile/joinOpnameExcel.routes"),
 );
+app.use("/api/projects", require("./routes/exportToFile/joinOpnameSubconPdf.routes"));
+app.use(
+  "/api/projects",
+  require("./routes/exportToFile/joinOpnameSubconExcel.routes"),
+);
 app.use("/api", require("./routes/crudGrub/joinOpname.routes"));
 app.use("/api", require("./routes/crudGrub/joinOpnameSubcon.routes"));
 

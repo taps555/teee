@@ -1,5 +1,6 @@
 import React from "react";
 import { useJoinOpnameSubcon } from "../hooks/useJoinOpnameSubcon";
+import { joinOpnameSubconService } from "../services/joinOpnameSubconService";
 import {
   formatCurrency,
   formatPercent,
@@ -124,6 +125,14 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
   }, [selectedDate, days]);
 
   const isLockedView = Boolean(data?.locked);
+  const activeProject = projectList.find((p) => p.id === projectId);
+  const activeCategory = categories.find((c) => c.workCategoryId === workCategoryId);
+  const activeSubCategory = subcategories.find((s) => s.id === activeSubCategoryId);
+  const exportMeta = {
+    projectName: activeProject?.name || data?.projectName || "",
+    categoryCode: activeCategory?.code || data?.activeWorkCategoryCode || "",
+    subCategoryCode: activeSubCategory?.code || activeSubCategory?.name || "",
+  };
 
   return (
     <div className="flex flex-col min-h-screen bg-[#0c0b09] text-white">
@@ -514,6 +523,57 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                           <div className="jo-selected-date">
                             {formatDate(selectedDate)}
                           </div>
+                          <select
+                            className="jo-btn jo-btn-primary"
+                            style={{ appearance: "none", cursor: "pointer" }}
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                joinOpnameSubconService.exportExcel(
+                                  projectId,
+                                  selectedDate,
+                                  e.target.value,
+                                  null,
+                                  exportMeta,
+                                );
+                                e.target.value = "";
+                              }
+                            }}
+                          >
+                            <option value="" disabled>
+                              ⬇ Excel
+                            </option>
+                            <option value="daily">Harian</option>
+                            <option value="weekly">Mingguan</option>
+                            <option value="monthly">Bulanan</option>
+                            <option value="overall">Keseluruhan</option>
+                          </select>
+                          <select
+                            className="jo-btn jo-btn-primary"
+                            style={{ appearance: "none", cursor: "pointer" }}
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                joinOpnameSubconService.exportPdf(
+                                  projectId,
+                                  workCategoryId,
+                                  selectedDate,
+                                  e.target.value,
+                                  activeSubCategoryId,
+                                  exportMeta,
+                                );
+                                e.target.value = "";
+                              }
+                            }}
+                          >
+                            <option value="" disabled>
+                              ⬇ PDF
+                            </option>
+                            <option value="daily">Harian</option>
+                            <option value="weekly">Mingguan</option>
+                            <option value="monthly">Bulanan</option>
+                            <option value="overall">Keseluruhan</option>
+                          </select>
                         </div>
                       </div>
 
