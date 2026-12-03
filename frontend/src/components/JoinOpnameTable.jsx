@@ -15,7 +15,11 @@ export default function JoinOpnameTable({
   handleRemovePendingFile,
   handleDeletePhoto,
   handleRemoveManualEarlyItem,
-  handleSaveProgress
+  handleSaveProgress,
+  priceLabel = "Nilai RAB",
+  getRowId = (item) => item.rabItemId,
+  getRowPrice = (item) => item.rabTotalPrice ?? item.rapTotalPrice,
+  showSubconMeta = false,
 }) {
   if (!groupedItems || groupedItems.length === 0) {
     return (
@@ -34,7 +38,7 @@ export default function JoinOpnameTable({
             <th>Pekerjaan</th>
             <th>Satuan</th>
             <th>Volume</th>
-            <th>Nilai RAB</th>
+            <th>{priceLabel}</th>
             <th>Bobot</th>
             <th>Progress Rekap</th>
             <th>Status</th>
@@ -49,12 +53,13 @@ export default function JoinOpnameTable({
                 <td colSpan={10}>{groupName}</td>
               </tr>
               {groupItems.map((item) => {
-                const inputData = progressInputs[item.rabItemId] || { percent: "0", files: [], existingPhotoUrls: [] };
+                const rowId = getRowId(item);
+                const inputData = progressInputs[rowId] || { percent: "0", files: [], existingPhotoUrls: [] };
                 const pendingFiles = Array.isArray(inputData.files) ? inputData.files : [];
-                const busy = !!busyItems[item.rabItemId];
+                const busy = !!busyItems[rowId];
 
                 return (
-                  <tr key={item.rabItemId}>
+                  <tr key={rowId}>
                     <td style={{ whiteSpace: 'nowrap', fontWeight: 'bold', fontSize: '10px' }}>
                       <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', alignItems: 'center' }}>
                         {(item.workCategoryCode || item.discipline) && (item.workCategoryCode || item.discipline) !== 'GENERAL' && (
@@ -134,6 +139,14 @@ export default function JoinOpnameTable({
                           <span className="jo-tag jo-tag-unscheduled">Belum Dijadwalkan</span>
                         )}
                       </div>
+                      {showSubconMeta && !item.hasChildren && (
+                        <div className="jo-subcon-meta-row">
+                          <span className="jo-subcon-badge">{item.contractorName || "-"}</span>
+                          {item.spkNumber && (
+                            <span className="jo-spk-badge">{item.spkNumber}</span>
+                          )}
+                        </div>
+                      )}
                       {!item.hasChildren && item.hasSchedule && (item.rowTimingMode === "EARLY" || (item.rowTimingMode === "LATE" && (Number(item.rekapProgress) || 0) < 100)) && (
                         <div className="jo-schedule-hint">
                           {item.rowTimingMode === "EARLY"
@@ -144,7 +157,7 @@ export default function JoinOpnameTable({
                     </td>
                     <td>{item.hasChildren ? "" : (item.paymentUnit || "-")}</td>
                     <td>{item.hasChildren ? "" : formatNumber(item.volume)}</td>
-                    <td className="jo-sticky-col jo-col-price">{item.hasChildren ? "" : formatCurrency(item.rabTotalPrice ?? item.rapTotalPrice)}</td>
+                    <td className="jo-sticky-col jo-col-price">{item.hasChildren ? "" : formatCurrency(getRowPrice(item))}</td>
                     <td>{item.hasChildren ? "" : `${formatPercent(item.weight)}%`}</td>
                     <td>{item.hasChildren ? "" : <strong>{formatPercent(item.rekapProgress)}%</strong>}</td>
                     <td>
@@ -163,7 +176,7 @@ export default function JoinOpnameTable({
                             <input
                               type="number" max="100" step="0.01"
                               value={inputData.percent}
-                              onChange={(e) => handleProgressChange(item.rabItemId, e.target.value)}
+                              onChange={(e) => handleProgressChange(rowId, e.target.value)}
                               disabled={busy}
                               className="jo-progress-input"
                             />
@@ -175,7 +188,7 @@ export default function JoinOpnameTable({
                             multiple
                             accept="image/*" 
                             onChange={(e) => {
-                              handleFileChange(item.rabItemId, e.target.files);
+                              handleFileChange(rowId, e.target.files);
                               e.target.value = "";
                             }}
                             disabled={busy}
@@ -191,7 +204,7 @@ export default function JoinOpnameTable({
                                   <button
                                     type="button"
                                     className="jo-photo-delete-btn"
-                                    onClick={() => handleRemovePendingFile?.(item.rabItemId, i)}
+                                    onClick={() => handleRemovePendingFile?.(rowId, i)}
                                     disabled={busy}
                                     title={`Batal pilih ${file.name}`}
                                     aria-label={`Batal pilih ${file.name}`}
@@ -249,7 +262,7 @@ export default function JoinOpnameTable({
                             <button
                               type="button"
                               className="jo-btn jo-btn-secondary"
-                              onClick={() => handleRemoveManualEarlyItem(item.rabItemId)}
+                              onClick={() => handleRemoveManualEarlyItem(rowId)}
                               disabled={busy}
                               title="Hapus dari daftar input hari ini"
                               style={{ padding: '6px', minHeight: 0 }}

@@ -34,6 +34,7 @@ const TAB_MODULE = {
   'global-schedule': 'project',
   'time-schedule': 'project',
   'join-opname': 'bv',
+  'join-opname-subcon': 'bv',
   complain: 'project',
   'item-tracking': 'purchasing',
   'kelola-jasa': 'purchasing',

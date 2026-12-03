@@ -25,6 +25,7 @@ const SpkPage = lazy(() => import("./pages/SpkPage"));
 const GlobalSchedulePage = lazy(() => import("./pages/GlobalSchedulePage"));
 const TimeSchedulePage = lazy(() => import("./pages/TimeSchedulePage"));
 const JoinOpnamePage = lazy(() => import("./pages/JoinOpnamePage"));
+const JoinOpnameSubconPage = lazy(() => import("./pages/JoinOpnameSubconPage"));
 const FinancePage = lazy(() => import("./pages/FinancePage"));
 const PurchaseOrderPage = lazy(() => import("./pages/PurchaseOrderPage"));
 const PurchaseOrderJasaPage = lazy(() => import("./pages/PurchaseOrderJasaPage"));
@@ -71,7 +72,7 @@ function App() {
       'dashboard', 'project-board', 'task-board', 'upload-hspk', 'data-survey',
       'bv', 'backup-volume', 'rab', 'spk-client', 'spk-subcon', 'finance', 'pembelian-siap-pakai', 'po-material', 'po-jasa', 'kelola-jasa',
       'retur-pembelian', 'pengajuan-bayar', 'permintaan-bayar', 'pembayaran-supplier', 'invoice-supplier', 'pembayaran-jasa', 'invoice-jasa', 'pembayaran-finance', 'invoice-penjualan', 'invoice-operasional',
-      'laporan-harian', 'global-schedule', 'time-schedule', 'join-opname', 'bast', 'complain',
+      'laporan-harian', 'global-schedule', 'time-schedule', 'join-opname', 'join-opname-subcon', 'bast', 'complain',
       'item-tracking', 'habis-pakai', 'buku-besar', 'work-categories', 'hspk-editor', 'transfer-bank', 'laporan-laba', 'settings'
     ];
     if (validTabs.includes(tabFromPath)) {
@@ -245,6 +246,12 @@ function App() {
             )}
             {activeTab === "join-opname" && (
               <JoinOpnamePage
+                initialProjectId={globalProjectId}
+                onProjectChange={setGlobalProjectId}
+              />
+            )}
+            {activeTab === "join-opname-subcon" && (
+              <JoinOpnameSubconPage
                 initialProjectId={globalProjectId}
                 onProjectChange={setGlobalProjectId}
               />
