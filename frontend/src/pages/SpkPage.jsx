@@ -370,8 +370,9 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     setStartDate(dateInput(contract.startDate));
     setEndDate(dateInput(contract.endDate));
     setNotes(contract.notes || '');
+    const activeType = initialType === 'SUBCON' ? 'SUBCON' : 'CLIENT';
     setSelectedItemIds((contract.snapshot?.workScope || [])
-      .map((item) => item.rabItemId)
+      .map((item) => (activeType === 'SUBCON' ? (item.poJasaItemId || item.rabItemId) : item.rabItemId))
       .filter((id) => (source?.items || []).some((sourceItem) => sourceItem.id === id)));
     setCategoryFilter('ALL');
     setSubCategoryFilter('ALL');

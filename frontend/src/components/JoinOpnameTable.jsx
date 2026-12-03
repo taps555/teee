@@ -34,7 +34,7 @@ export default function JoinOpnameTable({
             <th>Pekerjaan</th>
             <th>Satuan</th>
             <th>Volume</th>
-            <th>Nilai RAP</th>
+            <th>Nilai RAB</th>
             <th>Bobot</th>
             <th>Progress Rekap</th>
             <th>Status</th>
@@ -144,7 +144,7 @@ export default function JoinOpnameTable({
                     </td>
                     <td>{item.hasChildren ? "" : (item.paymentUnit || "-")}</td>
                     <td>{item.hasChildren ? "" : formatNumber(item.volume)}</td>
-                    <td className="jo-sticky-col jo-col-price">{item.hasChildren ? "" : formatCurrency(item.rapTotalPrice)}</td>
+                    <td className="jo-sticky-col jo-col-price">{item.hasChildren ? "" : formatCurrency(item.rabTotalPrice ?? item.rapTotalPrice)}</td>
                     <td>{item.hasChildren ? "" : `${formatPercent(item.weight)}%`}</td>
                     <td>{item.hasChildren ? "" : <strong>{formatPercent(item.rekapProgress)}%</strong>}</td>
                     <td>

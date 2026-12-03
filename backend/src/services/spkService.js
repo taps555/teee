@@ -404,9 +404,19 @@ function buildSpkSnapshot(project, source, items, type, options = {}) {
     pricing,
     workScope: items.map((item) => ({
       // Item PO Jasa membawa id barisnya di poJasaItemId; id RAB tetap di rabItemId.
-      // Keduanya disimpan agar penguncian item subcon bisa dilacak utuh.
+      // Keduanya disimpan agar penguncian item subcon dan Join Opname Subcon bisa dilacak utuh.
       ...(item.poJasaItemId ? { poJasaItemId: item.poJasaItemId } : {}),
-      rabItemId: item.id,
+      rabItemId: item.rabItemId !== undefined ? item.rabItemId : item.id,
+      ...(item.workCategoryId ? { workCategoryId: item.workCategoryId } : {}),
+      ...(item.workCategoryCode ? { workCategoryCode: item.workCategoryCode } : {}),
+      ...(item.workCategoryName ? { workCategoryName: item.workCategoryName } : {}),
+      ...(item.workSubCategoryId ? { workSubCategoryId: item.workSubCategoryId } : {}),
+      ...(item.workSubCategoryCode ? { workSubCategoryCode: item.workSubCategoryCode } : {}),
+      ...(item.workSubCategoryName ? { workSubCategoryName: item.workSubCategoryName } : {}),
+      ...(item.poId ? { poId: item.poId } : {}),
+      ...(item.poNumber ? { poNumber: item.poNumber } : {}),
+      ...(item.jasaId ? { jasaId: item.jasaId } : {}),
+      ...(item.contractorName ? { contractorName: item.contractorName } : {}),
       name: item.name,
       unit: item.paymentUnit,
       volume: Number(item.volume),

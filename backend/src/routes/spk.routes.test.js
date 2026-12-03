@@ -293,8 +293,30 @@ test('po-jasa-source menandai item yang sudah dipakai SPK subcon aktif dan menol
     },
     purchaseOrderItem: {
       findMany: async ({ where }) => [
-        { id: lockedItemId, description: 'Pekerja (tes)', unit: 'OH', qty: 10, unitPrice: 130000, total: 1300000 },
-        { id: freeItemId, description: 'Mandor (tes)', unit: 'OH', qty: 2, unitPrice: 250000, total: 500000 },
+        { id: lockedItemId, rabItemId: 'rab-locked', description: 'Pekerja (tes)', unit: 'OH', qty: 10, unitPrice: 130000, total: 1300000 },
+        {
+          id: freeItemId,
+          rabItemId: 'rab-free-1',
+          description: 'Mandor (tes)',
+          unit: 'OH',
+          qty: 2,
+          unitPrice: 250000,
+          total: 500000,
+          rabItem: {
+            id: 'rab-free-1',
+            workCategoryId: 'cat-mep',
+            workSubCategoryId: 'sub-listrik',
+            workCategory: { id: 'cat-mep', code: 'MEP', name: 'MEP' },
+            workSubCategory: { id: 'sub-listrik', code: 'LISTRIK', name: 'Listrik' },
+          },
+          purchaseOrder: {
+            id: 'po-1',
+            poNumber: 'POJ-004',
+            jasaId: 'j-1',
+            attn: null,
+            jasa: { id: 'j-1', nama: 'Subcon A', code: 'SC' },
+          },
+        },
       ].filter((item) => where.id.in.includes(item.id)),
     },
   };
@@ -344,6 +366,14 @@ test('po-jasa-source menandai item yang sudah dipakai SPK subcon aktif dan menol
         }),
       });
       assert.equal(fresh.status, 201, 'item bebas harus lolos');
+      const freshBody = await fresh.json();
+      assert.equal(freshBody.snapshot.workScope[0].poJasaItemId, freeItemId);
+      assert.equal(freshBody.snapshot.workScope[0].rabItemId, 'rab-free-1');
+      assert.equal(freshBody.snapshot.workScope[0].workCategoryId, 'cat-mep');
+      assert.equal(freshBody.snapshot.workScope[0].workCategoryCode, 'MEP');
+      assert.equal(freshBody.snapshot.workScope[0].workSubCategoryId, 'sub-listrik');
+      assert.equal(freshBody.snapshot.workScope[0].poNumber, 'POJ-004');
+      assert.equal(freshBody.snapshot.workScope[0].contractorName, 'Subcon A');
     });
   } finally {
     loaded.restore();

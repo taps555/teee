@@ -98,7 +98,7 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
       <div className="join-opname-page" style={{ flex: 1, minHeight: 'auto', paddingTop: '8px' }}>
         <div className="join-opname-header">
         <div>
-          <h1>RAP Join Opname</h1>
+          <h1>Join Opname Client</h1>
           <p>Input progress aktual pekerjaan lapangan beserta foto dokumentasi.</p>
         </div>
         <div className="join-opname-header-badge">
@@ -119,7 +119,7 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
       {!projectId ? (
         <div className="jo-card jo-empty">
           <h2>Pilih Project Terlebih Dahulu</h2>
-          <p>Pilih project untuk melihat data Join Opname.</p>
+          <p>Pilih project untuk melihat data Join Opname Client.</p>
         </div>
       ) : (
         <>
@@ -161,7 +161,7 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
             </div>
           </div>
 
-          {loading && <div className="jo-card jo-loading"><div className="jo-spinner" /><span>Memuat data Join Opname...</span></div>}
+          {loading && <div className="jo-card jo-loading"><div className="jo-spinner" /><span>Memuat data Join Opname Client...</span></div>}
           {error && !loading && (
             <div className="jo-card jo-error-card">
               <strong>Gagal memuat data</strong><p>{error}</p>

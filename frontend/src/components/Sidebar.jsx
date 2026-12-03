@@ -297,7 +297,7 @@ const Sidebar = ({ activeTab, setActiveTab, onLogout, user }) => {
                 <ul className="mt-1 flex flex-col gap-1 list-none p-0">
                   <SubNavItem icon={CalendarDays} label="Global Schedule" tab="global-schedule" />
                   <SubNavItem icon={History} label="Time Schedule" tab="time-schedule" />
-                  <SubNavItem icon={ClipboardCheck} label="Join Opname" tab="join-opname" />
+                  <SubNavItem icon={ClipboardCheck} label="Join Opname Client" tab="join-opname" />
                   <SubNavItem icon={PieChart} label="Complain" tab="complain" />
                   <SubNavItem icon={MapPin} label="Item Tracking" tab="item-tracking" />
                   <SubNavItem icon={ClipboardList} label="Kelola Jasa" tab="kelola-jasa" />
