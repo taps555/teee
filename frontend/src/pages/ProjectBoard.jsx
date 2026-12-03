@@ -19,11 +19,15 @@ import {
 } from 'lucide-react';
 import CreateProjectModal from '../components/CreateProjectModal';
 import { useProjects } from '../hooks/useProjects';
+import { useAccess } from '../contexts/AccessContext';
 import { projectService } from '../services/projectService';
 import { fileUrl } from '../services/api';
 import toast from 'react-hot-toast';
 
 const ProjectBoard = ({ onProjectClick }) => {
+  const { can } = useAccess();
+  // Tombol buat proyek mengikuti Pengaturan > Akses (Project: Kelola).
+  const canManageProject = can('project', 'MANAGE');
   const { projects, loading, error, refresh: loadProjects } = useProjects();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -369,14 +373,16 @@ const ProjectBoard = ({ onProjectClick }) => {
           </button>
         </div>
 
-        {/* Create Project Button */}
-        <button
-          className={styles.createNewBtn}
-          onClick={() => setIsModalOpen(true)}
-          type="button"
-        >
-          <Plus size={16} /> BUAT PROYEK BARU
-        </button>
+        {/* Create Project Button — hanya role dengan akses Kelola Project */}
+        {canManageProject && (
+          <button
+            className={styles.createNewBtn}
+            onClick={() => setIsModalOpen(true)}
+            type="button"
+          >
+            <Plus size={16} /> BUAT PROYEK BARU
+          </button>
+        )}
       </div>
 
       {/* GRID PROJECTS — 3 kolom, mengalir ke bawah */}

@@ -19,12 +19,16 @@ import StatCard from "../components/StatCard";
 import ProjectTableRow from "../components/ProjectTableRow";
 import CreateProjectModal from "../components/CreateProjectModal";
 import { useProjects } from "../hooks/useProjects";
+import { useAccess } from "../contexts/AccessContext";
 import toast from "react-hot-toast";
 
 // ================================================================
 // KOMPONEN UTAMA DASHBOARD
 // ================================================================
 const Dashboard = ({ onViewDetails, onCreateBv, onCreateSurvey }) => {
+  const { can } = useAccess();
+  // Tombol buat proyek mengikuti Pengaturan > Akses (Project: Kelola).
+  const canManageProject = can('project', 'MANAGE');
   const {
     projects,
     surveyStatus,
@@ -260,14 +264,16 @@ const Dashboard = ({ onViewDetails, onCreateBv, onCreateSurvey }) => {
                 <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
               </button>
 
-              {/* New Project Button */}
-              <button
-                className={styles.newProjectBtn}
-                onClick={() => setIsModalOpen(true)}
-                type="button"
-              >
-                <Plus size={16} /> Proyek Baru
-              </button>
+              {/* New Project Button — hanya untuk role dengan akses Kelola Project */}
+              {canManageProject && (
+                <button
+                  className={styles.newProjectBtn}
+                  onClick={() => setIsModalOpen(true)}
+                  type="button"
+                >
+                  <Plus size={16} /> Proyek Baru
+                </button>
+              )}
             </div>
           </div>
 

@@ -48,14 +48,37 @@ const uploadCover = multer({
 });
 
 
-const PROJECT_MUTATION_ROLES = ["OWNER", "ADMIN", "PERENCANA"];
+// Guard mutasi project: lihat requireProjectManage (mengikuti Pengaturan > Akses).
+
+/**
+ * Guard mutasi project (buat/ubah/hapus/cover).
+ * OWNER & ADMIN selalu boleh. Role lain mengikuti pengaturan
+ * Pengaturan > Akses > Halaman "Project" (level MANAGE).
+ * Jadi PELAKSANA/FINANCE/PURCHASING bisa diberi hak buat project
+ * tanpa mengubah kode.
+ */
+async function requireProjectManage(req, res, next) {
+  const role = req.user?.role;
+  if (role === "OWNER" || role === "ADMIN") return next();
+  try {
+    const { getUserAccess } = require("../services/permissionService");
+    const access = await getUserAccess(prisma, { id: req.user.id, role });
+    if (access?.project === "MANAGE") return next();
+    return res.status(403).json({
+      error: `Role ${role} belum diberi akses Kelola pada halaman Project. Atur di Pengaturan > Akses > Project.`,
+    });
+  } catch (error) {
+    console.error("requireProjectManage error:", error.message);
+    return res.status(503).json({ error: "Pemeriksaan akses sedang gagal. Coba lagi." });
+  }
+}
 
 // POST /api/projects
 // body: { name, location, hspkPeriod, interiorGrade, sipilGrade, categories?, clientId?, clientName? }
 router.post(
   "/",
   verifyToken,
-  authorizeRoles(...PROJECT_MUTATION_ROLES),
+  requireProjectManage,
   async (req, res, next) => {
   try {
     const {
@@ -293,7 +316,7 @@ router.put("/:id/pair", async (req, res, next) => {
 router.put(
   "/:id",
   verifyToken,
-  authorizeRoles(...PROJECT_MUTATION_ROLES),
+  requireProjectManage,
   async (req, res, next) => {
   try {
     const { id } = req.params;
@@ -491,7 +514,7 @@ router.put("/:id/categories", async (req, res, next) => {
 router.post(
   "/:id/cover",
   verifyToken,
-  authorizeRoles(...PROJECT_MUTATION_ROLES),
+  requireProjectManage,
   (req, res, next) => {
     uploadCover.single("cover")(req, res, (err) => {
       if (err instanceof multer.MulterError) {
@@ -566,7 +589,7 @@ router.post(
 router.delete(
   "/:id/cover",
   verifyToken,
-  authorizeRoles(...PROJECT_MUTATION_ROLES),
+  requireProjectManage,
   async (req, res, next) => {
     try {
       const { id } = req.params;
@@ -615,7 +638,7 @@ router.delete(
 router.delete(
   "/:id",
   verifyToken,
-  authorizeRoles(...PROJECT_MUTATION_ROLES),
+  requireProjectManage,
   async (req, res, next) => {
     try {
       const { id } = req.params;
