@@ -359,15 +359,21 @@ function resolveContractPricing(grossRaw, options = {}) {
     && options.contractValueOverride !== null
     && options.contractValueOverride !== '';
   let contractValue = roundedTotal;
+  let manualOverride = false;
   if (hasOverride) {
     const override = Math.round(Number(options.contractValueOverride));
     if (!Number.isFinite(override) || override <= 0) {
       throw new TypeError('Nilai kontrak harus angka lebih dari 0.');
     }
-    if (override > grossTotal) {
-      throw new TypeError('Nilai kontrak tidak boleh melebihi nilai penawaran.');
+    // Jika nilai yang dikirim sama dengan hasil pembulatan ribuan otomatis,
+    // jangan tolak meskipun roundToThousand membulatkan ke atas (mis. ...600 -> ...1000).
+    if (override !== roundedTotal) {
+      if (override > grossTotal) {
+        throw new TypeError('Nilai kontrak tidak boleh melebihi nilai penawaran.');
+      }
+      contractValue = override;
+      manualOverride = true;
     }
-    contractValue = override;
   }
 
   return {
@@ -378,7 +384,7 @@ function resolveContractPricing(grossRaw, options = {}) {
     netTotal,
     roundedTotal,
     contractValue,
-    manualOverride: hasOverride && contractValue !== roundedTotal,
+    manualOverride,
   };
 }
 
@@ -404,9 +410,19 @@ function buildSpkSnapshot(project, source, items, type, options = {}) {
     pricing,
     workScope: items.map((item) => ({
       // Item PO Jasa membawa id barisnya di poJasaItemId; id RAB tetap di rabItemId.
-      // Keduanya disimpan agar penguncian item subcon bisa dilacak utuh.
+      // Keduanya disimpan agar penguncian item subcon dan Join Opname Subcon bisa dilacak utuh.
       ...(item.poJasaItemId ? { poJasaItemId: item.poJasaItemId } : {}),
-      rabItemId: item.id,
+      rabItemId: item.rabItemId !== undefined ? item.rabItemId : item.id,
+      ...(item.workCategoryId ? { workCategoryId: item.workCategoryId } : {}),
+      ...(item.workCategoryCode ? { workCategoryCode: item.workCategoryCode } : {}),
+      ...(item.workCategoryName ? { workCategoryName: item.workCategoryName } : {}),
+      ...(item.workSubCategoryId ? { workSubCategoryId: item.workSubCategoryId } : {}),
+      ...(item.workSubCategoryCode ? { workSubCategoryCode: item.workSubCategoryCode } : {}),
+      ...(item.workSubCategoryName ? { workSubCategoryName: item.workSubCategoryName } : {}),
+      ...(item.poId ? { poId: item.poId } : {}),
+      ...(item.poNumber ? { poNumber: item.poNumber } : {}),
+      ...(item.jasaId ? { jasaId: item.jasaId } : {}),
+      ...(item.contractorName ? { contractorName: item.contractorName } : {}),
       name: item.name,
       unit: item.paymentUnit,
       volume: Number(item.volume),

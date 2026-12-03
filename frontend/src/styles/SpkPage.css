@@ -410,3 +410,84 @@ textarea.spk-input { min-height: 76px; resize: vertical; }
   .spk-record-actions { grid-column: auto; justify-content: flex-start; }
   .spk-status { justify-self: start; }
 }
+
+.spk-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(8, 7, 5, 0.78);
+  backdrop-filter: blur(4px);
+}
+
+.spk-modal-card {
+  width: 100%;
+  max-width: 520px;
+  border: 1px solid var(--spk-line-strong);
+  border-radius: 10px;
+  background: var(--spk-surface);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.spk-modal-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--spk-line);
+}
+
+.spk-modal-header h3 {
+  margin: 4px 0 0;
+  font-size: 16px;
+  color: var(--spk-text);
+}
+
+.spk-modal-body {
+  padding: 16px 20px;
+}
+
+.spk-cancel-warning {
+  padding: 12px 14px;
+  border: 1px solid rgba(224, 116, 106, 0.45);
+  border-left: 3px solid var(--spk-red);
+  border-radius: 7px;
+  background: rgba(224, 116, 106, 0.08);
+  font-size: 12px;
+  line-height: 1.5;
+  color: #f3c8c3;
+}
+
+.spk-cancel-warning strong {
+  color: #f87171;
+}
+
+.spk-cancel-warning p {
+  margin: 6px 0 0;
+}
+
+.spk-cancel-confirm-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 14px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--spk-text);
+  cursor: pointer;
+}
+
+.spk-cancel-confirm-check input[type="checkbox"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.spk-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--spk-line);
+  background: #11100d;
+}

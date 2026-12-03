@@ -99,6 +99,7 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
   const [discountInput, setDiscountInput] = useState('');
   const [discountMode, setDiscountMode] = useState('NOMINAL'); // NOMINAL | PERCENT
   const [contractValueInput, setContractValueInput] = useState('');
+  const [cancelModal, setCancelModal] = useState(null); // { contract, reason, confirmed, submitting }
 
   // Master rekening bank untuk Pasal 3 (hanya dipakai SPK Client).
   useEffect(() => {
@@ -370,8 +371,9 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     setStartDate(dateInput(contract.startDate));
     setEndDate(dateInput(contract.endDate));
     setNotes(contract.notes || '');
+    const activeType = initialType === 'SUBCON' ? 'SUBCON' : 'CLIENT';
     setSelectedItemIds((contract.snapshot?.workScope || [])
-      .map((item) => item.rabItemId)
+      .map((item) => (activeType === 'SUBCON' ? (item.poJasaItemId || item.rabItemId) : item.rabItemId))
       .filter((id) => (source?.items || []).some((sourceItem) => sourceItem.id === id)));
     setCategoryFilter('ALL');
     setSubCategoryFilter('ALL');
@@ -398,7 +400,7 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
         ...(type === 'SUBCON'
           ? { poJasaItemIds: selectedItemIds }
           : { rabItemIds: selectedItemIds }),
-        contractValue,
+        ...(contractValueInput !== '' ? { contractValue } : {}),
         discountMode,
         discountPercent: discountMode === 'PERCENT' ? discountPercentValue : null,
         discountAmount,
@@ -514,6 +516,15 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
   };
 
   const cancel = async (contract) => {
+    if (contract.type === 'SUBCON' && contract.status !== 'DRAFT') {
+      setCancelModal({
+        contract,
+        reason: 'Dibatalkan oleh pemilik proyek',
+        confirmed: false,
+        submitting: false,
+      });
+      return;
+    }
     const reason = window.prompt('Alasan pembatalan SPK:', 'Dibatalkan oleh pemilik proyek');
     if (reason === null) return;
     try {
@@ -522,6 +533,29 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
       await loadProjectData();
     } catch (error) {
       toast.error(error.message || 'Gagal membatalkan SPK.');
+    }
+  };
+
+  const confirmCancelSubcon = async () => {
+    if (!cancelModal?.contract || !cancelModal.confirmed) return;
+    setCancelModal((prev) => (prev ? { ...prev, submitting: true } : prev));
+    try {
+      const res = await spkService.cancelSpk(
+        cancelModal.contract.id,
+        cancelModal.reason?.trim() || 'Dibatalkan oleh pemilik proyek',
+        { confirmDeleteJoSubcon: true },
+      );
+      const deletedCount = Number(res?.deletedJoSubconCount || 0);
+      toast.success(
+        deletedCount > 0
+          ? `SPK Subcon dibatalkan dan ${deletedCount} data Join Opname Subcon terkait ikut dihapus permanen.`
+          : 'SPK Subcon dibatalkan. Data JO Subcon terkait bersih dan item PO Jasa dapat dipakai kembali.',
+      );
+      setCancelModal(null);
+      await loadProjectData();
+    } catch (error) {
+      toast.error(error.message || 'Gagal membatalkan SPK Subcon.');
+      setCancelModal((prev) => (prev ? { ...prev, submitting: false } : prev));
     }
   };
 
@@ -853,6 +887,73 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
             </div>
           </section>
         </>
+      )}
+
+      {cancelModal && (
+        <div
+          className="spk-modal-backdrop"
+          onClick={() => !cancelModal.submitting && setCancelModal(null)}
+        >
+          <div className="spk-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="spk-modal-header">
+              <div>
+                <div className="spk-eyebrow">Verifikasi Pembatalan SPK Subcon</div>
+                <h3>Batalkan {cancelModal.contract.spkNumber || 'SPK Subcon'}?</h3>
+              </div>
+            </div>
+            <div className="spk-modal-body">
+              <div className="spk-cancel-warning">
+                <strong>Peringatan Penghapusan Permanen:</strong>
+                <p>
+                  Jika SPK Subcon ini dibatalkan, seluruh data progress &amp; foto <strong>Join Opname Subcon</strong> yang terkait dengan SPK ini akan <strong>dihapus permanen</strong>
+                  {Number(cancelModal.contract.subconProgressCount || 0) > 0
+                    ? ` (tercatat ${cancelModal.contract.subconProgressCount} entri progress JO Subcon saat ini)`
+                    : ''}.
+                  Jika membuat SPK baru dengan subcon yang sama, Join Opname Subcon akan dimulai dari awal (0%).
+                </p>
+              </div>
+              <label className="spk-field" style={{ marginTop: 12 }}>
+                <span>Alasan pembatalan *</span>
+                <textarea
+                  className="spk-input"
+                  value={cancelModal.reason}
+                  onChange={(e) => setCancelModal((prev) => ({ ...prev, reason: e.target.value }))}
+                  disabled={cancelModal.submitting}
+                  placeholder="Tuliskan alasan pembatalan SPK..."
+                />
+              </label>
+              <label className="spk-cancel-confirm-check">
+                <input
+                  type="checkbox"
+                  checked={cancelModal.confirmed}
+                  disabled={cancelModal.submitting}
+                  onChange={(e) => setCancelModal((prev) => ({ ...prev, confirmed: e.target.checked }))}
+                />
+                <span>
+                  Saya memahami bahwa pembatalan SPK Subcon ini bersifat permanen dan akan menghapus semua data Join Opname Subcon terkait.
+                </span>
+              </label>
+            </div>
+            <div className="spk-modal-footer">
+              <button
+                type="button"
+                className="spk-btn"
+                disabled={cancelModal.submitting}
+                onClick={() => setCancelModal(null)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="spk-btn danger"
+                disabled={cancelModal.submitting || !cancelModal.confirmed || !String(cancelModal.reason || '').trim()}
+                onClick={confirmCancelSubcon}
+              >
+                {cancelModal.submitting ? 'Memproses...' : 'Ya, Batalkan & Hapus Data JO Subcon'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

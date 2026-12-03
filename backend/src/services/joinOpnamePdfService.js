@@ -88,7 +88,7 @@ function withDisabledAutoPageBreak(doc, fn) {
   }
 }
 
-function drawHeader(doc, project, contentWidth, targetDate, titleText) {
+function drawHeader(doc, project, contentWidth, targetDate, titleText, extraHeaderRows = []) {
   const x0 = MARGIN;
   let y = MARGIN;
   const sepX = x0 + 180;
@@ -101,6 +101,7 @@ function drawHeader(doc, project, contentWidth, targetDate, titleText) {
     ["NAMA PROJECT", project?.name || "-"],
     ["LOKASI PROYEK", project?.location || "-"],
     ["TANGGAL OPNAME", fmtDate(targetDate)],
+    ...(Array.isArray(extraHeaderRows) ? extraHeaderRows : []),
   ];
 
   doc.font("Helvetica").fontSize(9);
@@ -272,6 +273,11 @@ function computeTextBlockHeight(doc, item, COL, isContinuation = false) {
   const nameWidth = COL.pekerjan - indent - 4;
   doc.font("Helvetica").fontSize(8);
   const nameH = doc.heightOfString(item.name || "-", { width: nameWidth });
+  let subconMetaH = 0;
+  if (!isContinuation && item.subconMeta) {
+    doc.font("Helvetica-Oblique").fontSize(6.5);
+    subconMetaH = 2 + doc.heightOfString(String(item.subconMeta), { width: nameWidth });
+  }
 
   if (isContinuation) {
     doc.font("Helvetica-Oblique").fontSize(7);
@@ -284,7 +290,7 @@ function computeTextBlockHeight(doc, item, COL, isContinuation = false) {
     width: COL.status - 4,
     align: "center",
   });
-  return Math.max(MIN_ROW_H, nameH + 12, statusH + 12);
+  return Math.max(MIN_ROW_H, nameH + subconMetaH + 12, statusH + 12);
 }
 
 function computeMinFirstChunkHeight(doc, item, COL) {
@@ -404,7 +410,17 @@ function drawItemChunkRow(doc, y, rowH, item, no, photos, COL, X, options = {}) 
     if (!isContinuation) {
       doc.font("Helvetica").fontSize(8).fillColor(GREY_TEXT);
       doc.text(String(no), X.x0, y + 6, { width: COL.no, align: "center" });
+      const nameH = doc.heightOfString(item.name || "-", { width: nameWidth });
       doc.text(item.name || "-", X.x1 + indent, y + 6, { width: nameWidth });
+      if (item.subconMeta) {
+        doc
+          .font("Helvetica-Oblique")
+          .fontSize(6.5)
+          .fillColor(MUTED_TEXT)
+          .text(String(item.subconMeta), X.x1 + indent, y + 6 + nameH + 2, {
+            width: nameWidth,
+          });
+      }
     } else {
       doc.font("Helvetica").fontSize(8).fillColor(GREY_TEXT);
       const nameH = doc.heightOfString(item.name || "-", { width: nameWidth });
@@ -566,7 +582,7 @@ function drawItemRowWithSplit({
  * dengan penyesuaian lebar kertas A4 dan pemecahan baris foto lintas halaman.
  */
 function streamJoinOpnamePdf(
-  { project, targetDate, fullTitle, categories },
+  { project, targetDate, fullTitle, categories, extraHeaderRows = [] },
   outStream,
   options = {},
 ) {
@@ -590,7 +606,7 @@ function streamJoinOpnamePdf(
     return drawTableHeader(doc, MARGIN, COL, X);
   };
 
-  let currentY = drawHeader(doc, project, contentWidth, targetDate, fullTitle);
+  let currentY = drawHeader(doc, project, contentWidth, targetDate, fullTitle, extraHeaderRows);
   currentY = drawTableHeader(doc, currentY, COL, X);
 
   (categories || []).forEach((category) => {

@@ -20,6 +20,7 @@ const {
 } = require('../../services/spkService');
 const { renderSpkClientPdf, safeSpkPdfFilename } = require('../../services/spkClientPdfService');
 const { renderSpkSubconPdf, safeSpkSubconPdfFilename } = require('../../services/spkSubconPdfService');
+const { unlinkSubconPhotoFiles } = require('../../services/joinOpnameSubconService');
 const { terbilangRupiah } = require('../../lib/terbilang');
 
 const router = express.Router();
@@ -50,6 +51,116 @@ async function findLockedPoJasaItems(projectId, excludeContractId = null) {
     }
   }
   return locked;
+}
+
+/**
+ * Ambil item PO Jasa APPROVED sekaligus rabItem, kategori, subkategori, dan mitra jasa
+ * untuk dibekukan ke snapshot SPK Subcon.
+ */
+async function loadApprovedPoJasaScopeItems({ projectId, poJasaItemIds, excludeContractId = null }) {
+  const poItems = await prisma.purchaseOrderItem.findMany({
+    where: {
+      id: { in: poJasaItemIds },
+      purchaseOrder: { projectId, kategoriPO: 'JASA', status: 'APPROVED' },
+    },
+    select: {
+      id: true,
+      rabItemId: true,
+      description: true,
+      unit: true,
+      qty: true,
+      unitPrice: true,
+      total: true,
+      rabItem: {
+        select: {
+          id: true,
+          workCategoryId: true,
+          workSubCategoryId: true,
+          workCategory: { select: { id: true, code: true, name: true } },
+          workSubCategory: { select: { id: true, code: true, name: true } },
+          bvItem: {
+            select: {
+              workCategoryId: true,
+              workSubCategoryId: true,
+              workCategory: { select: { id: true, code: true, name: true } },
+              workSubCategory: { select: { id: true, code: true, name: true } },
+            },
+          },
+          parent: {
+            select: {
+              workCategoryId: true,
+              workCategory: { select: { id: true, code: true, name: true } },
+              bvItem: {
+                select: {
+                  workCategoryId: true,
+                  workCategory: { select: { id: true, code: true, name: true } },
+                },
+              },
+            },
+          },
+        },
+      },
+      purchaseOrder: {
+        select: {
+          id: true,
+          poNumber: true,
+          jasaId: true,
+          attn: true,
+          jasa: { select: { id: true, nama: true, code: true } },
+        },
+      },
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+  if (poItems.length !== poJasaItemIds.length) {
+    throw new Error('Sebagian item PO Jasa belum APPROVED atau tidak ditemukan.');
+  }
+  const lockedItems = await findLockedPoJasaItems(projectId, excludeContractId);
+  const blocked = poItems.filter((item) => lockedItems.has(item.id));
+  if (blocked.length) {
+    const first = lockedItems.get(blocked[0].id);
+    throw new Error(
+      `Item "${blocked[0].description}" sudah dibuatkan SPK Subcon${first.spkNumber ? ` ${first.spkNumber}` : ''}. Batalkan SPK tersebut dulu bila ingin memakainya lagi.`,
+    );
+  }
+  return poItems.map((item) => {
+    const rab = item.rabItem || null;
+    const workCat =
+      rab?.workCategory ||
+      rab?.bvItem?.workCategory ||
+      rab?.parent?.workCategory ||
+      rab?.parent?.bvItem?.workCategory ||
+      null;
+    const workSubCat = rab?.workSubCategory || rab?.bvItem?.workSubCategory || null;
+    return {
+      id: item.id,
+      poJasaItemId: item.id,
+      rabItemId: item.rabItemId || null,
+      workCategoryId:
+        rab?.workCategoryId ||
+        rab?.bvItem?.workCategoryId ||
+        rab?.parent?.workCategoryId ||
+        rab?.parent?.bvItem?.workCategoryId ||
+        workCat?.id ||
+        null,
+      workCategoryCode: workCat?.code || null,
+      workCategoryName: workCat?.name || null,
+      workSubCategoryId: rab?.workSubCategoryId || rab?.bvItem?.workSubCategoryId || workSubCat?.id || null,
+      workSubCategoryCode: workSubCat?.code || null,
+      workSubCategoryName: workSubCat?.name || null,
+      poId: item.purchaseOrder?.id || null,
+      poNumber: item.purchaseOrder?.poNumber || null,
+      jasaId: item.purchaseOrder?.jasaId || null,
+      contractorName: item.purchaseOrder?.jasa?.nama || item.purchaseOrder?.attn || null,
+      name: item.description || '-',
+      paymentUnit: item.unit || '-',
+      volume: Number(item.qty || 0),
+      rapUnitPrice: Number(item.unitPrice || 0),
+      rapTotalPrice: Number(item.total || 0),
+      rabUnitPrice: Number(item.unitPrice || 0),
+      rabTotalPrice: Number(item.total || 0),
+    };
+  });
 }
 
 function parseType(value) {
@@ -115,7 +226,25 @@ router.get('/projects/:projectId/spk-contracts', async (req, res) => {
       }),
     ]);
     if (!project) return res.status(404).json({ error: 'Project tidak ditemukan.' });
-    res.json({ project, contracts: contracts.map(serializeContract) });
+    const subconIds = contracts.filter((c) => c.type === 'SUBCON').map((c) => c.id);
+    const progressCountMap = new Map();
+    if (subconIds.length > 0 && prisma.dailyProgressSubcon?.groupBy) {
+      const grouped = await prisma.dailyProgressSubcon.groupBy({
+        by: ['spkContractId'],
+        where: { spkContractId: { in: subconIds } },
+        _count: { _all: true },
+      });
+      for (const row of grouped) {
+        progressCountMap.set(row.spkContractId, row._count?._all || 0);
+      }
+    }
+    res.json({
+      project,
+      contracts: contracts.map((contract) => ({
+        ...serializeContract(contract),
+        subconProgressCount: progressCountMap.get(contract.id) || 0,
+      })),
+    });
   } catch (error) {
     console.error('List SPK error:', error);
     res.status(500).json({ error: 'Gagal mengambil data SPK.' });
@@ -248,39 +377,7 @@ router.post('/projects/:projectId/spk-contracts', async (req, res) => {
 
     if (type === 'SUBCON' && poJasaItemIds.length) {
       // Alur subcon: sumbernya item PO Jasa yang sudah APPROVED, bukan RAB mentah.
-      const poItems = await prisma.purchaseOrderItem.findMany({
-        where: {
-          id: { in: poJasaItemIds },
-          purchaseOrder: { projectId, kategoriPO: 'JASA', status: 'APPROVED' },
-        },
-        select: {
-          id: true, description: true, unit: true, qty: true, unitPrice: true, total: true,
-        },
-        orderBy: { createdAt: 'asc' },
-      });
-      if (poItems.length !== poJasaItemIds.length) {
-        return res.status(400).json({ error: 'Sebagian item PO Jasa belum APPROVED atau tidak ditemukan.' });
-      }
-      // Item yang sudah dipakai SPK subcon aktif tidak boleh dibuatkan SPK lagi.
-      const lockedItems = await findLockedPoJasaItems(projectId);
-      const blocked = poItems.filter((item) => lockedItems.has(item.id));
-      if (blocked.length) {
-        const first = lockedItems.get(blocked[0].id);
-        return res.status(400).json({
-          error: `Item "${blocked[0].description}" sudah dibuatkan SPK Subcon${first.spkNumber ? ` ${first.spkNumber}` : ''}. Batalkan SPK tersebut dulu bila ingin memakainya lagi.`,
-        });
-      }
-      items = poItems.map((item) => ({
-        id: item.id,
-        poJasaItemId: item.id,
-        name: item.description || '-',
-        paymentUnit: item.unit || '-',
-        volume: Number(item.qty || 0),
-        rapUnitPrice: Number(item.unitPrice || 0),
-        rapTotalPrice: Number(item.total || 0),
-        rabUnitPrice: Number(item.unitPrice || 0),
-        rabTotalPrice: Number(item.total || 0),
-      }));
+      items = await loadApprovedPoJasaScopeItems({ projectId, poJasaItemIds });
       sourceType = 'PO_JASA';
     } else {
       items = await prisma.rabItem.findMany({
@@ -359,36 +456,11 @@ router.patch('/spk-contracts/:id', async (req, res) => {
     let items = [];
     let sourceType = 'RAB';
     if (type === 'SUBCON' && poJasaItemIds.length) {
-      const poItems = await prisma.purchaseOrderItem.findMany({
-        where: {
-          id: { in: poJasaItemIds },
-          purchaseOrder: { projectId: existing.projectId, kategoriPO: 'JASA', status: 'APPROVED' },
-        },
-        select: { id: true, description: true, unit: true, qty: true, unitPrice: true, total: true },
-        orderBy: { createdAt: 'asc' },
+      items = await loadApprovedPoJasaScopeItems({
+        projectId: existing.projectId,
+        poJasaItemIds,
+        excludeContractId: existing.id,
       });
-      if (poItems.length !== poJasaItemIds.length) {
-        return res.status(400).json({ error: 'Sebagian item PO Jasa belum APPROVED atau tidak ditemukan.' });
-      }
-      const lockedItems = await findLockedPoJasaItems(existing.projectId, existing.id);
-      const blocked = poItems.filter((item) => lockedItems.has(item.id));
-      if (blocked.length) {
-        const first = lockedItems.get(blocked[0].id);
-        return res.status(400).json({
-          error: `Item "${blocked[0].description}" sudah dibuatkan SPK Subcon${first.spkNumber ? ` ${first.spkNumber}` : ''}. Batalkan SPK tersebut dulu bila ingin memakainya lagi.`,
-        });
-      }
-      items = poItems.map((item) => ({
-        id: item.id,
-        poJasaItemId: item.id,
-        name: item.description || '-',
-        paymentUnit: item.unit || '-',
-        volume: Number(item.qty || 0),
-        rapUnitPrice: Number(item.unitPrice || 0),
-        rapTotalPrice: Number(item.total || 0),
-        rabUnitPrice: Number(item.unitPrice || 0),
-        rabTotalPrice: Number(item.total || 0),
-      }));
       sourceType = 'PO_JASA';
     } else {
       items = await prisma.rabItem.findMany({
@@ -606,27 +678,75 @@ router.post('/spk-contracts/:id/cancel', async (req, res) => {
       return res.json({ deleted: true, id: deleted.id });
     }
     if (existing.status === 'SELESAI' || existing.status === 'DIBATALKAN') return res.status(400).json({ error: 'SPK tidak dapat dibatalkan pada status ini.' });
+
+    let existingProgressRows = [];
+    if (existing.type === 'SUBCON' && prisma.dailyProgressSubcon?.findMany) {
+      existingProgressRows = await prisma.dailyProgressSubcon.findMany({
+        where: { spkContractId: existing.id },
+        select: { id: true, photoUrls: true },
+      });
+      if (existingProgressRows.length > 0 && req.body?.confirmDeleteJoSubcon !== true) {
+        return res.status(409).json({
+          error: `SPK Subcon ini memiliki ${existingProgressRows.length} data progress Join Opname Subcon yang akan dihapus permanen. Konfirmasi pembatalan diperlukan.`,
+          requiresConfirmation: true,
+          subconProgressCount: existingProgressRows.length,
+        });
+      }
+    }
+
     // Nomor SPK dilepas supaya bisa dipakai proyek lain. Nomor lama tetap
     // tercatat di snapshot (arsip) karena kolom spkNumber unik dan nullable.
     const releasedNumber = existing.spkNumber || null;
-    const cancelled = await prisma.spkContract.update({
-      where: { id: existing.id },
-      data: {
-        status: 'DIBATALKAN',
-        cancellationReason: req.body.reason || null,
-        spkNumber: null,
-        snapshot: releasedNumber
-          ? {
-              ...(existing.snapshot || {}),
-              releasedSpkNumber: releasedNumber,
-              releasedAt: new Date().toISOString(),
-              releasedReason: req.body.reason || null,
-            }
-          : existing.snapshot,
-      },
-      include: { terms: true },
+    const reason = req.body?.reason || null;
+    let progressRowsToUnlink = existingProgressRows;
+    const runCancel = async (tx) => {
+      if (existing.type === 'SUBCON') {
+        if (tx.dailyProgressSubcon?.findMany) {
+          progressRowsToUnlink = await tx.dailyProgressSubcon.findMany({
+            where: { spkContractId: existing.id },
+            select: { id: true, photoUrls: true },
+          });
+        }
+        if (tx.dailyProgressSubcon?.deleteMany) {
+          await tx.dailyProgressSubcon.deleteMany({
+            where: { spkContractId: existing.id },
+          });
+        }
+      }
+      return tx.spkContract.update({
+        where: { id: existing.id },
+        data: {
+          status: 'DIBATALKAN',
+          cancellationReason: reason,
+          spkNumber: null,
+          snapshot: releasedNumber
+            ? {
+                ...(existing.snapshot || {}),
+                releasedSpkNumber: releasedNumber,
+                releasedAt: new Date().toISOString(),
+                releasedReason: reason,
+              }
+            : existing.snapshot,
+        },
+        include: { terms: true },
+      });
+    };
+
+    const cancelled = typeof prisma.$transaction === 'function'
+      ? await prisma.$transaction(runCancel)
+      : await runCancel(prisma);
+
+    if (existing.type === 'SUBCON' && progressRowsToUnlink.length > 0) {
+      const photoUrls = progressRowsToUnlink.flatMap((row) =>
+        Array.isArray(row.photoUrls) ? row.photoUrls : [],
+      );
+      unlinkSubconPhotoFiles(photoUrls);
+    }
+
+    res.json({
+      ...serializeContract(cancelled),
+      deletedJoSubconCount: progressRowsToUnlink.length,
     });
-    res.json(serializeContract(cancelled));
   } catch (error) {
     res.status(400).json({ error: error.message || 'Gagal membatalkan SPK.' });
   }

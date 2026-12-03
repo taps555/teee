@@ -255,6 +255,8 @@ test("GET /projects/:projectId/join-opname hides price, weight, rekapProgress, s
               volume: 1,
               rapTotalPrice: 0,
               rapUnitPrice: 0,
+              rabTotalPrice: 0,
+              rabUnitPrice: 0,
               groupId: "grp-1",
               parentId: null,
               bvItem: { id: "bv-parent-1", parentBvItemId: null },
@@ -266,8 +268,10 @@ test("GET /projects/:projectId/join-opname hides price, weight, rekapProgress, s
               name: "Pekerjaan Anak 1",
               paymentUnit: "m2",
               volume: 10,
-              rapTotalPrice: 1000000,
-              rapUnitPrice: 100000,
+              rapTotalPrice: 500000,
+              rapUnitPrice: 50000,
+              rabTotalPrice: 1000000,
+              rabUnitPrice: 100000,
               groupId: "grp-1",
               parentId: null,
               bvItem: { id: "bv-child-1", parentBvItemId: "bv-parent-1" },
@@ -284,8 +288,10 @@ test("GET /projects/:projectId/join-opname hides price, weight, rekapProgress, s
               name: "Pekerjaan Induk Tanpa Anak",
               paymentUnit: "m3",
               volume: 5,
-              rapTotalPrice: 1000000,
-              rapUnitPrice: 200000,
+              rapTotalPrice: 1500000,
+              rapUnitPrice: 300000,
+              rabTotalPrice: 1000000,
+              rabUnitPrice: 200000,
               groupId: "grp-1",
               parentId: null,
               bvItem: { id: "bv-standalone", parentBvItemId: null },
@@ -328,7 +334,7 @@ test("GET /projects/:projectId/join-opname hides price, weight, rekapProgress, s
     assert.equal(parentWithChild.hasChildren, true);
     assert.equal(parentWithChild.paymentUnit, null);
     assert.equal(parentWithChild.volume, null);
-    assert.equal(parentWithChild.rapTotalPrice, null);
+    assert.equal(parentWithChild.rabTotalPrice, null);
     assert.equal(parentWithChild.satuanHarga, null);
     assert.equal(parentWithChild.weight, null);
     assert.equal(parentWithChild.rekapProgress, null);
@@ -339,7 +345,8 @@ test("GET /projects/:projectId/join-opname hides price, weight, rekapProgress, s
     assert.equal(childItem.isChild, true);
     assert.equal(childItem.paymentUnit, "m2");
     assert.equal(childItem.volume, 10);
-    assert.equal(childItem.rapTotalPrice, 1000000);
+    assert.equal(childItem.rabTotalPrice, 1000000);
+    assert.equal(childItem.satuanHarga, 100000);
     assert.equal(childItem.weight, 50);
     assert.equal(childItem.rekapProgress, 50);
     assert.equal(childItem.status, "ON PROGRESS");
@@ -350,7 +357,8 @@ test("GET /projects/:projectId/join-opname hides price, weight, rekapProgress, s
     assert.equal(standaloneParent.isChild, false);
     assert.equal(standaloneParent.paymentUnit, "m3");
     assert.equal(standaloneParent.volume, 5);
-    assert.equal(standaloneParent.rapTotalPrice, 1000000);
+    assert.equal(standaloneParent.rabTotalPrice, 1000000);
+    assert.equal(standaloneParent.satuanHarga, 200000);
     assert.equal(standaloneParent.weight, 50);
     assert.equal(standaloneParent.rekapProgress, 100);
     assert.equal(standaloneParent.status, "SELESAI");
@@ -377,8 +385,10 @@ test("GET /projects/:projectId/join-opname expands days for early/late progress 
               name: "Item Awal",
               paymentUnit: "m2",
               volume: 10,
-              rapTotalPrice: 1000000,
-              rapUnitPrice: 100000,
+              rapTotalPrice: 500000,
+              rapUnitPrice: 50000,
+              rabTotalPrice: 1000000,
+              rabUnitPrice: 100000,
               groupId: "grp-1",
               parentId: null,
               bvItem: { id: "bv-early", parentBvItemId: null },
@@ -395,8 +405,10 @@ test("GET /projects/:projectId/join-opname expands days for early/late progress 
               name: "Item Selesai Telat",
               paymentUnit: "m2",
               volume: 10,
-              rapTotalPrice: 1000000,
-              rapUnitPrice: 100000,
+              rapTotalPrice: 500000,
+              rapUnitPrice: 50000,
+              rabTotalPrice: 1000000,
+              rabUnitPrice: 100000,
               groupId: "grp-1",
               parentId: null,
               bvItem: { id: "bv-late", parentBvItemId: null },

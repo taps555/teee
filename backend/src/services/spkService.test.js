@@ -8,6 +8,7 @@ const {
   buildSpkDraftUpdate,
   validateClientSchedule,
   buildSpkDocumentSnapshot,
+  resolveContractPricing,
 } = require('./spkService');
 
 const project = {
@@ -139,4 +140,16 @@ test('issued document snapshot contains all renderer inputs and preserves bank d
   assert.equal(snapshot.bankData.accountNumber, '123');
   assert.equal(snapshot.terms[0].label, 'DP');
   assert.equal(snapshot.parties.firstParty.name, 'A');
+});
+
+test('resolveContractPricing allows auto-rounded value even when roundToThousand rounds up above grossTotal', () => {
+  const autoRounded = resolveContractPricing(1500600, { contractValueOverride: 1501000 });
+  assert.equal(autoRounded.roundedTotal, 1501000);
+  assert.equal(autoRounded.contractValue, 1501000);
+  assert.equal(autoRounded.manualOverride, false);
+
+  assert.throws(
+    () => resolveContractPricing(1500600, { contractValueOverride: 2000000 }),
+    /Nilai kontrak tidak boleh melebihi nilai penawaran/,
+  );
 });

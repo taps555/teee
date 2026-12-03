@@ -803,6 +803,25 @@ model DailyProgress {
   @@index([rabItemId])
 }
 
+model DailyProgressSubcon {
+  id            String      @id @default(cuid())
+  spkContractId String
+  spkContract   SpkContract @relation(fields: [spkContractId], references: [id], onDelete: Cascade)
+  poJasaItemId  String
+  rabItemId     String?
+
+  date            DateTime
+  progressPercent Decimal  @db.Decimal(6, 2)
+  photoUrls       String[]
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([spkContractId, poJasaItemId, date])
+  @@index([spkContractId])
+  @@index([poJasaItemId])
+  @@index([rabItemId])
+}
+
 // 1. Tabel Header Survey (Satu proyek bisa disurvey beberapa kali)
 model SurveyReport {
   id        String  @id @default(cuid())
@@ -958,6 +977,7 @@ model SpkContract {
   signedDocumentUrl     String?
   cancellationReason    String?                 @db.Text
   terms                 SpkTerm[]
+  dailyProgressSubcon   DailyProgressSubcon[]
   invoicePenjualanKlien InvoicePenjualanKlien[]
   createdAt             DateTime                @default(now())
   updatedAt             DateTime                @updatedAt
