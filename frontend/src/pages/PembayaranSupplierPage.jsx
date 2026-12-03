@@ -91,37 +91,36 @@ const normalizePct = (n) => {
 };
 
 const getProgressRecapFromPo = (po) => {
-  const rabMap = new Map();
-  (po?.items || []).forEach((it) => {
-    const rab = it?.rabItem;
-    if (!rab?.id) return;
-
-    if (!rabMap.has(rab.id)) {
-      rabMap.set(rab.id, {
-        id: rab.id,
-        name: rab.name || it.description || '-',
-        poItemTotal: Number(it.total || 0),
-        progressPercent: 0,
-      });
-    } else {
-      rabMap.get(rab.id).poItemTotal += Number(it.total || 0);
-    }
-
-    const row = rabMap.get(rab.id);
-    const accum = (rab.dailyProgress || []).reduce(
+  const rows = (po?.items || []).map((it) => {
+    const poItemTotal = Math.max(
+      0,
+      Number(it?.total ?? Number(it?.qty || 0) * Number(it?.unitPrice || 0)),
+    );
+    const progressList = Array.isArray(it?.dailyProgressSubcon)
+      ? it.dailyProgressSubcon
+      : [];
+    const accum = progressList.reduce(
       (sum, dp) => sum + Number(dp.progressPercent || 0),
       0,
     );
-    row.progressPercent = normalizePct(Math.max(row.progressPercent, accum));
+    const progressPercent = normalizePct(accum);
+    const maxByRow = poItemTotal * (progressPercent / 100);
+    return {
+      id: it.id,
+      name: it.description || it?.rabItem?.name || '-',
+      poItemTotal,
+      progressPercent,
+      maxByRow,
+    };
   });
 
-  const rows = [...rabMap.values()].map((r) => ({
-    ...r,
-    maxByRow: Number(r.poItemTotal || 0) * (Number(r.progressPercent || 0) / 100),
-  }));
-
+  const totalPoValue = rows.reduce((sum, r) => sum + Number(r.poItemTotal || 0), 0);
   const progressCap = rows.reduce((sum, r) => sum + Number(r.maxByRow || 0), 0);
-  return { rows, progressCap };
+  const overallProgressPercent =
+    totalPoValue > 0
+      ? Math.min(100, Math.round((progressCap / totalPoValue) * 10000) / 100)
+      : 0;
+  return { rows, progressCap, totalPoValue, overallProgressPercent };
 };
 
 const PembayaranSupplierPage = () => {
@@ -273,10 +272,14 @@ const PembayaranSupplierPage = () => {
     [pos],
   );
 
-  const selectedPo = useMemo(
-    () => poOptions.find((p) => p.id === formData.poId) || null,
-    [poOptions, formData.poId],
-  );
+  const selectedPo = useMemo(() => {
+    if (!formData.poId) return null;
+    return (
+      poOptions.find((p) => p.id === formData.poId) ||
+      pembayarans.find((p) => p.id === editId)?.purchaseOrder ||
+      null
+    );
+  }, [poOptions, pembayarans, formData.poId, editId]);
 
   const progressRecap = useMemo(
     () => getProgressRecapFromPo(selectedPo),
@@ -291,12 +294,19 @@ const PembayaranSupplierPage = () => {
   }, [pembayarans, formData.poId, editId]);
 
   const maxByProgress = useMemo(() => {
-    const sisaByProgress = Math.max(0, progressRecap.progressCap - totalSudahDibayar);
     const totalTagihanNum = Number(formData.totalTagihan || 0);
+    const scaledProgressCap =
+      totalTagihanNum > 0 && progressRecap.totalPoValue > 0
+        ? Math.min(
+            totalTagihanNum,
+            Math.round((progressRecap.progressCap / progressRecap.totalPoValue) * totalTagihanNum),
+          )
+        : Math.round(progressRecap.progressCap || 0);
+    const sisaByProgress = Math.max(0, scaledProgressCap - totalSudahDibayar);
     if (totalTagihanNum <= 0) return sisaByProgress;
     const sisaTagihan = Math.max(0, totalTagihanNum - totalSudahDibayar);
     return Math.min(sisaTagihan, sisaByProgress);
-  }, [formData.totalTagihan, progressRecap.progressCap, totalSudahDibayar]);
+  }, [formData.totalTagihan, progressRecap.progressCap, progressRecap.totalPoValue, totalSudahDibayar]);
 
 
   const effectiveMaxBayar = useMemo(() => {
@@ -396,7 +406,7 @@ const PembayaranSupplierPage = () => {
     }
 
     if (jumlahNominal > effectiveMaxBayar) {
-      toast.error(`Nominal bayar melebihi batas progress JO saat ini (${fmtRp(effectiveMaxBayar)})`);
+      toast.error(`Nominal bayar melebihi batas progress JO Subcon saat ini (${fmtRp(effectiveMaxBayar)})`);
       return;
     }
 
@@ -727,9 +737,9 @@ const PembayaranSupplierPage = () => {
 
                 {selectedPo && (
                   <div className="bg-[#22201c] border border-[#2a2a2a] rounded-lg p-3">
-                    <div className="text-xs text-[#d4af37] font-semibold mb-2">Joint Opname · Progress Rekap</div>
+                    <div className="text-xs text-[#d4af37] font-semibold mb-2">Join Opname Subcon · Progress Rekap</div>
                     {progressRecap.rows.length === 0 ? (
-                      <p className="text-xs text-[#777]">Belum ada progress JO untuk item RAP PO ini.</p>
+                      <p className="text-xs text-[#777]">Belum ada progress JO Subcon untuk item PO Jasa ini.</p>
                     ) : (
                       <div className="overflow-x-auto">
                         <table className="w-full text-xs">
@@ -861,17 +871,17 @@ const PembayaranSupplierPage = () => {
                     placeholder="0"
                     className="w-full bg-[#0c0b09] border border-[#2a2a2a] rounded-lg px-3 py-2.5 text-white text-sm focus:border-[#d4af37] outline-none"
                   />
-                  {/* KOTAK INFORMASI JO & PLAFON */}
+                  {/* KOTAK INFORMASI JO SUBCON & PLAFON */}
                   <div className="bg-[#14120e] border border-[#2a2a2a] rounded-xl p-3 mb-3 text-xs">
                     <div className="flex items-center justify-between pb-2 border-b border-white/5 mb-2">
-                      <span className="text-[#888]">Progress Join Opname (JO):</span>
+                      <span className="text-[#888]">Progress Join Opname Subcon:</span>
                       <span className="text-cyan-300 font-bold font-mono">
-                        {joProgressData ? `${joProgressData.progressJoPercent}%` : `${progressRecap.rows?.[0]?.progressPercent || 0}%`}
+                        {joProgressData ? `${joProgressData.progressJoPercent}%` : `${progressRecap.overallProgressPercent || 0}%`}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2 text-[11px] text-[#aaa]">
                       <div>Total Tagihan: <b className="text-white font-mono">{fmtRp(formData.totalTagihan)}</b></div>
-                      <div>Plafon JO Kumulatif: <b className="text-white font-mono">{fmtRp(joProgressData ? joProgressData.maxPlafonBayar : progressRecap.progressCap)}</b></div>
+                      <div>Plafon JO Subcon Kumulatif: <b className="text-white font-mono">{fmtRp(joProgressData ? joProgressData.maxPlafonBayar : Math.round(progressRecap.progressCap))}</b></div>
                       <div>Sudah Terbayar: <b className="text-amber-300 font-mono">{fmtRp(joProgressData ? joProgressData.totalTerbayar : totalSudahDibayar)}</b></div>
                       <div>Maks Boleh Dibayar: <b className="text-emerald-400 font-mono">{fmtRp(effectiveMaxBayar)}</b></div>
                     </div>
@@ -886,11 +896,11 @@ const PembayaranSupplierPage = () => {
                   </div>
                   {effectiveMaxBayar <= 0 ? (
                     <p className="text-xs text-red-400 mt-1 font-semibold">
-                      Tidak bisa melakukan pembayaran lagi. Harap tunggu progress Joint Opname lapangan meningkat.
+                      Tidak bisa melakukan pembayaran lagi. Harap tunggu progress Join Opname Subcon meningkat.
                     </p>
                   ) : Number(formData.jumlah || 0) > effectiveMaxBayar ? (
                     <p className="text-xs text-red-400 mt-1 font-semibold">
-                      Nominal melebihi sisa plafon JO ({fmtRp(effectiveMaxBayar)})!
+                      Nominal melebihi sisa plafon JO Subcon ({fmtRp(effectiveMaxBayar)})!
                     </p>
                   ) : null}
                 </div>

@@ -4,6 +4,7 @@ const prisma = require("../../lib/prisma"); // Sesuaikan path menuju file prisma
 const { verifyToken, authorizeRoles } = require("../../middleware/auth"); // Sesuaikan path middleware auth Anda
 const { getKeteranganVolumeHarga } = require("../../lib/keteranganVolumeHarga.js");
 const { attachJasaRapFields, findPendingPoJasaConflict } = require("../../lib/poJasaHelper");
+const { attachSubconProgressToPos } = require("../../services/poJasaSubconProgressService");
 const { buildNoPembayaran } = require("../../lib/paymentNumber");
 
 /**
@@ -653,6 +654,7 @@ router.get("/po", verifyToken, async (req, res) => {
         });
       })
     );
+    await attachSubconProgressToPos(prisma, enrichedPos);
     res.json(enrichedPos);
   } catch (error) {
     console.error("Get PO Error:", error);

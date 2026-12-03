@@ -8,6 +8,10 @@ const PDFDocument = require("pdfkit");
 const prisma = require("../../lib/prisma");
 const { verifyToken, authorizeRoles } = require("../../middleware/auth");
 const { buildNoPembayaran } = require("../../lib/paymentNumber");
+const {
+  attachSubconProgressToPos,
+  computePoJasaSubconProgress,
+} = require("../../services/poJasaSubconProgressService");
 
 // =====================================================================
 // 1. RETUR PEMBELIAN
@@ -1729,12 +1733,12 @@ const enrichPembayaranApproval = (pembayaran) => {
  */
 
 /**
- * Menghitung progress Join Opname (JO) proyek dan plafon maksimal pembayaran jasa
+ * Menghitung progress Join Opname Subcon (JO Subcon) dan plafon maksimal pembayaran jasa
  */
 async function getJoinOpnameProgressForPembayaran(pembayaran) {
   try {
-    const po = pembayaran.purchaseOrder;
-    const projectId = po?.projectId || pembayaran.pengajuan?.projectId;
+    const po = pembayaran.purchaseOrder || null;
+    const projectId = po?.projectId || pembayaran.pengajuan?.projectId || null;
     const totalTagihan = Math.max(
       0,
       Number(
@@ -1746,69 +1750,12 @@ async function getJoinOpnameProgressForPembayaran(pembayaran) {
     );
     const totalTerbayar = Math.max(0, Number(pembayaran.totalTerbayar || 0));
 
-    if (!projectId) {
-      return {
-        progressJoPercent: 100,
-        totalTagihan,
-        maxPlafonBayar: totalTagihan,
-        totalTerbayar,
-        sisaPlafonBayar: Math.max(0, totalTagihan - totalTerbayar),
-      };
-    }
-
-    const rabItems = await prisma.rabItem.findMany({
-      where: { projectId },
-      include: {
-        dailyProgress: true,
-        bvItem: { select: { id: true, parentBvItemId: true } },
-      },
-    });
-
-    if (!rabItems || rabItems.length === 0) {
-      return {
-        progressJoPercent: 100,
-        totalTagihan,
-        maxPlafonBayar: totalTagihan,
-        totalTerbayar,
-        sisaPlafonBayar: Math.max(0, totalTagihan - totalTerbayar),
-      };
-    }
-
-    const parentIds = new Set(
-      rabItems.map((it) => it.bvItem?.parentBvItemId).filter(Boolean)
-    );
-
-    const leafItems = rabItems.filter((it) => !parentIds.has(it.bvItem?.id));
-    const totalContract = leafItems.reduce(
-      (sum, it) => sum + Number(it.rapTotalPrice || 0),
-      0
-    );
-
-    let progressSum = 0;
-    leafItems.forEach((it) => {
-      const itemRap = Number(it.rapTotalPrice || 0);
-      const sumProg = (it.dailyProgress || []).reduce(
-        (s, p) => s + Number(p.progressPercent || 0),
-        0
-      );
-      const rekapProgress = Math.min(100, Math.max(0, sumProg));
-      if (totalContract > 0) {
-        const weight = (itemRap / totalContract) * 100;
-        progressSum += weight * (rekapProgress / 100);
-      }
-    });
-
-    const progressJoPercent = Math.min(100, Math.round(progressSum * 100) / 100);
-    const maxPlafonBayar = Math.round((progressJoPercent / 100) * totalTagihan);
-    const sisaPlafonBayar = Math.max(0, maxPlafonBayar - totalTerbayar);
-
-    return {
-      progressJoPercent,
+    return await computePoJasaSubconProgress(prisma, {
+      po,
+      projectId,
       totalTagihan,
-      maxPlafonBayar,
       totalTerbayar,
-      sisaPlafonBayar,
-    };
+    });
   } catch (err) {
     console.error("Error getJoinOpnameProgressForPembayaran:", err);
     const totalTagihan = Number(pembayaran.totalTagihan || 0);
@@ -1869,6 +1816,10 @@ router.get("/pembayaran-supplier", async (req, res) => {
       },
       orderBy: { createdAt: "desc" },
     });
+    await attachSubconProgressToPos(
+      prisma,
+      pembayaran.map((p) => p.purchaseOrder).filter(Boolean),
+    );
     const enriched = pembayaran.map(enrichPembayaranApproval);
     res.json(enriched);
 
@@ -1887,7 +1838,12 @@ router.get("/pembayaran-supplier/:id/jo-progress", async (req, res) => {
     const pembayaran = await prisma.pembayaranSupplier.findUnique({
       where: { id: req.params.id },
       include: {
-        purchaseOrder: { include: { project: true } },
+        purchaseOrder: {
+          include: {
+            project: true,
+            items: true,
+          },
+        },
         pengajuan: true,
       },
     });
@@ -1949,6 +1905,7 @@ router.get("/pembayaran-supplier/:id", async (req, res) => {
       return res
         .status(404)
         .json({ error: "Pembayaran tidak ditemukan" });
+    await attachSubconProgressToPos(prisma, pembayaran.purchaseOrder);
     res.json(enrichPembayaranApproval(pembayaran));
   } catch (error) {
     console.error("Get Pembayaran Supplier Detail Error:", error);
@@ -2008,28 +1965,20 @@ router.post("/pembayaran-supplier", verifyToken, async (req, res) => {
     );
 
     let maxByProgress = totalTagihan;
-    if (isJasaFlow && po?.projectId) {
-      const poRabItemIds = (po.items || []).map((it) => it.rabItemId).filter(Boolean);
-      if (poRabItemIds.length > 0) {
-        const rabRows = await prisma.rabItem.findMany({
-          where: { id: { in: poRabItemIds }, projectId: po.projectId },
-          include: { dailyProgress: true },
-        });
-
-        const progressCap = rabRows.reduce((sum, r) => {
-          const accum = (r.dailyProgress || []).reduce((s, dp) => s + Number(dp.progressPercent || 0), 0);
-          const pct = Math.max(0, Math.min(100, accum));
-          return sum + (Number(r.rabTotalPrice || 0) * (pct / 100));
-        }, 0);
-
-        maxByProgress = Math.min(totalTagihan, progressCap);
-      }
+    if (isJasaFlow && po) {
+      const joData = await computePoJasaSubconProgress(prisma, {
+        po,
+        projectId: po.projectId || null,
+        totalTagihan,
+        totalTerbayar: 0,
+      });
+      maxByProgress = joData.maxPlafonBayar;
     }
 
     if (jumlahBayarInput > 0 && jumlahBayarInput > maxByProgress) {
       return res.status(400).json({
         error: isJasaFlow
-          ? `Nominal bayar melebihi batas progress JO saat ini (${fmtRp(maxByProgress)}).`
+          ? `Nominal bayar melebihi batas progress JO Subcon saat ini (${fmtRp(maxByProgress)}).`
           : "Jumlah bayar tidak boleh melebihi total tagihan",
       });
     }
@@ -2303,6 +2252,7 @@ router.put("/pembayaran-supplier/:id", verifyToken, async (req, res) => {
           },
         },
       });
+      await attachSubconProgressToPos(prisma, updatedJatuhTempo.purchaseOrder);
       return res.json(enrichPembayaranApproval(updatedJatuhTempo));
     }
 
@@ -2390,16 +2340,21 @@ router.put("/pembayaran-supplier/:id", verifyToken, async (req, res) => {
     }
 
     if (isJasaFlow && (tambahPembayaran || (jumlahBayar !== undefined && jumlahBayar !== null && jumlahBayar !== ""))) {
-      const joData = await getJoinOpnameProgressForPembayaran(existing);
+      const joData = await getJoinOpnameProgressForPembayaran({
+        ...existing,
+        purchaseOrder: poFinal,
+        totalTagihan,
+        totalTerbayar: isRejectedRevision ? baseTerbayar : existingTerbayar,
+      });
       if (joData.progressJoPercent <= 0 && totalTerbayarBaru > 0) {
         return res.status(400).json({
-          error: "Progress Join Opname (JO) pekerjaan ini masih 0%. Belum dapat melakukan pembayaran jasa/subkon.",
+          error: "Progress Join Opname Subcon (JO Subcon) pekerjaan ini masih 0%. Belum dapat melakukan pembayaran jasa/subkon.",
           progressJo: 0,
         });
       }
       if (totalTerbayarBaru > joData.maxPlafonBayar + 100) {
         return res.status(400).json({
-          error: `Total pembayaran (Rp ${totalTerbayarBaru.toLocaleString('id-ID')}) melebihi plafon progress Join Opname (${joData.progressJoPercent}% = Rp ${joData.maxPlafonBayar.toLocaleString('id-ID')}). Maksimal pembayaran saat ini: Rp ${joData.sisaPlafonBayar.toLocaleString('id-ID')}`,
+          error: `Total pembayaran (Rp ${totalTerbayarBaru.toLocaleString('id-ID')}) melebihi plafon progress Join Opname Subcon (${joData.progressJoPercent}% = Rp ${joData.maxPlafonBayar.toLocaleString('id-ID')}). Maksimal pembayaran saat ini: Rp ${joData.sisaPlafonBayar.toLocaleString('id-ID')}`,
           progressJo: joData.progressJoPercent,
           maxPlafon: joData.maxPlafonBayar,
           sisaPlafon: joData.sisaPlafonBayar,
@@ -2593,6 +2548,7 @@ router.put("/pembayaran-supplier/:id", verifyToken, async (req, res) => {
       }
     }
 
+    await attachSubconProgressToPos(prisma, pembayaran.purchaseOrder);
     res.json({ message: "Pembayaran diupdate", data: enrichPembayaranApproval(pembayaran) });
   } catch (error) {
     console.error("Update Pembayaran Supplier Error:", error);
