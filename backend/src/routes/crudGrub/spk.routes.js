@@ -698,11 +698,20 @@ router.post('/spk-contracts/:id/cancel', async (req, res) => {
     // tercatat di snapshot (arsip) karena kolom spkNumber unik dan nullable.
     const releasedNumber = existing.spkNumber || null;
     const reason = req.body?.reason || null;
+    let progressRowsToUnlink = existingProgressRows;
     const runCancel = async (tx) => {
-      if (existing.type === 'SUBCON' && tx.dailyProgressSubcon?.deleteMany) {
-        await tx.dailyProgressSubcon.deleteMany({
-          where: { spkContractId: existing.id },
-        });
+      if (existing.type === 'SUBCON') {
+        if (tx.dailyProgressSubcon?.findMany) {
+          progressRowsToUnlink = await tx.dailyProgressSubcon.findMany({
+            where: { spkContractId: existing.id },
+            select: { id: true, photoUrls: true },
+          });
+        }
+        if (tx.dailyProgressSubcon?.deleteMany) {
+          await tx.dailyProgressSubcon.deleteMany({
+            where: { spkContractId: existing.id },
+          });
+        }
       }
       return tx.spkContract.update({
         where: { id: existing.id },
@@ -727,8 +736,8 @@ router.post('/spk-contracts/:id/cancel', async (req, res) => {
       ? await prisma.$transaction(runCancel)
       : await runCancel(prisma);
 
-    if (existing.type === 'SUBCON' && existingProgressRows.length > 0) {
-      const photoUrls = existingProgressRows.flatMap((row) =>
+    if (existing.type === 'SUBCON' && progressRowsToUnlink.length > 0) {
+      const photoUrls = progressRowsToUnlink.flatMap((row) =>
         Array.isArray(row.photoUrls) ? row.photoUrls : [],
       );
       unlinkSubconPhotoFiles(photoUrls);
@@ -736,7 +745,7 @@ router.post('/spk-contracts/:id/cancel', async (req, res) => {
 
     res.json({
       ...serializeContract(cancelled),
-      deletedJoSubconCount: existingProgressRows.length,
+      deletedJoSubconCount: progressRowsToUnlink.length,
     });
   } catch (error) {
     res.status(400).json({ error: error.message || 'Gagal membatalkan SPK.' });

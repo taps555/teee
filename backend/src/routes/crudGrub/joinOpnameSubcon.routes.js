@@ -117,19 +117,29 @@ router.put(
   "/join-opname-subcon/:spkContractId/:poJasaItemId/progress",
   upload.array("foto", 50),
   async (req, res) => {
+    const cleanupUploadedFiles = () => {
+      if (Array.isArray(req.files) && req.files.length > 0) {
+        unlinkSubconPhotoFiles(
+          req.files.map((file) => `${SUBCON_UPLOAD_PREFIX}${file.filename}`),
+        );
+      }
+    };
+    const fail = (status, errorMsg) => {
+      cleanupUploadedFiles();
+      return res.status(status).json({ error: errorMsg });
+    };
+
     try {
       const { spkContractId, poJasaItemId } = req.params;
       const { date, progressPercent } = req.body;
 
       if (!date || progressPercent == null) {
-        return res
-          .status(400)
-          .json({ error: "Field date dan progressPercent wajib diisi." });
+        return fail(400, "Field date dan progressPercent wajib diisi.");
       }
 
       let finalProgress = Number(progressPercent);
       if (!Number.isFinite(finalProgress)) {
-        return res.status(400).json({ error: "Nilai progress tidak valid." });
+        return fail(400, "Nilai progress tidak valid.");
       }
       if (finalProgress > 100) finalProgress = 100;
 
@@ -138,12 +148,12 @@ router.put(
         poJasaItemId,
       );
       if (resolved.error) {
-        return res.status(resolved.errorStatus).json({ error: resolved.error });
+        return fail(resolved.errorStatus, resolved.error);
       }
 
       const normalizedDate = new Date(date);
       if (Number.isNaN(normalizedDate.getTime())) {
-        return res.status(400).json({ error: "Format tanggal tidak valid." });
+        return fail(400, "Format tanggal tidak valid.");
       }
       normalizedDate.setUTCHours(0, 0, 0, 0);
       const targetKey = toUtcDateKey(normalizedDate);
@@ -169,23 +179,25 @@ router.put(
           return pKey && pKey <= tsEndKey ? sum + Number(p.progressPercent) : sum;
         }, 0);
         if (sumThroughEnd >= 100) {
-          return res.status(400).json({
-            error:
-              "Item sudah mencapai 100% hingga akhir jadwal Time Schedule sehingga tidak dapat diisi sebagai keterlambatan.",
-          });
+          return fail(
+            400,
+            "Item sudah mencapai 100% hingga akhir jadwal Time Schedule sehingga tidak dapat diisi sebagai keterlambatan.",
+          );
         }
       }
 
       if (existingSumExcludingToday + finalProgress > 100) {
-        return res.status(400).json({
-          error: `Total akumulasi progress tidak boleh melebihi 100%. (Progress sebelum hari ini: ${existingSumExcludingToday}%)`,
-        });
+        return fail(
+          400,
+          `Total akumulasi progress tidak boleh melebihi 100%. (Progress sebelum hari ini: ${existingSumExcludingToday}%)`,
+        );
       }
 
       if (existingSumExcludingToday + finalProgress < 0) {
-        return res.status(400).json({
-          error: `Total akumulasi progress tidak boleh kurang dari 0%. (Progress sebelum hari ini: ${existingSumExcludingToday}%)`,
-        });
+        return fail(
+          400,
+          `Total akumulasi progress tidak boleh kurang dari 0%. (Progress sebelum hari ini: ${existingSumExcludingToday}%)`,
+        );
       }
 
       const newPhotoUrls =
@@ -231,6 +243,7 @@ router.put(
         data: progress,
       });
     } catch (error) {
+      cleanupUploadedFiles();
       console.error("Error Set Daily Progress Subcon:", error);
       return res
         .status(500)
