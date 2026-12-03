@@ -399,7 +399,7 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
         ...(type === 'SUBCON'
           ? { poJasaItemIds: selectedItemIds }
           : { rabItemIds: selectedItemIds }),
-        contractValue,
+        ...(contractValueInput !== '' ? { contractValue } : {}),
         discountMode,
         discountPercent: discountMode === 'PERCENT' ? discountPercentValue : null,
         discountAmount,

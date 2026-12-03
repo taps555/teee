@@ -359,15 +359,21 @@ function resolveContractPricing(grossRaw, options = {}) {
     && options.contractValueOverride !== null
     && options.contractValueOverride !== '';
   let contractValue = roundedTotal;
+  let manualOverride = false;
   if (hasOverride) {
     const override = Math.round(Number(options.contractValueOverride));
     if (!Number.isFinite(override) || override <= 0) {
       throw new TypeError('Nilai kontrak harus angka lebih dari 0.');
     }
-    if (override > grossTotal) {
-      throw new TypeError('Nilai kontrak tidak boleh melebihi nilai penawaran.');
+    // Jika nilai yang dikirim sama dengan hasil pembulatan ribuan otomatis,
+    // jangan tolak meskipun roundToThousand membulatkan ke atas (mis. ...600 -> ...1000).
+    if (override !== roundedTotal) {
+      if (override > grossTotal) {
+        throw new TypeError('Nilai kontrak tidak boleh melebihi nilai penawaran.');
+      }
+      contractValue = override;
+      manualOverride = true;
     }
-    contractValue = override;
   }
 
   return {
@@ -378,7 +384,7 @@ function resolveContractPricing(grossRaw, options = {}) {
     netTotal,
     roundedTotal,
     contractValue,
-    manualOverride: hasOverride && contractValue !== roundedTotal,
+    manualOverride,
   };
 }
 
