@@ -95,8 +95,12 @@ router.get("/material-requests", async (req, res) => {
         if (item.poItems && item.poItems.length > 0) {
           item.poItems.forEach((poItem) => {
             const qtyDiToko = poItem.qty || 0;
-            totalPoQty += qtyDiToko;
-            totalReceivedQty += poItem.receivedVolume || 0;
+            const poStatus = poItem.purchaseOrder?.status || null;
+            const isRejectedPo = poStatus === "REJECTED";
+            if (!isRejectedPo) {
+              totalPoQty += qtyDiToko;
+              totalReceivedQty += poItem.receivedVolume || 0;
+            }
 
             splitItems.push({
               ...item,
@@ -106,7 +110,9 @@ router.get("/material-requests", async (req, res) => {
 
               rapVolume: item.estimatedVolume, // 🔥 Volume RAP asli yang tidak berubah
               estimatedVolume: qtyDiToko, // Di UI baris ini, targetnya adalah qty PO
-              orderedVolume: qtyDiToko,
+              orderedVolume: isRejectedPo ? 0 : qtyDiToko,
+              poQty: qtyDiToko,
+              poStatus,
 
               // 👇 AMBIL DATA REAL DARI SURAT JALAN / PO INI
               tanggalOnsite: poItem.tanggalOnsite,
@@ -114,8 +120,9 @@ router.get("/material-requests", async (req, res) => {
               catatanRusak: poItem.catatanRusak,
               updateLapangan: poItem.updateLapangan,
 
-              procurementStatus:
-                poItem.receivedVolume >= qtyDiToko
+              procurementStatus: isRejectedPo
+                ? "REJECTED"
+                : poItem.receivedVolume >= qtyDiToko
                   ? "COMPLETED"
                   : poItem.receivedVolume > 0
                     ? "PARTIAL"
@@ -187,15 +194,18 @@ router.get("/projects/:projectId/material-requests", async (req, res) => {
       let splitItems = [];
 
       request.items.forEach((item) => {
-        // 1. Hitung total qty PO & total qty FISIK DITERIMA
+        // 1. Hitung total qty PO & total qty FISIK DITERIMA (abaikan PO yang sudah REJECTED)
         let totalPoQty = 0;
-        let totalReceivedQty = 0; // 🔥 KITA TAMBAHKAN INI
+        let totalReceivedQty = 0;
         if (item.poItems && item.poItems.length > 0) {
-          totalPoQty = item.poItems.reduce((sum, po) => sum + (po.qty || 0), 0);
-          totalReceivedQty = item.poItems.reduce(
-            (sum, po) => sum + (po.receivedVolume || 0),
+          totalPoQty = item.poItems.reduce(
+            (sum, po) => sum + (po.purchaseOrder?.status === "REJECTED" ? 0 : (po.qty || 0)),
             0,
-          ); // 🔥 KITA HITUNG BARANG BAGUSNYA
+          );
+          totalReceivedQty = item.poItems.reduce(
+            (sum, po) => sum + (po.purchaseOrder?.status === "REJECTED" ? 0 : (po.receivedVolume || 0)),
+            0,
+          );
         }
 
         // 2. Tentukan status Finance Global (Logika Baru)
@@ -219,6 +229,8 @@ router.get("/projects/:projectId/material-requests", async (req, res) => {
         if (item.poItems && item.poItems.length > 0) {
           item.poItems.forEach((poItem) => {
             const qtyDiToko = poItem.qty || 0;
+            const poStatus = poItem.purchaseOrder?.status || null;
+            const isRejectedPo = poStatus === "REJECTED";
             splitItems.push({
               ...item,
               id: `${item.id}_${poItem.id}`,
@@ -226,7 +238,9 @@ router.get("/projects/:projectId/material-requests", async (req, res) => {
               poItemId: poItem.id,
               rapVolume: item.estimatedVolume, // 🔥 Volume RAP asli yang tidak berubah
               estimatedVolume: qtyDiToko,
-              orderedVolume: qtyDiToko,
+              orderedVolume: isRejectedPo ? 0 : qtyDiToko,
+              poQty: qtyDiToko,
+              poStatus,
               tanggalOnsite: poItem.tanggalOnsite,
               receivedVolume: poItem.receivedVolume,
               catatanRusak: poItem.catatanRusak,
@@ -1149,6 +1163,7 @@ router.put(
 
       const existing = await prisma.purchaseOrder.findUnique({
         where: { id: req.params.id },
+        include: { items: true },
       });
       if (!existing)
         return res.status(404).json({ error: "PO tidak ditemukan" });
@@ -1158,14 +1173,33 @@ router.put(
         });
       }
 
-      const po = await prisma.purchaseOrder.update({
-        where: { id: req.params.id },
-        data: {
-          status: "REJECTED",
-          rejectedAt: new Date(),
-          rejectedById: req.user?.userId || null,
-          rejectReason: String(rejectReason).trim(),
-        },
+      const po = await prisma.$transaction(async (tx) => {
+        const updated = await tx.purchaseOrder.update({
+          where: { id: req.params.id },
+          data: {
+            status: "REJECTED",
+            rejectedAt: new Date(),
+            rejectedById: req.user?.userId || null,
+            rejectReason: String(rejectReason).trim(),
+          },
+        });
+
+        // Kembalikan orderedVolume MaterialRequestItem agar progres kembali dan bisa di-PO ulang
+        for (const item of existing.items || []) {
+          if (!item.materialRequestId) continue;
+          const mrItem = await tx.materialRequestItem.findUnique({
+            where: { id: item.materialRequestId },
+            select: { id: true, orderedVolume: true },
+          });
+          if (!mrItem) continue;
+          const rolledBack = Math.max(0, Number(mrItem.orderedVolume || 0) - Number(item.qty || 0));
+          await tx.materialRequestItem.update({
+            where: { id: mrItem.id },
+            data: { orderedVolume: rolledBack },
+          });
+        }
+
+        return updated;
       });
 
       // Update status permintaan habis pakai terkait jika ada
@@ -1203,6 +1237,7 @@ router.put(
     try {
       const existing = await prisma.purchaseOrder.findUnique({
         where: { id: req.params.id },
+        include: { items: true },
       });
       if (!existing)
         return res.status(404).json({ error: "PO tidak ditemukan" });
@@ -1212,14 +1247,31 @@ router.put(
           .json({ error: "Hanya PO REJECTED yang bisa cancel reject." });
       }
 
-      const po = await prisma.purchaseOrder.update({
-        where: { id: req.params.id },
-        data: {
-          status: "BELUM_APPROVE",
-          rejectedAt: null,
-          rejectedById: null,
-          rejectReason: null,
-        },
+      const po = await prisma.$transaction(async (tx) => {
+        const updated = await tx.purchaseOrder.update({
+          where: { id: req.params.id },
+          data: {
+            status: "BELUM_APPROVE",
+            rejectedAt: null,
+            rejectedById: null,
+            rejectReason: null,
+          },
+        });
+
+        for (const item of existing.items || []) {
+          if (!item.materialRequestId) continue;
+          const mrItem = await tx.materialRequestItem.findUnique({
+            where: { id: item.materialRequestId },
+            select: { id: true, orderedVolume: true },
+          });
+          if (!mrItem) continue;
+          await tx.materialRequestItem.update({
+            where: { id: mrItem.id },
+            data: { orderedVolume: Number(mrItem.orderedVolume || 0) + Number(item.qty || 0) },
+          });
+        }
+
+        return updated;
       });
       res.json({ message: "Penolakan PO dibatalkan.", po });
     } catch (error) {
@@ -1298,18 +1350,20 @@ router.put("/po/:id", verifyToken, async (req, res) => {
           .filter(Boolean),
       );
 
-      for (const oldItem of oldPO.items) {
-        if (!oldItem.materialRequestId || !incomingMrIds.has(oldItem.materialRequestId)) continue;
-        const mrItem = await tx.materialRequestItem.findUnique({
-          where: { id: oldItem.materialRequestId },
-        });
-        if (!mrItem) continue;
+      if (oldPO.status !== "REJECTED") {
+        for (const oldItem of oldPO.items) {
+          if (!oldItem.materialRequestId || !incomingMrIds.has(oldItem.materialRequestId)) continue;
+          const mrItem = await tx.materialRequestItem.findUnique({
+            where: { id: oldItem.materialRequestId },
+          });
+          if (!mrItem) continue;
 
-        const rolledBack = (mrItem.orderedVolume || 0) - Number(oldItem.qty);
-        await tx.materialRequestItem.update({
-          where: { id: oldItem.materialRequestId },
-          data: { orderedVolume: rolledBack < 0 ? 0 : rolledBack },
-        });
+          const rolledBack = (mrItem.orderedVolume || 0) - Number(oldItem.qty);
+          await tx.materialRequestItem.update({
+            where: { id: oldItem.materialRequestId },
+            data: { orderedVolume: rolledBack < 0 ? 0 : rolledBack },
+          });
+        }
       }
 
       for (const item of normalizedItems) {

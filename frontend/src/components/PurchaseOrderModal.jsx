@@ -25,6 +25,7 @@ const normalizeMrId = (v) => {
 const fmtRp = (n) => "Rp " + Number(n || 0).toLocaleString("id-ID", { maximumFractionDigits: 0 });
 
 const createEmptyManualItem = () => ({
+  isManualRow: true,
   materialRequestId: null,
   description: '',
   description2: '',
@@ -144,11 +145,12 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
             sisaVal = Math.max(0, (mr.estimatedVolume || 0) - otherOrdered);
           }
           return {
+            isManualRow: !item.materialRequestId && editingPo.kategoriPO !== 'HABIS_PAKAI',
             materialRequestId: item.materialRequestId,
             description: item.description,
             description2: item.description2 || '',
             estVol: mr ? fmtVol(estVol) : '-',
-            rapUnit: mr ? (mr.unit || '') : (item.unit || ''),
+            rapUnit: mr ? (mr.unit || '') : '-',
             sisa: mr ? `${fmtVol(sisaVal)} ${mr.unit || item.unit || ''}` : '-',
             qty: normalizeQty2(item.qty),
             unit: item.unit || '',
@@ -263,10 +265,11 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
   const handleMappingChange = async (index, suppItemId) => {
     const selectedItem = supplierItems.find(i => i.id === suppItemId);
     const newItems = [...items];
+    const rowIsManual = Boolean(newItems[index]?.isManualRow || isManualMode);
     newItems[index].supplierItemId = suppItemId;
 
     if (selectedItem) {
-      if (isManualMode) {
+      if (rowIsManual) {
         newItems[index].description = selectedItem.itemName || '';
       }
       newItems[index].unit = selectedItem.unit || newItems[index].unit || '';
@@ -274,7 +277,7 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
       newItems[index].description2 = selectedItem.variantName || '';
       newItems[index].kategoriItem = selectedItem.kategori || '';
 
-      if (!isManualMode) {
+      if (!rowIsManual) {
         try {
           await poService.saveAhspMapping({
             itemName: newItems[index].description,
@@ -285,7 +288,7 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
           console.error('Mapping save failed', err);
         }
       }
-    } else if (isManualMode) {
+    } else if (rowIsManual) {
       newItems[index].description = '';
       newItems[index].unit = '';
       newItems[index].unitPrice = 0;
@@ -329,12 +332,12 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
       toast.error('Pilih Supplier/Toko terlebih dahulu!');
       return;
     }
-    if (isManualMode && !editingPo && calculatedItems.some((item) => !item.supplierItemId)) {
-      toast.error('Setiap baris PO Manual wajib memilih item dari Supplier!');
+    if (!editingPo && calculatedItems.some((item) => (item.isManualRow || isManualMode) && !item.supplierItemId)) {
+      toast.error('Setiap baris item manual wajib memilih item dari Supplier!');
       return;
     }
-    if (isManualMode && calculatedItems.some((item) => !String(item.description || '').trim())) {
-      toast.error('Deskripsi barang PO Manual tidak boleh kosong!');
+    if (calculatedItems.some((item) => (item.isManualRow || isManualMode) && !String(item.description || '').trim())) {
+      toast.error('Deskripsi barang item manual tidak boleh kosong!');
       return;
     }
 
@@ -549,8 +552,12 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                         setShowSupplierDropdown(true);
                         if (selectedSupplier && e.target.value !== selectedSupplier.name) {
                           setFormData(prev => ({ ...prev, supplierId: '' }));
-                          if (isManualMode && !editingPo) {
-                            setItems([createEmptyManualItem()]);
+                          if (!editingPo) {
+                            if (isManualMode) {
+                              setItems([createEmptyManualItem()]);
+                            } else {
+                              setItems(prev => prev.map(it => it.isManualRow ? createEmptyManualItem() : { ...it, supplierItemId: '' }));
+                            }
                           }
                         }
                       }}
@@ -574,8 +581,12 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                               type="button"
                               onClick={() => {
                                 setFormData(prev => ({ ...prev, supplierId: s.id }));
-                                if (isManualMode && !editingPo && s.id !== formData.supplierId) {
-                                  setItems([createEmptyManualItem()]);
+                                if (!editingPo && s.id !== formData.supplierId) {
+                                  if (isManualMode) {
+                                    setItems([createEmptyManualItem()]);
+                                  } else {
+                                    setItems(prev => prev.map(it => it.isManualRow ? createEmptyManualItem() : { ...it, supplierItemId: '' }));
+                                  }
                                 }
                                 setSupplierQuery('');
                                 setShowSupplierDropdown(false);
@@ -658,7 +669,7 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                     ? 'Daftar Barang Manual (Wajib Pilih dari Item Supplier):'
                     : 'Daftar Barang Terpilih:'}
                 </span>
-                {isManualMode && (
+                {kategoriPO !== 'HABIS_PAKAI' && (
                   <button
                     type="button"
                     onClick={handleAddManualRow}
@@ -676,9 +687,9 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                       border: `1px solid ${formData.supplierId ? 'rgba(56, 189, 248, 0.4)' : '#333'}`,
                       cursor: formData.supplierId ? 'pointer' : 'not-allowed',
                     }}
-                    title={formData.supplierId ? 'Tambah baris item dari supplier' : 'Pilih supplier terlebih dahulu'}
+                    title={formData.supplierId ? 'Tambah item manual di luar RAP dari katalog supplier' : 'Pilih supplier terlebih dahulu'}
                   >
-                    <Plus size={14} /> Tambah Item
+                    <Plus size={14} /> Tambah Item Manual
                   </button>
                 )}
               </div>
@@ -706,9 +717,12 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                       calculatedItems.map((item, index) => (
                         <tr key={index}>
                           <td>
-                            {isManualMode ? (
+                            {(item.isManualRow || isManualMode) ? (
                               item.description ? (
-                                <span>{item.description}</span>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                  <span>{item.description}</span>
+                                  <span style={{ fontSize: '10px', color: '#38bdf8', fontWeight: 600 }}>Non-RAP (Manual)</span>
+                                </div>
                               ) : (
                                 <span style={{ color: '#888', fontStyle: 'italic', fontSize: '12px' }}>
                                   {formData.supplierId ? 'Pilih item di kolom Mapping...' : 'Pilih supplier terlebih dahulu'}
