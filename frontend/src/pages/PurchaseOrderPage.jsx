@@ -649,8 +649,8 @@ const PurchaseOrderPage = () => {
                                                   // Hitung total dari seluruh split item
                                                   const rapTargetVol = Number(firstItem.rapVolume ?? firstItem.estimatedVolume ?? 0);
                                                   const totalEstVol = rapTargetVol > 0 ? rapTargetVol : matItems.reduce((sum, curr) => sum + (curr.estimatedVolume || 0), 0);
-                                                  const totalOrdered = matItems.reduce((sum, curr) => sum + (curr.orderedVolume || 0), 0);
-                                                  const totalReceivedVol = matItems.reduce((sum, curr) => sum + (curr.receivedVolume || 0), 0);
+                                                  const totalOrdered = matItems.reduce((sum, curr) => sum + (curr.poStatus === 'REJECTED' ? 0 : (curr.orderedVolume || 0)), 0);
+                                                  const totalReceivedVol = matItems.reduce((sum, curr) => sum + (curr.poStatus === 'REJECTED' ? 0 : (curr.receivedVolume || 0)), 0);
                                                   const pct = totalEstVol > 0 ? Math.min((totalOrdered / totalEstVol) * 100, 100) : 0;
                                                   const fulfilled = isMaterialFulfilled(matItems);
 
@@ -670,7 +670,8 @@ const PurchaseOrderPage = () => {
                                                   let statusClass = styles.statusNone;
 
                                                   const allPOs = poItemsOnly.map(poI => pos.find(p => p.poNumber === poI.poNumber)).filter(Boolean);
-                                                  const hasUnapprovedPO = allPOs.length > 0 && allPOs.some(po => !(po.status === 'APPROVED' || po.status === 'approve' || po.status === 'Approved'));
+                                                  const activePOs = allPOs.filter(po => po.status !== 'REJECTED');
+                                                  const hasUnapprovedPO = activePOs.length > 0 && activePOs.some(po => !(po.status === 'APPROVED' || po.status === 'approve' || po.status === 'Approved'));
 
                                                   if (isCompleted) {
                                                     statusLabel = 'COMPLETED';
@@ -857,7 +858,19 @@ const PurchaseOrderPage = () => {
                                                                               </span>
                                                                             ) : '-'}
                                                                           </td>
-                                                                          <td className={styles.cellMono} style={{ padding: '6px', fontSize: '12px', textAlign: 'right', color: '#eab308' }}>{fmtVol(poI.orderedVolume)} {poI.unit}</td>
+                                                                          <td
+                                                                            className={styles.cellMono}
+                                                                            style={{
+                                                                              padding: '6px',
+                                                                              fontSize: '12px',
+                                                                              textAlign: 'right',
+                                                                              color: fullPo?.status === 'REJECTED' ? '#ef4444' : '#eab308',
+                                                                              textDecoration: fullPo?.status === 'REJECTED' ? 'line-through' : 'none',
+                                                                            }}
+                                                                            title={fullPo?.status === 'REJECTED' ? 'PO ditolak (tidak dihitung ke progres)' : ''}
+                                                                          >
+                                                                            {fmtVol(poI.poQty ?? poI.orderedVolume)} {poI.unit}
+                                                                          </td>
                                                                           <td className={styles.cellMono} style={{ padding: '6px', fontSize: '12px', textAlign: 'right', color: (poI.receivedVolume || 0) > 0 ? ((poI.receivedVolume || 0) >= (poI.orderedVolume || 0) ? '#22c55e' : '#38bdf8') : '#555' }}>{fmtVol(poI.receivedVolume || 0)} {poI.unit}</td>
                                                                           <td style={{ padding: '6px', fontSize: '11px', color: '#ef4444', maxWidth: '120px' }}>
                                                                             {(() => {
