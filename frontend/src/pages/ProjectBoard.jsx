@@ -21,9 +21,9 @@ import {
 import CreateProjectModal from '../components/CreateProjectModal';
 import { useProjects } from '../hooks/useProjects';
 import { useAuth } from '../hooks/useAuth';
+import { useAccess } from '../contexts/AccessContext';
 import { projectService } from '../services/projectService';
 import { fileUrl } from '../services/api';
-import { useAccess } from '../contexts/AccessContext';
 import toast from 'react-hot-toast';
 
 const RAB_LIMIT_200M = 200_000_000;
@@ -53,8 +53,10 @@ function formatRabNominal(value) {
 }
 
 const ProjectBoard = ({ onProjectClick }) => {
+  const { can, role } = useAccess();
+  // Tombol buat proyek mengikuti Pengaturan > Akses (Project: Kelola).
+  const canManageProject = can('project', 'MANAGE');
   const { projects, loading, error, refresh: loadProjects } = useProjects();
-  const { role } = useAccess();
   const { user } = useAuth();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -437,14 +439,16 @@ const ProjectBoard = ({ onProjectClick }) => {
             </button>
           </div>
 
-          {/* Create Project Button */}
-          <button
-            className={styles.createNewBtn}
-            onClick={() => setIsModalOpen(true)}
-            type="button"
-          >
-            <Plus size={16} /> BUAT PROYEK BARU
-          </button>
+          {/* Create Project Button — hanya role dengan akses Kelola Project */}
+          {canManageProject && (
+            <button
+              className={styles.createNewBtn}
+              onClick={() => setIsModalOpen(true)}
+              type="button"
+            >
+              <Plus size={16} /> BUAT PROYEK BARU
+            </button>
+          )}
         </div>
 
         {/* Search Bar di bawah filter */}

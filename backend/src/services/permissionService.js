@@ -3,7 +3,7 @@
 const ROLE_ORDER = ['OWNER', 'ADMIN', 'FINANCE', 'PURCHASING', 'PERENCANA', 'PELAKSANA'];
 
 const MODULES = [
-  { key: 'project', label: 'Project', hint: 'Data dasar dan identitas proyek' },
+  { key: 'project', label: 'Project', hint: 'Data dasar proyek. Kelola = boleh membuat, mengubah, dan menghapus proyek' },
   { key: 'project_board', label: 'Project Board', hint: 'Daftar, ringkasan, dan navigasi proyek' },
   { key: 'task_board', label: 'Papan Tugas', hint: 'Task, penugasan, dan progres pekerjaan' },
   { key: 'survey', label: 'Survey', hint: 'Survey lapangan dan hasil 3D' },
