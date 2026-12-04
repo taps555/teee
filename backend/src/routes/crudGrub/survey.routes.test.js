@@ -155,7 +155,77 @@ test('streamSurveyPdf renders LS, UNIT | LS, and LUASAN + LS without vertical di
       // ignore non-deflate stream
     }
   }
-  assert.equal(inflated.includes('370 206 m'), false);
-  assert.equal(inflated.includes('390 206 m'), false);
-  assert.equal(inflated.includes('410 206 m'), false);
+  const headerRectMatch = inflated.match(/30 (\d+(?:\.\d+)?) 535\.28 16 re/);
+  assert.ok(headerRectMatch, 'Expected table header rectangle');
+  const rowTopY = Number(headerRectMatch[1]) + 29;
+  assert.equal(inflated.includes(`350 ${rowTopY} m`), true);
+  assert.equal(inflated.includes(`370 ${rowTopY} m`), false);
+  assert.equal(inflated.includes(`390 ${rowTopY} m`), false);
+  assert.equal(inflated.includes(`410 ${rowTopY} m`), false);
+});
+
+test('streamSurveyPdf advances meta info rows cleanly without overlap on multiline notes', async () => {
+  const chunks = [];
+  const stream = new PassThrough();
+  stream.on('data', (chunk) => chunks.push(chunk));
+
+  const done = new Promise((resolve) => stream.on('end', resolve));
+  streamSurveyPdf(
+    {
+      surveyDate: new Date('2026-12-02'),
+      surveyorName: 'Salsabilla Firyal',
+      notes: [
+        '1. Pek. Instalasi CCTV dan VDR+HDD (Jasa)',
+        '2. Pek. Pintu Kamar Tidur dan Kamar Mandi',
+        '3. Pek. Pintu Solid Utama',
+        '4. Pek. Cover PLN',
+        '5. Pek. Instalasi Lampu Taman depan dan belakang (icl. Material)',
+        '6. Pek. Pembuatan Sign House (icl. Material)',
+        '7. Pek. Perapian kabel',
+        '8. Pek. Pembuatan Taman depan dan belakang',
+      ].join('\n'),
+      project: { name: 'Crystal Golf MP15 - 3A', location: 'Crystal Golf MP15- 3A' },
+      areas: [],
+    },
+    stream,
+  );
+  await done;
+
+  const pdfBuffer = Buffer.concat(chunks);
+  const raw = pdfBuffer.toString('latin1');
+  const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  let inflated = '';
+  let match;
+  while ((match = streamRegex.exec(raw)) !== null) {
+    try {
+      inflated += zlib.inflateSync(Buffer.from(match[1], 'latin1')).toString('utf8');
+    } catch {
+      // ignore non-deflate stream
+    }
+  }
+
+  // Extract baseline Y positions (bottom-up PDF coordinates) for label column (x = 30)
+  const labelYs = [];
+  const labelTmRegex = /1 0 0 1 30 (\d+(?:\.\d+)?) Tm/g;
+  while ((match = labelTmRegex.exec(inflated)) !== null) {
+    labelYs.push(Number(match[1]));
+  }
+  assert.equal(labelYs.length, 5);
+  for (let i = 1; i < labelYs.length; i++) {
+    assert.ok(labelYs[i - 1] - labelYs[i] >= 12, `Expected meta row ${i} not to overlap previous row`);
+  }
+  // JENIS PROYEK (index 1) has 8 lines (~81pt height), so LOKASI PROYEK (index 2) must drop > 75pt
+  assert.ok(labelYs[1] - labelYs[2] > 75, `Expected JENIS PROYEK gap > 75pt, got ${labelYs[1] - labelYs[2]}`);
+
+  // Banner judul langsung di atas (y = 30, tanpa ruang logo kosong)
+  assert.ok(inflated.includes('30 30 535.28 22 re'), 'Expected title banner right at PAGE_MARGIN (y=30)');
+
+  // Table header pink box (30 <y> 535.28 16 re) must start below SURVEYOR baseline
+  const headerRectMatch = inflated.match(/30 (\d+(?:\.\d+)?) 535\.28 16 re/);
+  assert.ok(headerRectMatch, 'Expected table header rectangle');
+  const tableHeaderTopBottomUp = 841.89 - Number(headerRectMatch[1]);
+  assert.ok(
+    labelYs[4] - tableHeaderTopBottomUp >= 5,
+    `Expected SURVEYOR baseline (${labelYs[4]}) above table header (${tableHeaderTopBottomUp})`,
+  );
 });
