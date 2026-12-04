@@ -472,9 +472,9 @@ function SurveyModal({ isOpen, onClose, projectId, onSuccess, initialData }) {
             </div>
 
             <div className={styles.formGroup}>
-              <label>Catatan Umum (Opsional)</label>
+              <label>Jenis Pekerjaan / Proyek (Opsional)</label>
               <textarea
-                placeholder="Catatan tambahan mengenai kondisi umum..."
+                placeholder="Contoh: 1. Pek. Instalasi..., 2. Pek. Arsitektur..."
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />
@@ -837,7 +837,7 @@ const DataSurvey = ({ initialProjectId = null }) => {
                 <th>TANGGAL SURVEY</th>
                 <th>SURVEYOR</th>
                 <th>AREA</th>
-                <th>CATATAN</th>
+                <th>JENIS PROYEK</th>
                 <th>AKSI</th>
               </tr>
             </thead>
