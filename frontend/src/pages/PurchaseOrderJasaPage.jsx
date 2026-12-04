@@ -115,6 +115,7 @@ const PurchaseOrderJasaPage = () => {
 
   const [rapItems, setRapItems] = useState([]);
   const [loadingRap, setLoadingRap] = useState(false);
+  const [rabFinanceLocked, setRabFinanceLocked] = useState(true);
 
   const [expandedGroups, setExpandedGroups] = useState({});
   const [expandedJobs, setExpandedJobs] = useState({});
@@ -170,14 +171,17 @@ const PurchaseOrderJasaPage = () => {
   const fetchRapPlan = useCallback(async () => {
     if (!projectId) {
       setRapItems([]);
+      setRabFinanceLocked(true);
       return;
     }
     setLoadingRap(true);
     try {
       const data = await poService.getPOJasaRapPlan(projectId);
+      setRabFinanceLocked(data?.locked !== false);
       setRapItems(Array.isArray(data?.items) ? data.items : []);
     } catch (error) {
       toast.error('Gagal memuat RAP plan untuk PO Jasa');
+      setRabFinanceLocked(true);
       setRapItems([]);
     } finally {
       setLoadingRap(false);
@@ -693,8 +697,12 @@ const PurchaseOrderJasaPage = () => {
             ) : filteredRapRows.length === 0 ? (
               <div className={styles.emptyState}>
                 <Package size={48} className={styles.emptyIcon} />
-                <h3>Belum Ada Data RAP Jasa</h3>
-                <p>Pastikan item kategori UPAH/JASA di RAP sudah terisi.</p>
+                <h3>{rabFinanceLocked ? 'Belum Ada Data RAP Jasa' : 'RAB Belum Dikirim ke Finance'}</h3>
+                <p>
+                  {rabFinanceLocked
+                    ? 'Pastikan item PO Jasa / kategori UPAH di RAB sudah terisi dan dikirim ke Finance.'
+                    : 'Status RAB masih DRAFT. Kirim RAB ke Finance terlebih dahulu agar item PO Jasa muncul di sini.'}
+                </p>
               </div>
             ) : (
               <div className={styles.tableSection}>

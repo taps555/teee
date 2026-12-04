@@ -527,9 +527,12 @@ model RabItem {
 
   bvItem BvItem?
 
-  components    RabItemComponent[]
-  dailyProgress DailyProgress[]
-  poItems       PurchaseOrderItem[]
+  components           RabItemComponent[]
+  dailyProgress        DailyProgress[]
+  poItems              PurchaseOrderItem[]
+  materialRequestItems MaterialRequestItem[]
+
+  manualPoTarget ManualPoTarget?
 
   // 👇 TAMBAHKAN 3 BARIS INI UNTUK RELASI INDUK-ANAK DI RAB ITEM 👇
   parentId String?
@@ -1152,6 +1155,11 @@ enum KategoriPO {
   JASA
 }
 
+enum ManualPoTarget {
+  MATERIAL
+  JASA
+}
+
 /// Permintaan pembelian habis pakai dari Item Tracking (lapangan).
 /// Dipakai saat PO induk sudah COMPLETED tapi lapangan masih butuh barang.
 model PermintaanHabisPakai {
@@ -1233,6 +1241,8 @@ model MaterialRequestItem {
   id       String          @id @default(cuid())
   headerId String
   header   MaterialRequest @relation(fields: [headerId], references: [id], onDelete: Cascade)
+  rabItemId String?
+  rabItem   RabItem?       @relation(fields: [rabItemId], references: [id], onDelete: SetNull)
 
   // -- DATA DASAR --
   itemName   String
@@ -1261,6 +1271,8 @@ model MaterialRequestItem {
   catatanFinance       String?                @db.Text
   poItems              PurchaseOrderItem[]
   permintaanHabisPakai PermintaanHabisPakai[]
+
+  @@index([rabItemId])
 
   // (Kolom lapangan sudah berhasil dihilangkan dari sini)
 }

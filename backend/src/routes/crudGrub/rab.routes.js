@@ -13,6 +13,14 @@ const { assertProjectEditable } = require("../../services/bvRabApprovalService")
 const { resolveOhBreakdown, calculateRabOh, normalizeOhDefinitions, alignOhComponents, DEFAULT_OH_DEFINITIONS } = require("../../services/rabOhService");
 const { findMasterMatch, propagatePriceToActiveRab } = require("../../services/priceItemPropagationService");
 const { normalizeRabOrderScopes } = require("../../services/rabOrderService");
+const {
+  MANUAL_PO_TARGETS,
+  normalizeManualPoTarget,
+  assertProjectRabUnlockedForEdit,
+  findActivePoLocksForRabItems,
+  assertRabItemsNotLockedByActivePo,
+  buildFinanceSyncItems,
+} = require("../../services/rabManualPoService");
 
 const redactSellingResponse = (req, res, next) => {
   if (req.user?.role === "OWNER" || req.user?.role === "ADMIN") return next();
@@ -57,6 +65,7 @@ async function assertRabItemsEditable(items, requestedIds) {
     error.statusCode = 400;
     throw error;
   }
+  await assertProjectRabUnlockedForEdit(prisma, projectIds[0]);
   await assertProjectEditable(prisma, projectIds[0]);
   return projectIds[0];
 }
@@ -107,12 +116,23 @@ router.get("/projects/:projectId/rab-items", async (req, res) => {
       },
       orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     });
-    res.json(items.map((item) => ({
-      ...item,
-      ohDefinitions,
-      componentCount: item._count?.components || 0,
-      _count: undefined,
-    })));
+    const activePoLocks = await findActivePoLocksForRabItems(
+      prisma,
+      projectId,
+      items.map((item) => item.id),
+    );
+    res.json(items.map((item) => {
+      const lock = activePoLocks.get(item.id) || null;
+      return {
+        ...item,
+        ohDefinitions,
+        componentCount: item._count?.components || 0,
+        hasActivePo: Boolean(lock),
+        activePoNumbers: lock?.poNumbers || [],
+        activeSpkNumbers: lock?.spkNumbers || [],
+        _count: undefined,
+      };
+    }));
   } catch (error) {
     console.error("Error List RabItem:", error);
     res.status(500).json({ error: "Terjadi kesalahan pada server." });
@@ -187,6 +207,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
       isByOwner,
       isStip,
       grade,
+      manualPoTarget,
     } = req.body;
 
     const existing = await prisma.rabItem.findUnique({
@@ -196,8 +217,31 @@ router.put("/rab-items/:id", async (req, res, next) => {
     if (!existing)
       return res.status(404).json({ error: "Item RAB tidak ditemukan." });
 
+    // RAB yang sudah dikirim ke Finance (LOCKED) harus Batal Kirim dulu sebelum diedit.
+    await assertProjectRabUnlockedForEdit(prisma, existing.projectId);
     // Approval state is authoritative for every RAB edit.
     await assertProjectEditable(prisma, existing.projectId);
+
+    const parsedManualPoTarget =
+      manualPoTarget !== undefined ? normalizeManualPoTarget(manualPoTarget) : undefined;
+    const nextIsByOwner = isByOwner !== undefined ? Boolean(isByOwner) : Boolean(existing.isByOwner);
+    const nextIsStip = isStip !== undefined ? Boolean(isStip) : Boolean(existing.isStip);
+    const isManualPriceWrite =
+      !Array.isArray(components) &&
+      !nextIsByOwner &&
+      !nextIsStip &&
+      rapUnitPrice !== undefined &&
+      rapUnitPrice !== null;
+    const isRapOrTargetMutation =
+      Array.isArray(components) ||
+      rapUnitPrice !== undefined ||
+      parsedManualPoTarget !== undefined ||
+      isByOwner !== undefined ||
+      isStip !== undefined;
+
+    if (isRapOrTargetMutation) {
+      await assertRabItemsNotLockedByActivePo(prisma, existing.projectId, existing);
+    }
 
     // Master kolom OH milik project: definisi ikut permintaan, lalu nilai item
     // diselaraskan agar seluruh grup memakai kolom identik.
@@ -261,6 +305,29 @@ router.put("/rab-items/:id", async (req, res, next) => {
     const vol = Number(existing.volume); // Volume mutlak dari BV
     let rapSatuan = Number(existing.rapUnitPrice);
     let componentUpdate;
+
+    let nextManualPoTarget = existing.manualPoTarget ?? null;
+    let nextSourceJobTypeId = existing.sourceJobTypeId;
+    if (nextIsByOwner || nextIsStip) {
+      nextManualPoTarget = null;
+    } else if (Array.isArray(components)) {
+      nextManualPoTarget = null;
+    } else if (isManualPriceWrite) {
+      if (!parsedManualPoTarget) {
+        return res.status(400).json({
+          error: "Pilih target PO (PO Material atau PO Jasa) sebelum menyimpan harga input manual.",
+        });
+      }
+      nextManualPoTarget = parsedManualPoTarget;
+      nextSourceJobTypeId = null;
+    } else if (parsedManualPoTarget !== undefined) {
+      if ((existing.components || []).length > 0) {
+        return res.status(400).json({
+          error: "Item ber-komponen tidak menggunakan target PO manual.",
+        });
+      }
+      nextManualPoTarget = parsedManualPoTarget;
+    }
 
     // 1. TENTUKAN HARGA SATUAN RAP (MODAL)
     if (Array.isArray(components)) {
@@ -410,6 +477,8 @@ router.put("/rab-items/:id", async (req, res, next) => {
           ohComponents: oh.ohComponents,
           rabUnitPrice: rabSatuan,
           rabTotalPrice: rabTotal,
+          manualPoTarget: nextManualPoTarget,
+          sourceJobTypeId: nextSourceJobTypeId,
           ...(grade !== undefined ? { grade: grade || null } : {}),
           ...(componentUpdate ? { components: componentUpdate } : {}),
           ...(groupId !== undefined ? { groupId: groupId || null } : {}),
@@ -467,6 +536,7 @@ router.delete("/rab-items/:id", verifyToken, async (req, res) => {
       include: { components: true, bvItem: { select: { id: true } } },
     });
     if (!fullItem) return res.status(404).json({ error: "Item RAB tidak ditemukan." });
+    await assertProjectRabUnlockedForEdit(prisma, fullItem.projectId);
     await assertProjectEditable(prisma, fullItem.projectId);
 
     const subtreeIds = await collectRabSubtreeIds(prisma, [req.params.id]);
@@ -475,6 +545,7 @@ router.delete("/rab-items/:id", verifyToken, async (req, res) => {
       include: { components: true, bvItem: { select: { id: true } } },
       orderBy: [{ order: "asc" }, { createdAt: "asc" }],
     });
+    await assertRabItemsNotLockedByActivePo(prisma, fullItem.projectId, allItems);
     const itemsWithBv = allItems.map((it) => ({
       ...it,
       linkedBvItemId: it.bvItem?.id || null,
@@ -530,7 +601,9 @@ router.put("/rab-items/:id/switch-job", verifyToken, authorizeRoles("OWNER", "AD
     if (!existing)
       return res.status(404).json({ error: "Item RAB tidak ditemukan." });
 
+    await assertProjectRabUnlockedForEdit(prisma, existing.projectId);
     await assertProjectEditable(prisma, existing.projectId);
+    await assertRabItemsNotLockedByActivePo(prisma, existing.projectId, existing);
 
     const calc = await calculateJobPrice(newJobTypeId);
     if (!calc)
@@ -655,6 +728,7 @@ router.put("/rab-items/:id/switch-job", verifyToken, authorizeRoles("OWNER", "AD
           rabUnitPrice: rabSatuan,
           rabTotalPrice: rabTotal,
           sourceJobTypeId: calc.jobType.id,
+          manualPoTarget: null,
           components: { deleteMany: {}, create: newComponents },
         },
         include: { components: true, workCategory: true, workSubCategory: true },
@@ -707,6 +781,7 @@ router.post(
         orderBy: [{ order: "asc" }, { createdAt: "asc" }],
       });
       await assertRabItemsEditable(allItems, subtreeIds);
+      await assertRabItemsNotLockedByActivePo(prisma, allItems[0]?.projectId, allItems);
 
       const itemsWithBv = allItems.map((it) => ({
         ...it,
@@ -744,23 +819,40 @@ router.post(
 
 router.put("/rab-items/bulk-price", async (req, res) => {
   try {
-    const { ids, rapUnitPrice, overheadPercent } = req.body;
+    const { ids, rapUnitPrice, overheadPercent, manualPoTarget } = req.body;
 
     if (!Array.isArray(ids) || ids.length === 0)
       return res
         .status(400)
         .json({ error: 'Field "ids" wajib diisi (array).' });
 
-    if (rapUnitPrice === undefined && overheadPercent === undefined)
+    const parsedManualPoTarget =
+      manualPoTarget !== undefined ? normalizeManualPoTarget(manualPoTarget) : undefined;
+
+    if (
+      rapUnitPrice === undefined &&
+      overheadPercent === undefined &&
+      parsedManualPoTarget === undefined
+    ) {
       return res.status(400).json({
-        error: "Isi minimal salah satu: rapUnitPrice atau overheadPercent.",
+        error: "Isi minimal salah satu: rapUnitPrice, overheadPercent, atau manualPoTarget.",
       });
+    }
+
+    if (rapUnitPrice !== undefined && rapUnitPrice !== null && !parsedManualPoTarget) {
+      return res.status(400).json({
+        error: "Pilih target PO (PO Material atau PO Jasa) saat mengubah harga manual massal.",
+      });
+    }
 
     const items = await prisma.rabItem.findMany({
       where: { id: { in: ids } },
       include: { components: true, workCategory: true, workSubCategory: true },
     });
-    await assertRabItemsEditable(items, ids);
+    const bulkProjectId = await assertRabItemsEditable(items, ids);
+    if (rapUnitPrice !== undefined || parsedManualPoTarget !== undefined) {
+      await assertRabItemsNotLockedByActivePo(prisma, bulkProjectId, items);
+    }
 
     const results = [];
     const skipped = [];
@@ -805,6 +897,17 @@ router.put("/rab-items/bulk-price", async (req, res) => {
       // Kalau harga di-override manual & item sebelumnya punya rincian AHSP,
       // hapus rincian biar gak nyangkut/gak sinkron
       const shouldClearComponents = hadComponents && rapUnitPrice !== undefined;
+      const isSpecialItem = Boolean(existing.isByOwner || existing.isStip);
+      let nextManualPoTarget = existing.manualPoTarget ?? null;
+      let nextSourceJobTypeId = existing.sourceJobTypeId;
+      if (isSpecialItem) {
+        nextManualPoTarget = null;
+      } else if (rapUnitPrice !== undefined && rapUnitPrice !== null) {
+        nextManualPoTarget = parsedManualPoTarget;
+        nextSourceJobTypeId = null;
+      } else if (parsedManualPoTarget !== undefined && !hadComponents) {
+        nextManualPoTarget = parsedManualPoTarget;
+      }
 
       const updated = await prisma.$transaction(async (tx) => {
         const saved = await tx.rabItem.update({
@@ -819,6 +922,8 @@ router.put("/rab-items/bulk-price", async (req, res) => {
             ohComponents: oh.ohComponents,
             rabUnitPrice: rabSatuan,
             rabTotalPrice: rabTotal,
+            manualPoTarget: nextManualPoTarget,
+            sourceJobTypeId: nextSourceJobTypeId,
             ...(shouldClearComponents ? { components: { deleteMany: {} } } : {}),
           },
           include: { components: true },
@@ -885,7 +990,8 @@ router.put("/rab-items/bulk-switch-job", verifyToken, authorizeRoles("OWNER", "A
         bvItem: { select: { id: true } },
       },
     });
-    await assertRabItemsEditable(items, ids);
+    const bulkSwitchProjectId = await assertRabItemsEditable(items, ids);
+    await assertRabItemsNotLockedByActivePo(prisma, bulkSwitchProjectId, items);
 
     const results = [];
     const skipped = [];
@@ -1001,6 +1107,7 @@ router.put("/rab-items/bulk-switch-job", verifyToken, authorizeRoles("OWNER", "A
             rabUnitPrice: rabSatuan,
             rabTotalPrice: rabTotal,
             sourceJobTypeId: calc.jobType.id,
+            manualPoTarget: null,
             components: {
               deleteMany: {},
               create: newComponents,
@@ -1046,6 +1153,7 @@ router.put(
       const { projectId } = req.params;
       const { name, newUnitPrice } = req.body;
 
+      await assertProjectRabUnlockedForEdit(prisma, projectId);
       await assertProjectEditable(prisma, projectId);
 
       if (!name || newUnitPrice === undefined) {
@@ -1062,6 +1170,7 @@ router.put(
         },
         include: { components: true },
       });
+      await assertRabItemsNotLockedByActivePo(prisma, projectId, items);
 
       const updatedItems = await prisma.$transaction(async (tx) => {
         const savedItems = [];
@@ -1107,7 +1216,9 @@ router.put(
       });
     } catch (error) {
       console.error("Error Bulk Update by Name:", error);
-      res.status(500).json({ error: "Terjadi kesalahan pada server." });
+      res
+        .status(error.statusCode || 500)
+        .json({ error: error.message || "Terjadi kesalahan pada server." });
     }
   },
 );
@@ -1178,91 +1289,8 @@ router.post(
     if (!project)
       return res.status(404).json({ error: "Proyek tidak ditemukan" });
 
-    const requestItemsData = [];
-
-    project.rabItems.forEach((rabItem) => {
-      // FIX: dulu baris ini `return` saat komponen kosong, sehingga Material Request
-      // selalu KOSONG untuk item yang di-link dari BV (BV item tidak punya components).
-      // Sekarang item tanpa komponen tetap dikirim sebagai 1 baris material.
-      const isHeaderBv =
-        rabItem.isHeaderOnly ||
-        (Array.isArray(rabItem.children) && rabItem.children.length > 0);
-      const itemsBefore = requestItemsData.length;
-
-      // --- GROUP ---
-      const groupName = rabItem.group ? buildPath(rabItem.group) : "Lainnya";
-
-      // --- JOB ---
-      const jobName = rabItem.parent ? buildPath(rabItem.parent) : rabItem.name;
-
-      const jobDiscipline = project.discipline;
-      const jobVolume = Number(rabItem.volume);
-
-      // --- TIME SCHEDULE CALCULATION ---
-      // TimeSchedule menyimpan tanggal aktual, bukan nomor minggu.
-      const startDate = rabItem.timeSchedule?.startDate
-        ? new Date(rabItem.timeSchedule.startDate)
-        : null;
-      const endDate = rabItem.timeSchedule?.endDate
-        ? new Date(rabItem.timeSchedule.endDate)
-        : null;
-      let scheduleStr = null;
-
-      if (
-        startDate &&
-        endDate &&
-        !Number.isNaN(startDate.getTime()) &&
-        !Number.isNaN(endDate.getTime())
-      ) {
-        scheduleStr =
-          startDate.getTime() === endDate.getTime()
-            ? formatDate(startDate)
-            : `${formatDate(startDate)} - ${formatDate(endDate)}`;
-      }
-
-      rabItem.components.forEach((comp) => {
-        if (comp.section === "UPAH") return;
-
-        const itemVolume = Number(
-          (Number(comp.coefficient) * jobVolume).toFixed(4),
-        );
-        const pricePerUnit = Number(comp.unitPrice);
-        const itemTotal = itemVolume * pricePerUnit;
-
-        requestItemsData.push({
-          itemName: comp.name,
-          unit: comp.unit,
-          discipline: jobDiscipline,
-          groupName,
-          jobName,
-          volumePekerjaan: jobVolume,
-          estimatedVolume: itemVolume,
-          pricePerUnit: pricePerUnit,
-          totalPrice: itemTotal,
-          scheduleRange: scheduleStr, // <-- Akan terisi format "DD/MM/YYYY - DD/MM/YYYY"
-          catatanPerencana: req.body.catatan || null,
-        });
-      });
-
-      // FIX lanjutan: kalau komponen kosong / semuanya bertipe UPAH, tetap kirim
-      // 1 baris material memakai item RAB itu sendiri, supaya item tidak hilang.
-      if (!isHeaderBv && requestItemsData.length === itemsBefore) {
-        const volPolos = Number(rabItem.volume);
-        const hargaPolos = Number(rabItem.rabUnitPrice);
-        requestItemsData.push({
-          itemName: rabItem.name,
-          unit: rabItem.paymentUnit || "-",
-          discipline: jobDiscipline,
-          groupName,
-          jobName,
-          volumePekerjaan: volPolos,
-          estimatedVolume: volPolos,
-          pricePerUnit: hargaPolos,
-          totalPrice: volPolos * hargaPolos,
-          scheduleRange: scheduleStr,
-          catatanPerencana: req.body.catatan || null,
-        });
-      }
+    const requestItemsData = buildFinanceSyncItems(project, {
+      catatan: req.body?.catatan || null,
     });
 
     const normalizeSyncKey = (value) =>
@@ -1271,18 +1299,21 @@ router.post(
         .replace(/\s+/g, " ")
         .trim();
 
-    const makeSyncBaseKey = (item) => {
-      const price = Number(item.pricePerUnit || 0);
-      return [
-        normalizeSyncKey(item.itemName),
-        normalizeSyncKey(item.unit),
-        normalizeSyncKey(item.discipline),
-        normalizeSyncKey(item.groupName),
-        normalizeSyncKey(item.jobName),
-        normalizeSyncKey(item.scheduleRange),
-        price.toFixed(6),
-      ].join("||");
-    };
+    const makeRabSyncBaseKey = (item) => [
+      item.rabItemId || "",
+      normalizeSyncKey(item.itemName),
+      normalizeSyncKey(item.unit),
+      normalizeSyncKey(item.groupName),
+      normalizeSyncKey(item.jobName),
+    ].join("||");
+
+    const makeLegacySyncBaseKey = (item) => [
+      normalizeSyncKey(item.itemName),
+      normalizeSyncKey(item.unit),
+      normalizeSyncKey(item.discipline),
+      normalizeSyncKey(item.groupName),
+      normalizeSyncKey(item.jobName),
+    ].join("||");
 
     await prisma.$transaction(async (tx) => {
       const headers = await tx.materialRequest.findMany({
@@ -1315,29 +1346,52 @@ router.post(
         ? activeHeader.items
         : [];
 
-      const existingCounts = new Map();
-      const existingByKey = new Map();
+      const rabExistingCounts = new Map();
+      const existingByRabKey = new Map();
+      const legacyExistingCounts = new Map();
+      const existingByLegacyKey = new Map();
+
       for (const row of existingItems) {
-        const base = makeSyncBaseKey(row);
-        const seq = (existingCounts.get(base) || 0) + 1;
-        existingCounts.set(base, seq);
-        const syncKey = `${base}__${seq}`;
-        if (!existingByKey.has(syncKey)) {
-          existingByKey.set(syncKey, row);
+        if (row.rabItemId) {
+          const rabBase = makeRabSyncBaseKey(row);
+          const rabSeq = (rabExistingCounts.get(rabBase) || 0) + 1;
+          rabExistingCounts.set(rabBase, rabSeq);
+          const rabKey = `${rabBase}__${rabSeq}`;
+          if (!existingByRabKey.has(rabKey)) {
+            existingByRabKey.set(rabKey, row);
+          }
+        } else {
+          const legacyBase = makeLegacySyncBaseKey(row);
+          const legacySeq = (legacyExistingCounts.get(legacyBase) || 0) + 1;
+          legacyExistingCounts.set(legacyBase, legacySeq);
+          const legacyKey = `${legacyBase}__${legacySeq}`;
+          if (!existingByLegacyKey.has(legacyKey)) {
+            existingByLegacyKey.set(legacyKey, row);
+          }
         }
       }
 
-      const generatedCounts = new Map();
+      const consumedIds = new Set();
+      const generatedRabCounts = new Map();
+      const generatedLegacyCounts = new Map();
+
       for (const row of requestItemsData) {
-        const base = makeSyncBaseKey(row);
-        const seq = (generatedCounts.get(base) || 0) + 1;
-        generatedCounts.set(base, seq);
-        const syncKey = `${base}__${seq}`;
+        const rabBase = makeRabSyncBaseKey(row);
+        const rabSeq = (generatedRabCounts.get(rabBase) || 0) + 1;
+        generatedRabCounts.set(rabBase, rabSeq);
+        const rabKey = `${rabBase}__${rabSeq}`;
+
+        const legacyBase = makeLegacySyncBaseKey(row);
+        const legacySeq = (generatedLegacyCounts.get(legacyBase) || 0) + 1;
+        generatedLegacyCounts.set(legacyBase, legacySeq);
+        const legacyKey = `${legacyBase}__${legacySeq}`;
 
         const payload = {
+          rabItemId: row.rabItemId || null,
           itemName: row.itemName,
           unit: row.unit,
           discipline: row.discipline,
+          category: row.category || "MATERIAL",
           groupName: row.groupName,
           jobName: row.jobName,
           volumePekerjaan: row.volumePekerjaan,
@@ -1348,13 +1402,21 @@ router.post(
           catatanPerencana: row.catatanPerencana,
         };
 
-        const existing = existingByKey.get(syncKey);
+        let existing = existingByRabKey.get(rabKey);
+        if (existing && consumedIds.has(existing.id)) existing = null;
+        if (!existing) {
+          const legacyMatch = existingByLegacyKey.get(legacyKey);
+          if (legacyMatch && !consumedIds.has(legacyMatch.id)) {
+            existing = legacyMatch;
+          }
+        }
+
         if (existing) {
+          consumedIds.add(existing.id);
           await tx.materialRequestItem.update({
             where: { id: existing.id },
             data: payload,
           });
-          existingByKey.delete(syncKey);
         } else {
           await tx.materialRequestItem.create({
             data: {
@@ -1365,11 +1427,12 @@ router.post(
         }
       }
 
-      // Hapus item lama yang sudah tidak ada di RAB terbaru, HANYA jika belum
-      // memiliki histori PO / permintaan habis pakai / volume terpesan agar
-      // histori procurement tidak ikut terhapus atau error FK.
+      // Hapus item lama yang sudah tidak ada di RAB terbaru (mis. pindah ke PO Jasa,
+      // By Owner/Stip, atau dihapus), HANYA jika belum memiliki histori PO /
+      // permintaan habis pakai / volume terpesan agar histori procurement aman.
       const staleIdsToDelete = [];
-      for (const staleItem of existingByKey.values()) {
+      for (const staleItem of existingItems) {
+        if (consumedIds.has(staleItem.id)) continue;
         const poCount = staleItem._count?.poItems || 0;
         const habisPakaiCount = staleItem._count?.permintaanHabisPakai || 0;
         const orderedVol = Number(staleItem.orderedVolume || 0);

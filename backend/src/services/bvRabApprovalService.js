@@ -21,7 +21,7 @@ const BV_FIELDS = [
 const RAB_FIELDS = [
   "id", "projectId", "workCategoryId", "workSubCategoryId", "name", "paymentUnit", "category", "reference",
   "overheadPercent", "operationalPercent", "wastePercent", "profitPercent", "discipline", "grade", "volume", "rapUnitPrice", "rapTotalPrice",
-  "rabUnitPrice", "rabTotalPrice", "sourceJobTypeId", "groupId", "isByOwner", "isStip",
+  "rabUnitPrice", "rabTotalPrice", "sourceJobTypeId", "groupId", "isByOwner", "isStip", "manualPoTarget",
   "isHeaderOnly", "order", "parentId", "components", "ohComponents",
 ];
 
