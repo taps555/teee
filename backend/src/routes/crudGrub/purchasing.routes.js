@@ -262,6 +262,7 @@ router.get("/pengajuan-bayar/budget-monitoring", async (req, res) => {
     let rapJasa = 0;
 
     for (const it of rabItems) {
+      if (it.isHeaderOnly || it.isByOwner || it.isStip) continue;
       const vol = Number(it.volume || 0);
       if (it.components && it.components.length > 0) {
         for (const comp of it.components) {
@@ -278,7 +279,10 @@ router.get("/pengajuan-bayar/budget-monitoring", async (req, res) => {
         const itemTotal = Number(
           it.rapTotalPrice || vol * Number(it.rapUnitPrice || 0),
         );
-        if (it.category && /upah|jasa/i.test(it.category)) {
+        const isManualJasa =
+          it.manualPoTarget === "JASA" ||
+          (it.manualPoTarget !== "MATERIAL" && it.category && /upah|jasa/i.test(it.category));
+        if (isManualJasa) {
           rapJasa += itemTotal;
         } else {
           rapMaterial += itemTotal;

@@ -83,10 +83,6 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const [approvalLocked, setApprovalLocked] = useState(false);
   const [search, setSearch] = useState("");
   const [budgetMode, setBudgetMode] = useState("rap");
-  const canEditRap = ["OWNER", "ADMIN", "PERENCANA"].includes(user?.role) && !approvalLocked;
-  // Overhead (%) adalah lever margin yang juga dipegang OWNER dan ADMIN di view RAB Selling.
-  const canEditOverhead = ["OWNER", "ADMIN", "PERENCANA"].includes(user?.role) && !approvalLocked;
-  const canManageOhComponents = Boolean(user?.role) && !approvalLocked;
   // Hak export mengikuti pengaturan akses (RBAC), bukan role hardcode:
   // - RAP (harga modal)      : cukup akses modul rab.
   // - RAB / RAP+RAB (jual)   : butuh Kelola RAB atau izin harga jual (override rab.*).
@@ -144,6 +140,23 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const { projects: projectList, loading: loadingProjects } = useProjects();
 
   const project = useMemo(() => projectList.find(p => p.id === projectId), [projectList, projectId]);
+  const isFinanceLocked = project?.rabStatus === "LOCKED";
+  const isRabLocked = approvalLocked || isFinanceLocked;
+  const lockErrorMessage = isFinanceLocked
+    ? "RAB terkunci karena sudah dikirim ke Finance. Klik Batal Kirim Finance terlebih dahulu untuk mengedit."
+    : "BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.";
+  const canEditRap = ["OWNER", "ADMIN", "PERENCANA"].includes(user?.role) && !isRabLocked;
+  // Overhead (%) adalah lever margin yang juga dipegang OWNER dan ADMIN di view RAB Selling.
+  const canEditOverhead = ["OWNER", "ADMIN", "PERENCANA"].includes(user?.role) && !isRabLocked;
+  const canManageOhComponents = Boolean(user?.role) && !isRabLocked;
+
+  const formatActivePoError = (item) => {
+    const refs = [
+      ...(Array.isArray(item?.activePoNumbers) ? item.activePoNumbers : []),
+      ...(Array.isArray(item?.activeSpkNumbers) ? item.activeSpkNumbers : []),
+    ];
+    return `Item "${item?.name || 'ini'}" terkunci karena sudah memiliki PO/SPK aktif${refs.length ? ` (${refs.join(", ")})` : ""}. Tolak atau batalkan PO/SPK terkait terlebih dahulu.`;
+  };
 
   // Kategori proyek dinamis (sama pola dengan BV)
   const configuredProjectCategories = (project?.workCategories || [])
@@ -378,10 +391,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     setShowExportMenu(false);
   }, [projectId]);
 
-  // Saat approval mengunci, tutup modal/pilihan agar tidak ada aksi terhadap
-  // data yang sedang menunggu review.
+  // Saat approval atau Finance mengunci, tutup modal/pilihan agar tidak ada aksi.
   useEffect(() => {
-    if (!approvalLocked) return;
+    if (!isRabLocked) return;
     setGroupModal(null);
     setEditModal(null);
     setSelectedItemIds([]);
@@ -389,21 +401,21 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     setBulkSwitchModal(null);
     setBulkNameModal(null);
     setHistoryOpen(false);
-  }, [approvalLocked]);
+  }, [isRabLocked]);
 
   // ==========================================================
   // ADD GROUP & SUB-GROUP
   // ==========================================================
   const openGroupForm = (parentId = null) => {
-    if (approvalLocked) {
-      toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
+    if (isRabLocked) {
+      toast.error(lockErrorMessage);
       return;
     }
     setGroupModal({ parentId, name: "", reference: "" });
   };
 
   const handleSaveGroup = async () => {
-    if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
+    if (isRabLocked) return toast.error(lockErrorMessage);
     if (!groupModal?.name?.trim()) return toast.error("Nama wajib diisi.");
     
     toast.promise(createGroup({
@@ -423,22 +435,28 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   // DELETE ACTIONS & SELECTION
   // ==========================================================
   const handleDeleteGroup = async (id) => {
-    if (approvalLocked) {
-      toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
+    if (isRabLocked) {
+      toast.error(lockErrorMessage);
       return;
     }
     const groupObj = groups.find(g => g.id === id);
     const groupName = groupObj?.name || 'Group';
+    const collectRabItems = (grp) => {
+      let list = [...(grp?.items || [])];
+      for (const child of grp?.children || []) {
+        list = list.concat(collectRabItems(child));
+      }
+      return list;
+    };
+    const groupItems = groupObj ? collectRabItems(groupObj) : [];
+    const activeItemInGroup = groupItems.find((it) => it.hasActivePo);
+    if (activeItemInGroup) {
+      toast.error(formatActivePoError(activeItemInGroup));
+      return;
+    }
     if (!window.confirm("Hapus group ini? Semua sub-group dan baris pekerjaan di dalamnya akan ikut terhapus.")) return;
 
-    const collectRabItemIds = (grp) => {
-      let ids = (grp?.items || []).map((i) => i.id);
-      for (const child of grp?.children || []) {
-        ids = ids.concat(collectRabItemIds(child));
-      }
-      return ids;
-    };
-    const relatedItemIds = groupObj ? collectRabItemIds(groupObj) : [];
+    const relatedItemIds = groupItems.map((i) => i.id);
     const allIdsToHide = [id, ...relatedItemIds];
 
     scheduleDelete({
@@ -452,13 +470,19 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
 
   const deleteItem = async (id) => {
-    if (approvalLocked) {
-      toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
+    if (isRabLocked) {
+      toast.error(lockErrorMessage);
       return;
     }
     const targetItem = allItems.find((it) => it.id === id);
+    const childItems = allItems.filter((it) => it.parentId === id);
+    const blockedItem = [targetItem, ...childItems].find((it) => it?.hasActivePo);
+    if (blockedItem) {
+      toast.error(formatActivePoError(blockedItem));
+      return;
+    }
     const itemName = targetItem?.name || 'Pekerjaan';
-    const childIds = allItems.filter((it) => it.parentId === id).map((it) => it.id);
+    const childIds = childItems.map((it) => it.id);
     const allIds = [id, ...childIds];
 
     scheduleDelete({
@@ -476,12 +500,12 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
 
   const toggleSelection = (id) => {
-    if (approvalLocked) return;
+    if (isRabLocked) return;
     setSelectedItemIds((prev) => prev.includes(id) ? prev.filter((itemId) => itemId !== id) : [...prev, id]);
   };
 
   const toggleAllCheckboxes = () => {
-    if (approvalLocked) return;
+    if (isRabLocked) return;
     const visibleSelectable = visibleAllItems.filter((it) => !it.hasChildren);
     if (selectedItemIds.length > 0) {
       setSelectedItemIds([]);
@@ -491,11 +515,16 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
 
   const handleBulkDelete = () => {
-    if (approvalLocked) {
-      toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
+    if (isRabLocked) {
+      toast.error(lockErrorMessage);
       return;
     }
     if (selectedItemIds.length === 0) return;
+    const blockedItem = allItems.find((it) => selectedItemIds.includes(it.id) && it.hasActivePo);
+    if (blockedItem) {
+      toast.error(formatActivePoError(blockedItem));
+      return;
+    }
     const targetIds = [...selectedItemIds];
     setSelectedItemIds([]);
 
@@ -513,8 +542,12 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   // EDIT ITEM INDIVIDUAL
   // ==========================================================
   const openEdit = async (item, itemNumber = "") => {
-    if (approvalLocked) {
-      toast.error('BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.');
+    if (isRabLocked) {
+      toast.error(lockErrorMessage);
+      return;
+    }
+    if (item?.hasActivePo) {
+      toast.error(formatActivePoError(item));
       return;
     }
 
@@ -574,6 +607,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           item,
           pricingMode: initialPricingMode,
           rapUnitPrice: item.rapUnitPrice ?? 0,
+          manualPoTarget: item.manualPoTarget || "",
           ohComponents: initialComponents,
           isByOwner: !!item.isByOwner,
           isStip: !!item.isStip,
@@ -625,7 +659,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
 
   const handleAddOhComponent = async (item, name, rawPercent) => {
-    if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
+    if (isRabLocked) return toast.error(lockErrorMessage);
     const trimmed = String(name || "").trim();
     if (!trimmed) return toast.error("Nama komponen OH wajib diisi.");
     if (trimmed.length > 60) return toast.error("Nama komponen OH maksimal 60 karakter.");
@@ -643,7 +677,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
 
   const handleEditOhComponent = async (item, componentId, changes) => {
-    if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
+    if (isRabLocked) return toast.error(lockErrorMessage);
     const name = typeof changes.name === "string" ? changes.name.trim() : undefined;
     if (name !== undefined && !name) return toast.error("Nama komponen OH wajib diisi.");
     const percent = changes.percent !== undefined ? Number(changes.percent) : undefined;
@@ -658,7 +692,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
 
   const handleRemoveOhComponent = async (item, componentId) => {
-    if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
+    if (isRabLocked) return toast.error(lockErrorMessage);
     if (["operational", "waste", "profit"].includes(componentId)) {
       return toast.error("Ops, Waste, dan Laba wajib tersedia untuk setiap item.");
     }
@@ -671,7 +705,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
 
   // Nilai tiap komponen OH tetap per item; struktur kolomnya global per project.
   const handleUpdateOhComponent = async (item, componentId, rawValue) => {
-    if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
+    if (isRabLocked) return toast.error(lockErrorMessage);
     const value = Number(rawValue);
     if (!Number.isFinite(value) || value < 0 || value > 1000) {
       return toast.error("Nilai OH harus 0-1000.");
@@ -700,8 +734,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   // Draft inline OVH di RAB Billing: nilai ditahan di tabel, baru dikirim
   // saat user klik Simpan (lihat RabItemsTable / ohDrafts).
   const handleSaveOhDraft = async (item, draftMap) => {
-    if (approvalLocked) {
-      toast.error("BV/RAB sedang dikunci oleh approval.");
+    if (isRabLocked) {
+      toast.error(lockErrorMessage);
       return Promise.reject(new Error("locked"));
     }
     const entries = Object.entries(draftMap || {});
@@ -825,7 +859,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     }).then(() => setEditModal(null)).catch((err) => console.error(err));
   };
 
-  const handleUpdateOverhead = async (item, newValue) => {    if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
+  const handleUpdateOverhead = async (item, newValue) => {
+    if (isRabLocked) return toast.error(lockErrorMessage);
     const totalOh = Number(newValue);
     if (!Number.isFinite(totalOh) || totalOh < 0) {
       return toast.error("Overhead tidak valid.");
@@ -1006,8 +1041,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
 
   const handleSaveEdit = async () => {
-    if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
+    if (isRabLocked) return toast.error(lockErrorMessage);
     if (!editModal) return;
+    if (editModal.item?.hasActivePo) return toast.error(formatActivePoError(editModal.item));
     const { item, pricingMode, isByOwner, isStip, rapUnitPrice, sourceJobId, grade } = editModal;
     const gradeToSave = grade || item.grade || project?.grade || null;
     const breakdownPayload = {
@@ -1035,9 +1071,13 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       if (!isByOwner && !isStip && (!Number.isFinite(parsedPrice) || parsedPrice < 0)) {
         return toast.error("Harga satuan manual harus berupa angka positif.");
       }
+      if (!isByOwner && !isStip && !["MATERIAL", "JASA"].includes(editModal.manualPoTarget)) {
+        return toast.error("Pilih tujuan PO (PO Material atau PO Jasa) terlebih dahulu!");
+      }
 
       const updatePromise = updateRabItem(item.id, {
           rapUnitPrice: isByOwner || isStip ? 0 : parsedPrice,
+          manualPoTarget: isByOwner || isStip ? null : editModal.manualPoTarget,
           ...breakdownPayload,
           isByOwner,
           isStip,
@@ -1047,7 +1087,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       toast.promise(updatePromise, {
         loading: 'Menyimpan harga manual...',
         success: 'Harga manual berhasil disimpan!',
-        error: 'Gagal menyimpan harga manual.'
+        error: (err) => err?.message || 'Gagal menyimpan harga manual.'
       }).then(() => {
         setEditModal(null);
       }).catch(err => console.error(err));
@@ -1152,25 +1192,39 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   // BULK ACTIONS
   // ==========================================================
   const handleSaveBulkPrice = async () => {
-    if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
+    if (isRabLocked) return toast.error(lockErrorMessage);
     if (!bulkPriceModal) return;
     if (!canEditRap && !isSuperAdmin) return toast.error("Akses edit tidak tersedia untuk role ini.");
-    if (!bulkPriceModal.rapUnitPrice && !bulkPriceModal.operationalPercent && !bulkPriceModal.wastePercent && !bulkPriceModal.profitPercent) return toast.error("Isi salah satu nilai!");
+    const hasRapPrice = bulkPriceModal.rapUnitPrice !== "";
+    const hasPoTarget = ["MATERIAL", "JASA"].includes(bulkPriceModal.manualPoTarget);
+    const hasOh =
+      bulkPriceModal.operationalPercent !== "" ||
+      bulkPriceModal.wastePercent !== "" ||
+      bulkPriceModal.profitPercent !== "";
+    if (!hasRapPrice && !hasPoTarget && !hasOh) return toast.error("Isi salah satu nilai!");
+    if (hasRapPrice && !hasPoTarget) {
+      return toast.error("Pilih tujuan PO (PO Material atau PO Jasa) saat mengubah harga manual massal!");
+    }
+    if (hasRapPrice || hasPoTarget) {
+      const blockedItem = allItems.find((it) => selectedItemIds.includes(it.id) && it.hasActivePo);
+      if (blockedItem) return toast.error(formatActivePoError(blockedItem));
+    }
 
     const bulkPricePromise = bulkPrice(
         selectedItemIds,
-        bulkPriceModal.rapUnitPrice !== "" ? Number(bulkPriceModal.rapUnitPrice) : undefined,
+        hasRapPrice ? Number(bulkPriceModal.rapUnitPrice) : undefined,
         {
           operationalPercent: bulkPriceModal.operationalPercent !== "" ? Number(bulkPriceModal.operationalPercent) : undefined,
           wastePercent: bulkPriceModal.wastePercent !== "" ? Number(bulkPriceModal.wastePercent) : undefined,
           profitPercent: bulkPriceModal.profitPercent !== "" ? Number(bulkPriceModal.profitPercent) : undefined,
         },
+        hasPoTarget ? bulkPriceModal.manualPoTarget : undefined,
     ).then(() => refreshGroups());
     
     toast.promise(bulkPricePromise, {
       loading: 'Menyimpan harga massal...',
       success: 'Harga massal berhasil disimpan!',
-      error: 'Gagal menyimpan harga massal.'
+      error: (err) => err?.message || 'Gagal menyimpan harga massal.'
     }).then(() => {
       setBulkPriceModal(null);
       setSelectedItemIds([]);
@@ -1214,9 +1268,11 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
 
   const handleSaveBulkSwitch = async () => {
-    if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
+    if (isRabLocked) return toast.error(lockErrorMessage);
     if (!bulkSwitchModal) return;
     if (!bulkSwitchModal.sourceJobId) return toast.error("ID Master Pekerjaan wajib dipilih!");
+    const blockedItem = allItems.find((it) => selectedItemIds.includes(it.id) && it.hasActivePo);
+    if (blockedItem) return toast.error(formatActivePoError(blockedItem));
     
     let bulkWorkCategoryId;
     try {
@@ -1256,22 +1312,25 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
 
   const handleSaveBulkName = async () => {
-    if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
+    if (isRabLocked) return toast.error(lockErrorMessage);
     if (!bulkNameModal) return;
     if (!bulkNameModal.name || !bulkNameModal.rapUnitPrice) return toast.error("Nama item dan harga baru wajib diisi!");
     
     const sapuJagatPromise = fetch(`${API_BASE}/projects/${projectId}/rab-items/bulk-price-by-name`, {
       method: "PUT", headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("token")}` },
       body: JSON.stringify({ name: bulkNameModal.name, newUnitPrice: Number(bulkNameModal.rapUnitPrice) })
-    }).then(res => {
-      if (!res.ok) throw new Error("Gagal Sapu Jagat.");
+    }).then(async (res) => {
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || "Gagal Sapu Jagat.");
+      }
       return refreshGroups();
     });
     
     toast.promise(sapuJagatPromise, {
       loading: 'Menyapu jagat...',
       success: 'Berhasil mengubah harga massal by name!',
-      error: 'Gagal melakukan Sapu Jagat.'
+      error: (err) => err?.message || 'Gagal melakukan Sapu Jagat.'
     }).then(() => {
       setBulkNameModal(null);
     }).catch(e => console.error(e));
@@ -1477,6 +1536,15 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
               <BvRabApprovalBar projectId={projectId} onLockedChange={setApprovalLocked} />
             )}
 
+            {isFinanceLocked && (
+              <div className={styles["rab-finance-lock-banner"]}>
+                <span>
+                  <strong>RAB Terkunci (Sudah Dikirim ke Finance)</strong> — Klik{" "}
+                  <b>Batal Kirim Finance</b> terlebih dahulu jika ingin mengedit harga atau memilih tujuan PO.
+                </span>
+              </div>
+            )}
+
             {/* Toolbar utama */}
             <div className={styles["rab-toolbar"]}>
               {canEditRap && (
@@ -1487,7 +1555,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                   <span className={styles["rab-count"]}>{selectedItemIds.length} item terpilih</span>
                   <button
                     className={[styles["rab-btn"], styles["rab-btn-small"]].join(" ")}
-                    onClick={() => selectedItemIds.length ? setBulkPriceModal({ rapUnitPrice: "", operationalPercent: "", wastePercent: "", profitPercent: "" }) : toast.error("Pilih baris yang akan diedit harganya terlebih dahulu!")}
+                    onClick={() => selectedItemIds.length ? setBulkPriceModal({ rapUnitPrice: "", operationalPercent: "", wastePercent: "", profitPercent: "", manualPoTarget: "" }) : toast.error("Pilih baris yang akan diedit harganya terlebih dahulu!")}
                     disabled={selectedItemIds.length === 0}
                     type="button"
                   >
@@ -1522,7 +1590,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
               <button
                 className={[styles["rab-btn"], styles["rab-btn-small"]].join(" ")}
                 onClick={() => setHistoryOpen(true)}
-                disabled={approvalLocked}
+                disabled={isRabLocked}
                 type="button"
               >
                 <History size={14} /> Riwayat &amp; Undo
@@ -1750,7 +1818,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                 </div>
               </div>
 
-              {draftCount > 0 && budgetMode === "rab" && isSuperAdmin && (
+              {draftCount > 0 && budgetMode === "rab" && isSuperAdmin && canEditOverhead && (
                 <div className={styles["rab-draft-bar"]}>
                   <span className={styles["rab-draft-msg"]}>
                     <span className={styles["rab-draft-badge"]}>{draftCount}</span>
@@ -2115,6 +2183,51 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                   Harga Modal / RAP (Satuan)
                   <input type="text" className={styles["rab-form-input"]} value={editModal.isByOwner || editModal.isStip ? "" : formatInputNumber(editModal.rapUnitPrice)} disabled={editModal.isByOwner || editModal.isStip} onChange={(e) => setEditModal({ ...editModal, rapUnitPrice: parseInputNumber(e.target.value) })} />
                 </label>
+
+                {!editModal.isByOwner && !editModal.isStip ? (
+                  <div className={styles["rab-po-target-group"]}>
+                    <span className={styles["rab-po-target-label"]}>
+                      Tujuan PO saat Kirim ke Finance *
+                    </span>
+                    <div className={styles["rab-po-target-grid"]}>
+                      <button
+                        type="button"
+                        className={[
+                          styles["rab-po-target-card"],
+                          editModal.manualPoTarget === "MATERIAL" ? styles["active-material"] : "",
+                        ].join(" ")}
+                        onClick={() => setEditModal({ ...editModal, manualPoTarget: "MATERIAL" })}
+                      >
+                        <span className={styles["rab-po-target-title"]}>PO Material</span>
+                        <span className={styles["rab-po-target-desc"]}>
+                          Masuk ke halaman PO Material saat dikirim ke Finance.
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={[
+                          styles["rab-po-target-card"],
+                          editModal.manualPoTarget === "JASA" ? styles["active-jasa"] : "",
+                        ].join(" ")}
+                        onClick={() => setEditModal({ ...editModal, manualPoTarget: "JASA" })}
+                      >
+                        <span className={styles["rab-po-target-title"]}>PO Jasa</span>
+                        <span className={styles["rab-po-target-desc"]}>
+                          Masuk ke PO Jasa → SPK Subcon → Join Opname Subcon saat dikirim ke Finance.
+                        </span>
+                      </button>
+                    </div>
+                    {!editModal.manualPoTarget && (
+                      <p className={styles["rab-form-hint"]} style={{ color: "#fcd34d", marginTop: "8px", marginBottom: 0 }}>
+                        Wajib pilih tujuan PO (PO Material atau PO Jasa) sebelum menyimpan.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className={styles["rab-form-hint"]} style={{ marginBottom: 0 }}>
+                    Item By Owner / Harga Stip tidak dikirim ke PO Material maupun PO Jasa.
+                  </p>
+                )}
               </div>
             )}
 
@@ -2362,6 +2475,45 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
             <label className={styles["rab-form-label"]} style={{ marginTop: '16px' }}>Harga Baru (RAP Satuan)
               <input type="text" className={styles["rab-form-input"]} placeholder="Kosongkan jika tidak ingin ubah" value={formatInputNumber(bulkPriceModal.rapUnitPrice)} onChange={(e) => setBulkPriceModal({ ...bulkPriceModal, rapUnitPrice: parseInputNumber(e.target.value) })} />
             </label>
+            <div className={styles["rab-po-target-group"]}>
+              <span className={styles["rab-po-target-label"]}>
+                Tujuan PO (Input Manual) {bulkPriceModal.rapUnitPrice !== "" ? "*" : "(opsional jika hanya ubah OVH)"}
+              </span>
+              <div className={styles["rab-po-target-grid"]}>
+                <button
+                  type="button"
+                  className={[
+                    styles["rab-po-target-card"],
+                    bulkPriceModal.manualPoTarget === "MATERIAL" ? styles["active-material"] : "",
+                  ].join(" ")}
+                  onClick={() => setBulkPriceModal({ ...bulkPriceModal, manualPoTarget: "MATERIAL" })}
+                >
+                  <span className={styles["rab-po-target-title"]}>PO Material</span>
+                  <span className={styles["rab-po-target-desc"]}>Masuk ke halaman PO Material.</span>
+                </button>
+                <button
+                  type="button"
+                  className={[
+                    styles["rab-po-target-card"],
+                    bulkPriceModal.manualPoTarget === "JASA" ? styles["active-jasa"] : "",
+                  ].join(" ")}
+                  onClick={() => setBulkPriceModal({ ...bulkPriceModal, manualPoTarget: "JASA" })}
+                >
+                  <span className={styles["rab-po-target-title"]}>PO Jasa</span>
+                  <span className={styles["rab-po-target-desc"]}>Masuk ke PO Jasa → Join Opname Subcon.</span>
+                </button>
+              </div>
+              {bulkPriceModal.manualPoTarget && bulkPriceModal.rapUnitPrice === "" && (
+                <button
+                  type="button"
+                  className={[styles["rab-btn"], styles["rab-btn-small"]].join(" ")}
+                  style={{ marginTop: "8px" }}
+                  onClick={() => setBulkPriceModal({ ...bulkPriceModal, manualPoTarget: "" })}
+                >
+                  Reset pilihan tujuan PO
+                </button>
+              )}
+            </div>
             <div className={styles["rab-oh-grid"]} style={{ marginTop: '16px' }}>
               <label className={styles["rab-form-label"]}>Operasional (%)
                 <input type="number" step="0.01" className={styles["rab-form-input"]} placeholder="Kosongkan bila tidak diubah" value={bulkPriceModal.operationalPercent} onChange={(e) => setBulkPriceModal({ ...bulkPriceModal, operationalPercent: e.target.value })} />
@@ -2468,7 +2620,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       <BvRabHistoryPanel
         projectId={projectId}
         module="RAB"
-        open={historyOpen && !approvalLocked}
+        open={historyOpen && !isRabLocked}
         onClose={() => setHistoryOpen(false)}
         onUndone={() => refreshGroups()}
       />
@@ -2696,6 +2848,43 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
             {(!hasChildren || (item.componentCount || 0) > 0 || (Array.isArray(item.components) && item.components.length > 0)) && (
               <span className={[styles["rab-src"], styles[source.key]].join(" ")}>{source.label}</span>
             )}
+            {!hasChildren && source.key === "manual" && !item.isByOwner && !item.isStip && (() => {
+              const effectiveTarget =
+                item.manualPoTarget === "JASA"
+                  ? "JASA"
+                  : item.manualPoTarget === "MATERIAL"
+                    ? "MATERIAL"
+                    : ["UPAH", "JASA"].includes(String(item.category || "").toUpperCase())
+                      ? "JASA"
+                      : "LEGACY_MATERIAL";
+              if (effectiveTarget === "JASA") {
+                return (
+                  <span className={[styles["rab-po-badge"], styles["jasa"]].join(" ")} title="Masuk ke PO Jasa saat dikirim ke Finance">
+                    PO Jasa
+                  </span>
+                );
+              }
+              if (effectiveTarget === "MATERIAL") {
+                return (
+                  <span className={[styles["rab-po-badge"], styles["material"]].join(" ")} title="Masuk ke PO Material saat dikirim ke Finance">
+                    PO Material
+                  </span>
+                );
+              }
+              return (
+                <span className={[styles["rab-po-badge"], styles["legacy"]].join(" ")} title="Item manual lama: default masuk PO Material, wajib pilih ulang saat diedit">
+                  PO Material (Default)
+                </span>
+              );
+            })()}
+            {!hasChildren && item.hasActivePo && (
+              <span
+                className={[styles["rab-po-badge"], styles["active-po"]].join(" ")}
+                title={`Terkunci karena ada PO/SPK aktif: ${[...(item.activePoNumbers || []), ...(item.activeSpkNumbers || [])].join(", ")}`}
+              >
+                PO Aktif
+              </span>
+            )}
             {item.workCategory?.code && item.workCategory?.code !== 'GENERAL' && (
               <span className={styles["rab-group-discipline"]} style={{ background: DISCIPLINE_BADGE[item.workCategory?.code] || "#666", color: "#fff" }}>
                 {item.workCategory.code}
@@ -2796,10 +2985,26 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
         )}
         <td className={styles["rab-row-actions"]}>
           {onEdit && !hasChildren && (
-            <button className={[styles["rab-btn"], styles["rab-btn-small"]].join(" ")} onClick={() => onEdit(item, itemNumber)} type="button" title={isSellingMode ? "Edit RAB" : "Edit"}><Pencil size={14} /></button>
+            <button
+              className={[styles["rab-btn"], styles["rab-btn-small"]].join(" ")}
+              style={item.hasActivePo ? { opacity: 0.45 } : undefined}
+              onClick={() => onEdit(item, itemNumber)}
+              type="button"
+              title={item.hasActivePo ? "Terkunci: sudah ada PO/SPK aktif" : (isSellingMode ? "Edit RAB" : "Edit")}
+            >
+              <Pencil size={14} />
+            </button>
           )}
           {onDelete && (
-            <button className={[styles["rab-btn"], styles["rab-btn-small"], styles["rab-btn-danger"]].join(" ")} onClick={() => onDelete(item.id)} type="button" title="Hapus"><Trash2 size={14} /></button>
+            <button
+              className={[styles["rab-btn"], styles["rab-btn-small"], styles["rab-btn-danger"]].join(" ")}
+              style={item.hasActivePo ? { opacity: 0.45 } : undefined}
+              onClick={() => onDelete(item.id)}
+              type="button"
+              title={item.hasActivePo ? "Terkunci: sudah ada PO/SPK aktif" : "Hapus"}
+            >
+              <Trash2 size={14} />
+            </button>
           )}
         </td>
       </tr>

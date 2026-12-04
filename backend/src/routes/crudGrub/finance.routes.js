@@ -6,6 +6,7 @@ const { getKeteranganVolumeHarga } = require("../../lib/keteranganVolumeHarga.js
 const { attachJasaRapFields, findPendingPoJasaConflict } = require("../../lib/poJasaHelper");
 const { attachSubconProgressToPos } = require("../../services/poJasaSubconProgressService");
 const { buildNoPembayaran } = require("../../lib/paymentNumber");
+const { buildPoJasaRapPlanItems } = require("../../services/rabManualPoService");
 
 /**
  * Hitung ulang status penerimaan satu MaterialRequestItem dari total receivedVolume
@@ -491,11 +492,18 @@ router.post("/po", verifyToken, async (req, res) => {
     const newPO = await prisma.$transaction(async (tx) => {
       // 0. Validasi materialRequestId — hanya ID MR yang benar-benar ada yang dipakai
       const validMrIds = new Set();
+      const mrRabItemMap = new Map();
       for (const item of normalizedItems) {
         const mrId = item.materialRequestId;
         if (!mrId) continue;
-        const exists = await tx.materialRequestItem.findUnique({ where: { id: mrId }, select: { id: true } });
-        if (exists) validMrIds.add(mrId);
+        const exists = await tx.materialRequestItem.findUnique({
+          where: { id: mrId },
+          select: { id: true, rabItemId: true },
+        });
+        if (exists) {
+          validMrIds.add(mrId);
+          if (exists.rabItemId) mrRabItemMap.set(mrId, exists.rabItemId);
+        }
       }
 
       // Hitung ulang subTotal & grandTotal dari items jika tidak valid
@@ -533,7 +541,10 @@ router.post("/po", verifyToken, async (req, res) => {
 
               return {
                 materialRequestId: mrId, // <-- Pakai ID yang sudah dicuci
-                rabItemId: !item.rabItemId || item.rabItemId === "null" || item.rabItemId === "undefined" || item.rabItemId === "" ? null : item.rabItemId,
+                rabItemId:
+                  !item.rabItemId || item.rabItemId === "null" || item.rabItemId === "undefined" || item.rabItemId === ""
+                    ? (mrId ? mrRabItemMap.get(mrId) || null : null)
+                    : item.rabItemId,
                 description: item.description || "Tanpa Deskripsi",
                 description2: item.description2 || null,
                 qty: toQty2(item.qty || 0),
@@ -1584,11 +1595,36 @@ router.post("/po-jasa/rap-plan", verifyToken, async (req, res) => {
     const { projectId } = req.body || {};
     if (!projectId) return res.status(400).json({ error: "projectId wajib diisi" });
 
-    // 1. Ambil RabItem yang category-nya JASA/UPAH
+    const project = await prisma.project.findUnique({
+      where: { id: projectId },
+      select: { id: true, rabStatus: true },
+    });
+    if (!project) return res.status(404).json({ error: "Project tidak ditemukan" });
+
+    if (project.rabStatus !== "LOCKED") {
+      return res.json({
+        projectId,
+        rabStatus: project.rabStatus,
+        locked: false,
+        items: [],
+      });
+    }
+
+    // 1. Ambil RabItem yang ditujukan ke PO Jasa (input manual JASA, atau legacy category JASA/UPAH)
     const rabItems = await prisma.rabItem.findMany({
       where: {
         projectId,
-        category: { in: ["UPAH", "JASA", "Upah", "Jasa", "upah", "jasa"] },
+        isHeaderOnly: false,
+        isByOwner: false,
+        isStip: false,
+        children: { none: {} },
+        OR: [
+          { manualPoTarget: "JASA" },
+          {
+            manualPoTarget: null,
+            category: { in: ["UPAH", "JASA", "Upah", "Jasa", "upah", "jasa"] },
+          },
+        ],
       },
       orderBy: [{ order: "asc" }],
       include: {
@@ -1617,56 +1653,16 @@ router.post("/po-jasa/rap-plan", verifyToken, async (req, res) => {
       },
     });
 
-    const resultItems = rabItems.map((it) => {
-      const rapQty = Number(it.volume || 0);
-      const rapUnitPrice = Number(it.rapUnitPrice || 0);
-      const rapPrice = rapUnitPrice > 0 ? rapUnitPrice : Number(it.rabUnitPrice || 0);
-      const rapTotal = rapQty * rapPrice;
-      const overUnderNotes = [];
-      if (!rapQty || rapQty <= 0) overUnderNotes.push("Volume RAP belum terisi");
-      if (!rapPrice || rapPrice <= 0) overUnderNotes.push("Harga RAP belum terisi");
-
-      // If it.parent exists, the parent job is it.parent
-      const hasParent = Boolean(it.parent);
-      const parentObj = hasParent ? it.parent : it;
-      const parentWorkCat = parentObj.workCategory || parentObj.bvItem?.workCategory;
-      // Di BV dan RAB, parent / header pekerjaan tidak memiliki subkategori (subkategori hanya ada di level item pekerjaan)
-      const parentWorkSubCat = hasParent ? (it.parent.workSubCategory || it.parent.bvItem?.workSubCategory) : null;
-      const parentDiscipline = parentObj.discipline;
-
-      // Item classification: from it directly, with category fallback to parent if not set
-      const itemWorkCat = it.workCategory || it.bvItem?.workCategory || parentWorkCat;
-      const itemWorkSubCat = it.workSubCategory || it.bvItem?.workSubCategory;
-      const itemDiscipline = it.discipline || parentDiscipline;
-
-      return {
-        uniqueId: `item_${it.id}`,
-        rabItemId: it.id,
-        itemName: it.name,
-        unit: it.paymentUnit || "-",
-        rapQty,
-        rapPrice,
-        rapTotal,
-        groupName: it.group?.name || null,
-        jobName: it.parent?.name || it.name,
-        isParent: !hasParent,
-        parentWorkCategoryCode: parentWorkCat ? parentWorkCat.code : (parentDiscipline || null),
-        parentWorkCategoryName: parentWorkCat ? parentWorkCat.name : null,
-        parentWorkSubCategoryCode: parentWorkSubCat ? parentWorkSubCat.code : null,
-        parentWorkSubCategoryName: parentWorkSubCat ? parentWorkSubCat.name : null,
-        workCategoryCode: itemWorkCat ? itemWorkCat.code : (itemDiscipline || null),
-        workCategoryName: itemWorkCat ? itemWorkCat.name : null,
-        workSubCategoryCode: itemWorkSubCat ? itemWorkSubCat.code : null,
-        workSubCategoryName: itemWorkSubCat ? itemWorkSubCat.name : null,
-        notes: overUnderNotes.join("; ") || null,
-      };
-    });
-
     // 2. Ambil RabItemComponent yang section-nya UPAH
     const rabItemComps = await prisma.rabItemComponent.findMany({
       where: {
         section: "UPAH",
-        rabItem: { projectId },
+        rabItem: {
+          projectId,
+          isHeaderOnly: false,
+          isByOwner: false,
+          isStip: false,
+        },
       },
       include: {
         rabItem: {
@@ -1698,56 +1694,9 @@ router.post("/po-jasa/rap-plan", verifyToken, async (req, res) => {
       },
     });
 
-    const resultComps = rabItemComps.map((comp) => {
-      const it = comp.rabItem;
-      const rapQty = Number(comp.coefficient || 0) * Number(it.volume || 0);
-      const rapPrice = Number(comp.unitPrice || 0);
-      const rapTotal = rapQty * rapPrice;
-      const overUnderNotes = [];
-      if (!rapQty || rapQty <= 0) overUnderNotes.push("Volume RAP belum terisi");
-      if (!rapPrice || rapPrice <= 0) overUnderNotes.push("Harga RAP belum terisi");
+    const result = buildPoJasaRapPlanItems(rabItems, rabItemComps);
 
-      // For components, comp belongs to it (RabItem).
-      // If it.parent exists, the parent job is it.parent, and it is the child item.
-      const hasParent = Boolean(it.parent);
-      const parentObj = hasParent ? it.parent : it;
-      const parentWorkCat = parentObj.workCategory || parentObj.bvItem?.workCategory;
-      // Di BV dan RAB, parent / header pekerjaan tidak memiliki subkategori
-      const parentWorkSubCat = hasParent ? (it.parent.workSubCategory || it.parent.bvItem?.workSubCategory) : null;
-      const parentDiscipline = parentObj.discipline;
-
-      // Item classification belongs to it (e.g. child job)
-      const itemWorkCat = it.workCategory || it.bvItem?.workCategory || parentWorkCat;
-      const itemWorkSubCat = it.workSubCategory || it.bvItem?.workSubCategory;
-      const itemDiscipline = it.discipline || parentDiscipline;
-
-      return {
-        uniqueId: `comp_${comp.id}`,
-        rabItemId: it.id, // Gunakan ID parent (RabItem) agar sesuai dengan relasi database
-        itemName: `${comp.name} (${it.name})`,
-        unit: comp.unit || "-",
-        rapQty,
-        rapPrice,
-        rapTotal,
-        groupName: it.group?.name || null,
-        jobName: it.parent?.name || it.name,
-        isParent: false,
-        parentWorkCategoryCode: parentWorkCat ? parentWorkCat.code : (parentDiscipline || null),
-        parentWorkCategoryName: parentWorkCat ? parentWorkCat.name : null,
-        parentWorkSubCategoryCode: parentWorkSubCat ? parentWorkSubCat.code : null,
-        parentWorkSubCategoryName: parentWorkSubCat ? parentWorkSubCat.name : null,
-        workCategoryCode: itemWorkCat ? itemWorkCat.code : (itemDiscipline || null),
-        workCategoryName: itemWorkCat ? itemWorkCat.name : null,
-        workSubCategoryCode: itemWorkSubCat ? itemWorkSubCat.code : null,
-        workSubCategoryName: itemWorkSubCat ? itemWorkSubCat.name : null,
-        notes: overUnderNotes.join("; ") || null,
-      };
-    });
-
-    // Gabungkan dan hilangkan duplikat jika kebetulan itemnya sama (meskipun jarang terjadi karena ID beda)
-    const result = [...resultItems, ...resultComps];
-
-    res.json({ projectId, items: result });
+    res.json({ projectId, rabStatus: project.rabStatus, locked: true, items: result });
   } catch (error) {
     console.error("Get PO Jasa RAP Plan Error:", error);
     res.status(500).json({ error: "Gagal mengambil rencana PO Jasa dari RAP" });

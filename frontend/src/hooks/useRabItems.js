@@ -75,9 +75,9 @@ export const useRabItems = (projectId, discipline = '', workCategoryId = null) =
     }
   }, [fetchItems]);
 
-  const bulkPrice = useCallback(async (ids, rapUnitPrice, ohBreakdown) => {
+  const bulkPrice = useCallback(async (ids, rapUnitPrice, ohBreakdown, manualPoTarget) => {
     try {
-      const res = await rabService.bulkPrice(ids, rapUnitPrice, ohBreakdown);
+      const res = await rabService.bulkPrice(ids, rapUnitPrice, ohBreakdown, manualPoTarget);
       await fetchItems();
       return res;
     } catch (err) {

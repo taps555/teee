@@ -552,6 +552,7 @@ async function restoreSingleRabItem(db, snapshot, role) {
       rabTotalPrice,
       isByOwner: Boolean(snapshot.isByOwner),
       isStip: Boolean(snapshot.isStip),
+      manualPoTarget: snapshot.manualPoTarget || null,
       isHeaderOnly: Boolean(snapshot.isHeaderOnly),
       order: snapshot.order != null ? Number(snapshot.order) : 0,
       ...(snapshot.ohComponents ? { ohComponents: snapshot.ohComponents } : {}),
