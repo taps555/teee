@@ -12,7 +12,9 @@
 .hspk-search{display:flex;align-items:center;gap:8px;width:330px}
 .hspk-search input{border:0;outline:0;background:transparent;color:#f2ead9;width:100%;padding:0}
 .hspk-search svg{color:#a89c85}
-.hspk-editor-layout{display:grid;grid-template-columns:minmax(500px,1fr) 560px;gap:14px}
+.hspk-editor-layout{display:grid;grid-template-columns:minmax(380px,1fr) minmax(660px,760px);gap:14px;align-items:start}
+/* Layar sempit: panel edit turun ke bawah supaya tabel tidak terpotong. */
+@media (max-width:1280px){.hspk-editor-layout{grid-template-columns:1fr}}
 .hspk-category-panel,.hspk-job-panel,.hspk-detail-panel{background:#17140f;border:1px solid #322b1e;border-radius:6px;overflow:hidden}
 .hspk-category-panel>strong{display:block;padding:14px 16px;border-bottom:1px solid #322b1e;color:#c9a24b;font-size:13px;letter-spacing:.04em;text-transform:uppercase}
 .hspk-category-panel button{display:flex;justify-content:space-between;width:100%;background:transparent;color:#a89c85;border:0;border-bottom:1px solid #2a2318;padding:11px 14px;text-align:left;cursor:pointer;font-family:inherit;font-size:13px}
@@ -60,6 +62,37 @@
 .hspk-component-subtotal{font-size:11px;color:#e8c874;font-family:'JetBrains Mono',monospace;text-align:right;white-space:nowrap}
 .hspk-component-row button{background:transparent;color:#a89c85;border:0;cursor:pointer;display:flex;align-items:center}
 .hspk-component-row button:hover{color:#e74c3c}
+
+/* ---- Tabel rincian komponen (Tenaga Kerja / Bahan / Alat) ---- */
+.hspk-component-group-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.hspk-component-group-head b{font-size:12px;color:#c9a24b;letter-spacing:.05em;text-transform:uppercase}
+.hspk-component-group-count{font-size:11px;color:#a89c85;font-family:'JetBrains Mono',monospace}
+.hspk-component-group-head button{margin-left:auto;display:flex;gap:5px;align-items:center;background:transparent;color:#c9a24b;border:1px dashed #7d6733;border-radius:4px;padding:6px 9px;font-size:12px;cursor:pointer}
+.hspk-component-group-head button:hover{background:rgba(201,162,75,.08)}
+.hspk-comp-tablewrap{overflow-x:auto;border:1px solid #322b1e;border-radius:6px;background:#0c0b09}
+.hspk-comp-table{width:100%;min-width:620px;border-collapse:collapse;font-size:12px;table-layout:fixed}
+.hspk-comp-table thead th{position:sticky;top:0;z-index:1;background:#1b1710;color:#c9a24b;font-size:10.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;text-align:left;padding:8px 8px;border-bottom:1px solid #322b1e;white-space:nowrap}
+.hspk-comp-table tbody td{padding:6px 8px;border-bottom:1px solid #241e15;color:#f2ead9;vertical-align:middle}
+.hspk-comp-table tbody tr:last-child td{border-bottom:0}
+.hspk-comp-table tbody tr:hover td{background:rgba(201,162,75,.04)}
+.hspk-comp-table .col-no{width:34px;text-align:center;color:#a89c85;font-family:'JetBrains Mono',monospace;font-size:11px}
+.hspk-comp-table .col-name{width:auto;white-space:normal;line-height:1.35;word-break:break-word}
+.hspk-comp-table .col-unit{width:62px;text-align:center;color:#d9cfba;white-space:nowrap}
+.hspk-comp-table .col-coef{width:92px}
+.hspk-comp-table .col-price{width:124px}
+.hspk-comp-table .col-sub{width:118px;text-align:right;color:#e8c874;font-family:'JetBrains Mono',monospace;font-size:11.5px;white-space:nowrap}
+.hspk-comp-table .col-move{width:64px}
+.hspk-comp-table .col-del{width:38px}
+.hspk-comp-table input{width:100%;min-width:0;box-sizing:border-box;padding:6px 8px;font-size:11.5px;font-family:'JetBrains Mono',monospace;background:#14110c;border:1px solid #322b1e;color:#f2ead9;border-radius:4px;text-align:right}
+.hspk-comp-table input:focus{outline:0;border-color:#7d6733;background:#1b1710}
+.hspk-comp-table .col-price input{text-align:right}
+.hspk-comp-empty{padding:14px;text-align:center;color:#a89c85;font-size:12px}
+.hspk-move-btns{display:flex;gap:4px;justify-content:center}
+.hspk-move-btns button{display:flex;align-items:center;justify-content:center;width:24px;height:24px;background:transparent;border:1px solid #322b1e;border-radius:4px;color:#c9a24b;cursor:pointer}
+.hspk-move-btns button:hover:not(:disabled){background:rgba(201,162,75,.14);border-color:#7d6733}
+.hspk-move-btns button:disabled{color:#5c5346;cursor:not-allowed;border-color:#241e15}
+.hspk-comp-del{display:flex;align-items:center;justify-content:center;width:24px;height:24px;background:transparent;border:1px solid #322b1e;border-radius:4px;color:#a89c85;cursor:pointer}
+.hspk-comp-del:hover{color:#e74c3c;border-color:#7a2b23}
 .hspk-master-results{margin-top:10px;border:1px solid #322b1e;border-radius:6px;background:#0c0b09;max-height:150px;overflow:auto}
 .hspk-master-results button{width:100%;text-align:left;background:transparent;color:#f2ead9;border:0;border-bottom:1px solid #2a2318;padding:8px 10px;font-size:12px;cursor:pointer;font-family:inherit}
 .hspk-master-results button:hover{background:rgba(201,162,75,.06)}

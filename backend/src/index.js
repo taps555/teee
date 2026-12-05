@@ -210,7 +210,26 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 4000;
-startActivityArchiveScheduler(prisma);
-app.listen(PORT, () => {
-  console.log(`HSPK/AHSP importer jalan di http://localhost:${PORT}`);
+
+/**
+ * Penjaga skema untuk kolom baru yang belum ter-apply lewat `prisma migrate`
+ * (database lama dibuat tanpa baseline migrasi, jadi `migrate deploy` gagal
+ * dengan P3005 dan dibiarkan non-fatal oleh entrypoint).
+ * Idempotent: aman dijalankan setiap boot, tidak menyentuh data.
+ */
+async function ensureSchemaColumns() {
+  try {
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "JobComponent" ADD COLUMN IF NOT EXISTS "order" INTEGER NOT NULL DEFAULT 0',
+    );
+  } catch (error) {
+    console.error("ensureSchemaColumns error:", error.message);
+  }
+}
+
+ensureSchemaColumns().finally(() => {
+  startActivityArchiveScheduler(prisma);
+  app.listen(PORT, () => {
+    console.log(`HSPK/AHSP importer jalan di http://localhost:${PORT}`);
+  });
 });
