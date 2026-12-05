@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Search, Save, X, Plus, Trash2, RefreshCw } from 'lucide-react';
+import { Search, Save, X, Plus, Trash2, RefreshCw, ArrowUp, ArrowDown } from 'lucide-react';
 import { workCategoryService } from '../services/workCategoryService';
 import { toast } from 'react-hot-toast';
 import HspkMasterTab from './HspkMasterTab';
@@ -10,6 +10,31 @@ const GROUPS = [
   ['BAHAN', 'Bahan'],
   ['ALAT', 'Alat'],
 ];
+
+/**
+ * Koefisien boleh diketik dengan koma (numpad Indonesia) maupun titik.
+ * Sebelumnya `Number("0,5")` = NaN -> nilai jadi 0, jadi ketikan koma
+ * "hilang" dan berbeda dari kolom harga. Sekarang koma dianggap desimal.
+ */
+function parseCoefficient(raw) {
+  const text = String(raw ?? '').replace(/\s/g, '').replace(/,/g, '.');
+  if (!text) return 0;
+  const value = Number(text);
+  return Number.isFinite(value) ? value : 0;
+}
+
+/** Teks yang boleh diketik di kolom koefisien: angka, koma, titik. */
+function sanitizeCoefficientText(raw) {
+  // Koma langsung diubah jadi titik supaya tampilan konsisten "0.5",
+  // bukan "0,5" — ketikan numpad Indonesia tetap diterima.
+  return String(raw ?? '').replace(/[^\d.,]/g, '').replace(/,/g, '.');
+}
+
+function coefficientText(item) {
+  if (item.coefficientText !== undefined && item.coefficientText !== null) return item.coefficientText;
+  const value = Number(item.coefficient || 0);
+  return Number.isFinite(value) ? String(value) : '';
+}
 
 const currentRole = () => {
   try {
@@ -145,9 +170,33 @@ function HspkEditorPage() {
         // Harga: input berformat titik ribuan — buang pemisah sebelum disimpan.
         ? Number(String(value).replace(/\D/g, '') || 0)
         : field === 'coefficient'
-          ? Number(value) || 0
+          // Simpan teks asli (biar "0," tidak langsung jadi 0) + nilai numeriknya.
+          ? parseCoefficient(value)
           : value,
+      ...(field === 'coefficient' ? { coefficientText: sanitizeCoefficientText(value) } : {}),
     } : item) }));
+  };
+
+  /**
+   * Geser satu komponen ke atas/bawah DI DALAM section-nya sendiri
+   * (Tenaga Kerja / Bahan / Alat punya urutan terpisah).
+   */
+  const moveComponent = (index, direction) => {
+    setDetail((current) => {
+      const section = current.components[index]?.section;
+      if (!section) return current;
+      const siblings = current.components
+        .map((item, idx) => ({ item, idx }))
+        .filter((entry) => entry.item.section === section);
+      const pos = siblings.findIndex((entry) => entry.idx === index);
+      const target = pos + direction;
+      if (pos < 0 || target < 0 || target >= siblings.length) return current;
+      const next = [...current.components];
+      const a = siblings[pos].idx;
+      const b = siblings[target].idx;
+      [next[a], next[b]] = [next[b], next[a]];
+      return { ...current, components: next };
+    });
   };
 
   const addFromMaster = (item) => {
@@ -285,12 +334,21 @@ Item yang masih terikat ke BV/RAB akan dilewati.`)) return;
         // kategori" — default tetap kategori item saat ini (HSPK global:
         // penempatan kategori hanya label, bukan pembatas pemakaian).
         workCategoryId: (moveCategoryId || detail.workCategoryId || categoryId) || null,
-        components: detail.components.map(({ priceItemId, section, coefficient, unitPrice }) => ({
-          priceItemId,
-          section,
-          coefficient: Number(coefficient),
-          unitPrice: unitPrice != null ? Number(unitPrice) : undefined,
-        })),
+        components: (() => {
+          // Urutan disimpan per section: UPAH/BAHAN/ALAT punya penomoran sendiri.
+          const counters = { UPAH: 0, BAHAN: 0, ALAT: 0 };
+          return detail.components.map(({ priceItemId, section, coefficient, unitPrice }) => {
+            const order = counters[section] ?? 0;
+            counters[section] = order + 1;
+            return {
+              priceItemId,
+              section,
+              coefficient: Number(coefficient),
+              order,
+              unitPrice: unitPrice != null ? Number(unitPrice) : undefined,
+            };
+          });
+        })(),
       };
       if (createMode) {
         await workCategoryService.createJob({ ...payload, grade: detail.grade || null, workCategoryId: categoryId });
@@ -418,63 +476,128 @@ Item yang masih terikat ke BV/RAB akan dilewati.`)) return;
               />
             </label>
 
-            {GROUPS.map(([section, label]) => (
-              <div className="hspk-component-group" key={section}>
-                <div>
-                  <b>{label}</b>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMasterType(section);
-                      setMasterQuery('');
-                      setMasterPage(1);
-                      searchMaster('', 1, section);
-                    }}
-                  >
-                    <Plus size={14}/> Dari master
-                  </button>
+            {GROUPS.map(([section, label]) => {
+              const rows = detail.components
+                .map((item, index) => ({ item, index }))
+                .filter((entry) => entry.item.section === section);
+              const sectionTotal = rows.reduce(
+                (sum, entry) => sum + Number(entry.item.coefficient || 0) * Number(entry.item.unitPrice || 0),
+                0,
+              );
+              return (
+                <div className="hspk-component-group" key={section}>
+                  <div className="hspk-component-group-head">
+                    <b>{label}</b>
+                    <span className="hspk-component-group-count">
+                      {rows.length} item · Rp {Math.round(sectionTotal).toLocaleString('id-ID')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMasterType(section);
+                        setMasterQuery('');
+                        setMasterPage(1);
+                        searchMaster('', 1, section);
+                      }}
+                    >
+                      <Plus size={14}/> Dari master
+                    </button>
+                  </div>
+                  <div className="hspk-comp-tablewrap">
+                    <table className="hspk-comp-table">
+                      <thead>
+                        <tr>
+                          <th className="col-no">No</th>
+                          <th className="col-name">Uraian</th>
+                          <th className="col-unit">Satuan</th>
+                          <th className="col-coef">Koef.</th>
+                          <th className="col-price">Harga Satuan (Rp)</th>
+                          <th className="col-sub">Subtotal (Rp)</th>
+                          <th className="col-move">Urutan</th>
+                          <th className="col-del" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.length === 0 && (
+                          <tr>
+                            <td colSpan={8} className="hspk-comp-empty">
+                              Belum ada {label.toLowerCase()}. Klik “Dari master”.
+                            </td>
+                          </tr>
+                        )}
+                        {rows.map(({ item, index }, pos) => (
+                          <tr key={`${section}-${item.priceItemId}-${index}`}>
+                            <td className="col-no">{pos + 1}</td>
+                            <td className="col-name" title={item.name}>{item.name}</td>
+                            <td className="col-unit">{item.unit}</td>
+                            <td className="col-coef">
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                className="hspk-coef-input"
+                                value={coefficientText(item)}
+                                title="Koefisien (boleh pakai koma atau titik)"
+                                placeholder="0,0000"
+                                onChange={(event) => updateComponent(index, "coefficient", event.target.value)}
+                              />
+                            </td>
+                            <td className="col-price">
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                className="hspk-price-input"
+                                value={item.unitPrice != null && item.unitPrice !== '' ? Number(item.unitPrice).toLocaleString('id-ID') : ''}
+                                title="Harga Satuan AHSP (Rp)"
+                                placeholder="Harga AHSP"
+                                onChange={(event) => updateComponent(index, "unitPrice", event.target.value)}
+                              />
+                            </td>
+                            <td className="col-sub">
+                              Rp {Math.round(Number(item.coefficient || 0) * Number(item.unitPrice || 0)).toLocaleString('id-ID')}
+                            </td>
+                            <td className="col-move">
+                              <div className="hspk-move-btns">
+                                <button
+                                  type="button"
+                                  title="Naikkan urutan"
+                                  disabled={pos === 0}
+                                  onClick={() => moveComponent(index, -1)}
+                                >
+                                  <ArrowUp size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Turunkan urutan"
+                                  disabled={pos === rows.length - 1}
+                                  onClick={() => moveComponent(index, 1)}
+                                >
+                                  <ArrowDown size={13} />
+                                </button>
+                              </div>
+                            </td>
+                            <td className="col-del">
+                              <button
+                                type="button"
+                                className="hspk-comp-del"
+                                title="Hapus komponen"
+                                onClick={() =>
+                                  setDetail({
+                                    ...detail,
+                                    components: detail.components.filter((_, idx) => idx !== index),
+                                  })
+                                }
+                              >
+                                <Trash2 size={14}/>
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
-                {detail.components.map((item, index) =>
-                  item.section === section && (
-                    <div className="hspk-component-row" key={`${item.priceItemId}-${index}`}>
-                      <input value={item.name} readOnly title={item.name} />
-                      <input value={item.unit} readOnly />
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.000001"
-                        value={item.coefficient}
-                        title="Koefisien"
-                        onChange={(event) => updateComponent(index, "coefficient", event.target.value)}
-                      />
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        min="0"
-                        value={item.unitPrice != null && item.unitPrice !== '' ? Number(item.unitPrice).toLocaleString('id-ID') : ''}
-                        title="Harga Satuan AHSP (Rp)"
-                        placeholder="Harga AHSP"
-                        onChange={(event) => updateComponent(index, "unitPrice", event.target.value)}
-                      />
-                      <span className="hspk-component-subtotal">
-                        Rp {Math.round(Number(item.coefficient || 0) * Number(item.unitPrice || 0)).toLocaleString('id-ID')}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDetail({
-                            ...detail,
-                            components: detail.components.filter((_, idx) => idx !== index),
-                          })
-                        }
-                      >
-                        <Trash2 size={14}/>
-                      </button>
-                    </div>
-                  )
-                )}
-              </div>
-            ))}
+              );
+            })}
 
         {masterType && (
               <div className="hspk-master-search">

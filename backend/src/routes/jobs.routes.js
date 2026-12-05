@@ -332,10 +332,11 @@ router.post('/jobs/from-rab', verifyToken, async (req, res) => {
         grade: grade || null,
         workCategoryId: resolvedCategory,
         discipline: null,
-        components: { create: components.map((component) => ({
+        components: { create: components.map((component, index) => ({
           priceItemId: component.priceItemId,
           section: component.section,
           coefficient: Number(component.coefficient),
+          order: Number.isInteger(component.order) ? component.order : index,
           unitPrice: component.unitPrice != null ? Number(component.unitPrice) : undefined,
         })) },
       },
@@ -529,10 +530,11 @@ router.put('/jobs/:id', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES), async 
         ...(workCategoryId !== undefined ? { workCategoryId: workCategoryId || null } : {}),
         components: {
           deleteMany: {}, // Hapus komponen lama
-          create: components?.map(comp => ({ // Insert ulang berdasarkan form
+          create: components?.map((comp, index) => ({ // Insert ulang berdasarkan form
             priceItemId: comp.priceItemId,
             section: comp.section,
             coefficient: comp.coefficient,
+            order: Number.isInteger(comp.order) ? comp.order : index,
             unitPrice: comp.unitPrice != null ? Number(comp.unitPrice) : undefined,
           })) || []
         }

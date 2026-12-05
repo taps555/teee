@@ -11,7 +11,12 @@ const { resolveGroupTitle } = require('./hspkCodeService');
 async function calculateJobPrice(jobTypeId) {
   const jobType = await prisma.jobType.findUnique({
     where: { id: jobTypeId },
-    include: { components: { include: { priceItem: true } } },
+    include: {
+      components: {
+        include: { priceItem: true },
+        orderBy: [{ section: 'asc' }, { order: 'asc' }, { id: 'asc' }],
+      },
+    },
   });
   
   if (!jobType) return null;
