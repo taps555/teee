@@ -1413,12 +1413,18 @@ async function rapikanAnak(tx, indukBvId) {
 /**
  * Hitung posisi `RabItem.order` untuk sebuah BvItem yang baru akan di-link,
  * berdasarkan urutan tampil BV (`BvItem.order`) di antara saudara-saudaranya.
+ *
+ * PENTING: saudara dibatasi pada scope yang SAMA (project + group + induk).
+ * `RabItem.order` hanya berlaku relatif di dalam grupnya, jadi membandingkan
+ * angka order dari grup lain membuat baris selalu "tenggelam" ke bawah
+ * (mis. grup kecil 3 baris vs grup lain yang order-nya sampai 9).
  */
 async function hitungInsertOrderDariBv(tx, bvItem, finalGroupId) {
   const siblings = await tx.bvItem.findMany({
     where: {
       projectId: bvItem.projectId,
       parentBvItemId: bvItem.parentBvItemId || null,
+      groupId: finalGroupId ?? null,
       linkedRabItemId: { not: null },
       id: { not: bvItem.id },
     },
@@ -1457,6 +1463,9 @@ async function hitungInsertOrderDariBv(tx, bvItem, finalGroupId) {
     where: {
       projectId: bvItem.projectId,
       groupId: finalGroupId,
+      // Hanya dipakai untuk baris root (anak dirapikan lewat rapikanAnak),
+      // jadi scope-nya cukup group + parentId null.
+      parentId: null,
       order: { gte: insertOrder },
     },
     data: { order: { increment: 1 } },
@@ -1939,7 +1948,7 @@ router.post("/bv-items-bulk/sync", verifyToken, authorizeRoles("OWNER", "ADMIN",
     const uniqueItemIds = [...new Set(itemIds)];
     const allItems = await prisma.bvItem.findMany({
       where: { id: { in: uniqueItemIds } },
-      select: { id: true, projectId: true },
+      select: { id: true, projectId: true, linkedRabItemId: true },
     });
     if (allItems.length !== uniqueItemIds.length) {
       return res.status(404).json({ error: "Sebagian item BV tidak ditemukan." });
@@ -2052,8 +2061,15 @@ router.post("/bv-items-bulk/sync", verifyToken, authorizeRoles("OWNER", "ADMIN",
       console.error("Normalize RAB order (sync massal) gagal:", err.message);
     });
 
+    const skippedUnlinked = uniqueItemIds.length - allItems.filter((item) => item.linkedRabItemId).length;
     res.json({
-      message: `Sukses! ${results} item BV berhasil disinkronkan kembali ke RAB.`,
+      message: `Sukses! ${results} item BV berhasil disinkronkan kembali ke RAB.${
+        skippedUnlinked > 0
+          ? ` ${skippedUnlinked} baris dilewati karena belum ter-link ke RAB (pakai "Link ke RAB" dulu).`
+          : ""
+      }`,
+      synced: results,
+      skipped: skippedUnlinked,
     });
   } catch (error) {
     console.error("Error Bulk Sync BV to RAB:", error);
