@@ -486,7 +486,18 @@ router.post('/jobs', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES), async (re
     await validateComponents(components);
     const priceIds = [...new Set(components.map((component) => component.priceItemId))];
     const created = await prisma.jobType.create({
-      data: { name: name.trim(), paymentUnit: paymentUnit.trim(), category: category || null, reference: reference || null, period: parsedPeriod, grade: grade || null, workCategoryId: resolvedWorkCategoryId, discipline: null,        components: { create: components.map((component) => ({ priceItemId: component.priceItemId, section: component.section, coefficient: Number(component.coefficient), unitPrice: component.unitPrice != null ? Number(component.unitPrice) : undefined })) } },
+      data: {
+        name: name.trim(), paymentUnit: paymentUnit.trim(), category: category || null, reference: reference || null, period: parsedPeriod, grade: grade || null, workCategoryId: resolvedWorkCategoryId, discipline: null,
+        components: {
+          create: components.map((component, index) => ({
+            priceItemId: component.priceItemId,
+            section: component.section,
+            coefficient: Number(component.coefficient),
+            order: Number.isInteger(component.order) ? component.order : index,
+            unitPrice: component.unitPrice != null ? Number(component.unitPrice) : undefined,
+          })),
+        },
+      },
       include: { components: { include: { priceItem: true } } },
     });
     const response = { message: 'Item HSPK berhasil ditambahkan.', data: created };
