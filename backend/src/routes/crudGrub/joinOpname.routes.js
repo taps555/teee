@@ -411,7 +411,7 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
 
     const totalContract = rabItems.reduce((sum, it) => {
       if (isParentWithChildren(it)) return sum;
-      return sum + Number(it.rabTotalPrice ?? 0);
+      return sum + Number(it.rapTotalPrice ?? 0);
     }, 0);
 
     const todayKey = getJakartaTodayKey();
@@ -512,15 +512,15 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
         referenceDateKey: todayKey,
       });
       
-      const actualRabTotal = hasChildren ? null : Number(it.rabTotalPrice ?? 0);
+      const actualRapTotal = hasChildren ? null : Number(it.rapTotalPrice ?? 0);
       const weight = hasChildren
         ? null
-        : (totalContract > 0 ? (actualRabTotal / totalContract) * 100 : 0);
+        : (totalContract > 0 ? (actualRapTotal / totalContract) * 100 : 0);
 
       return {
         it,
         hasChildren,
-        actualRabTotal,
+        actualRapTotal,
         weight,
         progressByDate,
         progressEntries,
@@ -530,7 +530,7 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
     });
 
     const items = itemsData.map((data) => {
-      const { it, hasChildren, actualRabTotal, weight, progressByDate, progressEntries, timing } = data;
+      const { it, hasChildren, actualRapTotal, weight, progressByDate, progressEntries, timing } = data;
 
       const rekapProgress = hasChildren ? null : timing.rekapProgress;
       const tsStartKey = timing.tsStartKey;
@@ -585,8 +585,8 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
         name: it.name,
         paymentUnit: hasChildren ? null : it.paymentUnit,
         volume: hasChildren ? null : it.volume,
-        rabTotalPrice: actualRabTotal,
-        satuanHarga: hasChildren ? null : it.rabUnitPrice,
+        rapTotalPrice: actualRapTotal,
+        satuanHarga: hasChildren ? null : it.rapUnitPrice,
         weight,
         groupId: it.groupId,
         groupName: it.groupName,

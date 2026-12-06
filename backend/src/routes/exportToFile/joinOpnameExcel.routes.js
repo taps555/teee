@@ -361,17 +361,17 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
         const isParentWithChildren = (it) =>
           parentIds.has(it.bvItem?.id) || parentRabItemIds.has(it.id);
 
-        // Total kontrak hanya menghitung item daun (non-parent) berdasarkan Nilai RAB
+        // Total kontrak hanya menghitung item daun (non-parent) berdasarkan Nilai RAP
         const totalContract = rabItems.reduce((sum, it) => {
           if (isParentWithChildren(it)) return sum;
-          return sum + Number(it.rabTotalPrice ?? 0);
+          return sum + Number(it.rapTotalPrice ?? 0);
         }, 0);
 
         // Hitung total akumulasi bobot rekap terlaksana (untuk grand total rekap)
         let overallTotalBobot = 0;
         rabItems.forEach((it) => {
           if (!isParentWithChildren(it) && totalContract > 0) {
-            const w = Number(it.rabTotalPrice ?? 0) / totalContract;
+            const w = Number(it.rapTotalPrice ?? 0) / totalContract;
             let sumProg = 0;
             (it.dailyProgress || []).forEach((dp) => {
               sumProg += Number(dp.progressPercent);
@@ -554,10 +554,10 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
         };
 
         const buildItemRowData = (it, hasChildren, isChild) => {
-            const actualRabTotal = hasChildren ? 0 : Number(it.rabTotalPrice ?? 0);
-            const weight = !hasChildren && totalContract > 0 ? (actualRabTotal / totalContract) * 100 : 0;
-            const rawRabUnit = Number(it.rabUnitPrice ?? 0);
-            const unitPrice = rawRabUnit > 0 ? rawRabUnit : (actualRabTotal / (Number(it.volume) || 1));
+            const actualRapTotal = hasChildren ? 0 : Number(it.rapTotalPrice ?? 0);
+            const weight = !hasChildren && totalContract > 0 ? (actualRapTotal / totalContract) * 100 : 0;
+            const rawRapUnit = Number(it.rapUnitPrice ?? 0);
+            const unitPrice = rawRapUnit > 0 ? rawRapUnit : (actualRapTotal / (Number(it.volume) || 1));
             const customCellFills = new Map();
 
             const timing = computeItemScheduleTiming({
@@ -574,7 +574,7 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
               hasChildren ? "" : (it.paymentUnit || "-"),
               hasChildren ? "" : Number(it.volume),
               hasChildren ? "" : unitPrice,
-              hasChildren ? "" : actualRabTotal,
+              hasChildren ? "" : actualRapTotal,
               hasChildren ? "" : weight / 100
             ];
 

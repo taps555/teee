@@ -16,9 +16,9 @@ export default function JoinOpnameTable({
   handleDeletePhoto,
   handleRemoveManualEarlyItem,
   handleSaveProgress,
-  priceLabel = "Nilai RAB",
+  priceLabel = "Nilai RAP",
   getRowId = (item) => item.rabItemId,
-  getRowPrice = (item) => item.rabTotalPrice ?? item.rapTotalPrice,
+  getRowPrice = (item) => item.rapTotalPrice ?? item.rabTotalPrice,
   showSubconMeta = false,
 }) {
   if (!groupedItems || groupedItems.length === 0) {
