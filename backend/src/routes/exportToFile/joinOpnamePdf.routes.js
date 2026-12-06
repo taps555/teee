@@ -124,7 +124,7 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
 
     const totalContract = rabItems.reduce((sum, it) => {
       if (isParentWithChildren(it)) return sum;
-      return sum + Number(it.rabTotalPrice ?? 0);
+      return sum + Number(it.rapTotalPrice ?? 0);
     }, 0);
 
     const projectStartDate = project.startDate ? new Date(project.startDate) : targetDate;
@@ -145,8 +145,8 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
 
       const processed = rabItems.map(it => {
         const hasChildren = isParentWithChildren(it);
-        const actualRabTotal = hasChildren ? 0 : Number(it.rabTotalPrice ?? 0);
-        const weight = !hasChildren && totalContract > 0 ? (actualRabTotal / totalContract) * 100 : 0;
+        const actualRapTotal = hasChildren ? 0 : Number(it.rapTotalPrice ?? 0);
+        const weight = !hasChildren && totalContract > 0 ? (actualRapTotal / totalContract) * 100 : 0;
 
         const timing = computeItemScheduleTiming({
           timeSchedule: it.timeSchedule,
@@ -176,7 +176,7 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
         return {
           it,
           hasChildren,
-          actualRabTotal,
+          actualRapTotal,
           weight,
           maxProgressSoFar: hasChildren ? 0 : timing.rekapProgress,
           timing,

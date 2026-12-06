@@ -334,7 +334,7 @@ test("GET /projects/:projectId/join-opname hides price, weight, rekapProgress, s
     assert.equal(parentWithChild.hasChildren, true);
     assert.equal(parentWithChild.paymentUnit, null);
     assert.equal(parentWithChild.volume, null);
-    assert.equal(parentWithChild.rabTotalPrice, null);
+    assert.equal(parentWithChild.rapTotalPrice, null);
     assert.equal(parentWithChild.satuanHarga, null);
     assert.equal(parentWithChild.weight, null);
     assert.equal(parentWithChild.rekapProgress, null);
@@ -345,9 +345,10 @@ test("GET /projects/:projectId/join-opname hides price, weight, rekapProgress, s
     assert.equal(childItem.isChild, true);
     assert.equal(childItem.paymentUnit, "m2");
     assert.equal(childItem.volume, 10);
-    assert.equal(childItem.rabTotalPrice, 1000000);
-    assert.equal(childItem.satuanHarga, 100000);
-    assert.equal(childItem.weight, 50);
+    assert.equal(childItem.rapTotalPrice, 500000);
+    assert.equal(childItem.satuanHarga, 50000);
+    assert.equal(childItem.weight, 25);
+    assert.equal(childItem.dailyBreakdown[0].bobot, 12.5);
     assert.equal(childItem.rekapProgress, 50);
     assert.equal(childItem.status, "ON PROGRESS");
     assert.equal(childItem.isActiveLate, true);
@@ -357,9 +358,10 @@ test("GET /projects/:projectId/join-opname hides price, weight, rekapProgress, s
     assert.equal(standaloneParent.isChild, false);
     assert.equal(standaloneParent.paymentUnit, "m3");
     assert.equal(standaloneParent.volume, 5);
-    assert.equal(standaloneParent.rabTotalPrice, 1000000);
-    assert.equal(standaloneParent.satuanHarga, 200000);
-    assert.equal(standaloneParent.weight, 50);
+    assert.equal(standaloneParent.rapTotalPrice, 1500000);
+    assert.equal(standaloneParent.satuanHarga, 300000);
+    assert.equal(standaloneParent.weight, 75);
+    assert.equal(standaloneParent.dailyBreakdown[0].bobot, 75);
     assert.equal(standaloneParent.rekapProgress, 100);
     assert.equal(standaloneParent.status, "SELESAI");
     assert.equal(standaloneParent.isLate, false);
