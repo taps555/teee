@@ -76,9 +76,19 @@ function invokeExportRouter(router, { url, query = {} }) {
       res.statusCode = code;
       return res;
     };
+    res.type = (val) => {
+      headers["content-type"] = val;
+      return res;
+    };
+    res.json = (payload) => {
+      res.headersSent = true;
+      resolve({ status: res.statusCode, headers, json: payload, buffer: Buffer.alloc(0) });
+      return res;
+    };
     res.send = (payload) => {
       res.headersSent = true;
-      resolve({ status: res.statusCode, headers, body: payload, buffer: Buffer.from(String(payload)) });
+      const buffer = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload));
+      resolve({ status: res.statusCode, headers, body: payload, buffer });
       return res;
     };
     res.on("finish", () => {
@@ -319,6 +329,63 @@ test("JO Client Excel and PDF exports pull progress and photoUrls from DailyProg
     assert.deepEqual(items[0].photos, ["/uploads/progress-subcon/synced-photo.jpg"]);
     assert.equal(items[1].progNow, 100);
   } finally {
+    loadedPdf.restore();
+  }
+});
+
+test("JO Client PDF previewTicket=1 includes workCategory code and serves inline PDF with proper filename", async () => {
+  const { clearPdfPreviewStore } = require("../../services/pdfPreviewStore");
+  clearPdfPreviewStore();
+  const basePrisma = buildMockPrisma();
+  const mockWithCategory = {
+    ...basePrisma,
+    projectWorkCategory: {
+      findUnique: async ({ where }) => {
+        if (where?.projectId_workCategoryId?.workCategoryId === "cat-mep") {
+          return {
+            isActive: true,
+            workCategory: { id: "cat-mep", code: "MEP", name: "MEP", isActive: true },
+          };
+        }
+        return null;
+      },
+    },
+  };
+
+  const loadedPdf = loadClientExportRouterWithPrisma("./joinOpnamePdf.routes", mockWithCategory);
+  const previewRouter = require("./pdfPreview.routes");
+  try {
+    const ticketRes = await invokeExportRouter(loadedPdf.router, {
+      url: "/proj-1/join-opname/export/pdf",
+      query: { workCategoryId: "cat-mep", type: "daily", date: "2026-11-01", previewTicket: "1" },
+    });
+    assert.equal(ticketRes.status, 200);
+    assert.ok(ticketRes.json?.ticket);
+    assert.equal(
+      ticketRes.json?.fileName,
+      "Join_Opname_Proyek_Client_RAP_MEP_HARIAN_01-11-2026.pdf",
+    );
+    assert.equal(
+      ticketRes.json?.previewUrl,
+      `/api/pdf-preview/${ticketRes.json.ticket}/Join_Opname_Proyek_Client_RAP_MEP_HARIAN_01-11-2026.pdf`,
+    );
+
+    const previewPath = ticketRes.json.previewUrl.replace(/^\/api/, "");
+    const pdfRes = await invokeExportRouter(previewRouter, { url: previewPath });
+    assert.equal(pdfRes.status, 200);
+    assert.equal(pdfRes.headers["content-type"], "application/pdf");
+    assert.match(
+      pdfRes.headers["content-disposition"],
+      /^inline; filename="Join_Opname_Proyek_Client_RAP_MEP_HARIAN_01-11-2026\.pdf"/,
+    );
+    assert.equal(pdfRes.buffer.subarray(0, 5).toString("utf8"), "%PDF-");
+
+    const missingRes = await invokeExportRouter(previewRouter, {
+      url: "/pdf-preview/nonexistent-ticket/Test.pdf",
+    });
+    assert.equal(missingRes.status, 404);
+  } finally {
+    clearPdfPreviewStore();
     loadedPdf.restore();
   }
 });

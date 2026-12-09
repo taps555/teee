@@ -19,6 +19,10 @@ const {
   fmtDate,
   streamJoinOpnamePdf,
 } = require("../../services/joinOpnamePdfService");
+const {
+  createPdfPreviewTicket,
+  renderPdfToBuffer,
+} = require("../../services/pdfPreviewStore");
 
 function statusFor(rekapPercent) {
   return statusForProgress(rekapPercent);
@@ -27,21 +31,24 @@ function statusFor(rekapPercent) {
 router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
   try {
     const { projectId } = req.params;
-    const { discipline, workCategoryId, workSubCategoryId, date, type = "daily" } = req.query;
+    const { discipline, workCategoryId, workSubCategoryId, date, type = "daily", previewTicket } = req.query;
 
     const project = await prisma.project.findUnique({ where: { id: projectId } });
     if (!project) return res.status(404).send("Project not found");
 
     let itemWhere = {};
+    let activeCategoryCode = null;
     if (workCategoryId) {
       const config = await prisma.projectWorkCategory.findUnique({
         where: { projectId_workCategoryId: { projectId, workCategoryId } },
         include: { workCategory: true },
       });
       if (config && config.isActive && config.workCategory?.isActive) {
+        activeCategoryCode = config.workCategory.code || null;
         itemWhere = buildWorkCategoryItemWhere({ workCategoryId, categoryCode: config.workCategory.code });
       }
     } else if (discipline && discipline !== 'General') {
+      activeCategoryCode = discipline;
       itemWhere = buildWorkCategoryItemWhere({ categoryCode: discipline });
     }
 
@@ -295,17 +302,27 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
     }
 
     const titleType = { "daily": "HARIAN", "weekly": "MINGGUAN", "monthly": "BULANAN", "overall": "KESELURUHAN" }[type] || "HARIAN";
+    const catTitle = activeCategoryCode ? ` - ${String(activeCategoryCode).toUpperCase()}` : "";
     const subTitle = targetSubCategory ? ` (${targetSubCategory.code.toUpperCase()})` : "";
-    const fullTitle = `LAPORAN JOIN OPNAME - ${titleType}${discipline && discipline !== "General" ? " - " + discipline.toUpperCase() : ""}${subTitle}`;
-    const safeProjectName = (project.name || "Project").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
-    const discPart = discipline && discipline !== "General" ? `_${discipline.replace(/[^a-z0-9]+/gi, "_").toUpperCase()}` : "";
+    const fullTitle = `LAPORAN JOIN OPNAME - ${titleType}${catTitle}${subTitle}`;
+    const safeProjectName = (project.name || "Project").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "") || "Project";
+    const discPart = activeCategoryCode ? `_${String(activeCategoryCode).replace(/[^a-z0-9]+/gi, "_").toUpperCase()}` : "";
     const subFilePart = targetSubCategory ? `_${targetSubCategory.code.replace(/[^a-z0-9]+/gi, "_").toUpperCase()}` : "";
     const datePart = `${String(targetDate.getDate()).padStart(2, "0")}-${String(targetDate.getMonth() + 1).padStart(2, "0")}-${targetDate.getFullYear()}`;
     const fileName = `Join_Opname_${safeProjectName}${discPart}${subFilePart}_${titleType}_${datePart}.pdf`;
+
+    if (previewTicket === "1" || previewTicket === "true") {
+      const buffer = await renderPdfToBuffer((out) =>
+        streamJoinOpnamePdf({ project, targetDate, fullTitle, categories, documentTitle: fileName }, out),
+      );
+      const { ticket, fileName: safeName, previewUrl } = createPdfPreviewTicket({ buffer, fileName });
+      return res.json({ ticket, fileName: safeName, previewUrl });
+    }
+
     res.setHeader("Content-disposition", `inline; filename="${fileName}"`);
     res.setHeader("Content-type", "application/pdf");
 
-    streamJoinOpnamePdf({ project, targetDate, fullTitle, categories }, res);
+    streamJoinOpnamePdf({ project, targetDate, fullTitle, categories, documentTitle: fileName }, res);
   } catch (error) {
     console.error(error);
     if (!res.headersSent) res.status(500).json({ error: error.message });

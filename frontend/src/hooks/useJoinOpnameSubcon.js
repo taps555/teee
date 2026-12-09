@@ -2,6 +2,10 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import toast from "react-hot-toast";
 import { joinOpnameSubconService } from "../services/joinOpnameSubconService";
 import { toInputDate } from "../services/utils";
+import {
+  matchesJoinOpnameSearch,
+  filterBreakdownItemsBySearch,
+} from "../utils/joinOpnameSearch";
 
 function getLocalTodayInputDate() {
   const now = new Date();
@@ -39,6 +43,7 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
   const [unsavedChanges, setUnsavedChanges] = useState(new Set());
   const [savingBatch, setSavingBatch] = useState(false);
   const [scheduleFilter, setScheduleFilter] = useState("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
   const [manualEarlyByDate, setManualEarlyByDate] = useState({});
 
   const requestSeqRef = useRef(0);
@@ -200,6 +205,7 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
     setUnsavedChanges(new Set());
     setManualEarlyByDate({});
     setScheduleFilter("ALL");
+    setSearchQuery("");
     onProjectChange?.(nextProjectId || null);
     return true;
   };
@@ -556,6 +562,7 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
       }
 
       if (!shouldInclude) return;
+      if (!matchesJoinOpnameSearch(item, searchQuery)) return;
 
       counts.ALL += 1;
       if (rowTimingMode === "EARLY") counts.EARLY += 1;
@@ -592,7 +599,12 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
       scheduleFilterCounts: counts,
       earlyCandidates: candidates,
     };
-  }, [items, selectedDate, manualEarlySet, scheduleFilter]);
+  }, [items, selectedDate, manualEarlySet, scheduleFilter, searchQuery]);
+
+  const filteredBreakdownItems = useMemo(
+    () => filterBreakdownItemsBySearch(items, searchQuery),
+    [items, searchQuery],
+  );
 
   const selectedDay = useMemo(
     () => days.find((day) => toInputDate(day.date) === selectedDate),
@@ -700,6 +712,7 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
     totalDays,
     startDate,
     groupedItems,
+    filteredBreakdownItems,
     selectedDay,
     summary,
     unsavedChanges,
@@ -707,6 +720,8 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
     scheduleFilter,
     setScheduleFilter,
     scheduleFilterCounts,
+    searchQuery,
+    setSearchQuery,
     earlyCandidates,
     handleAddManualEarlyItems,
     handleRemoveManualEarlyItem,

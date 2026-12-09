@@ -582,7 +582,7 @@ function drawItemRowWithSplit({
  * dengan penyesuaian lebar kertas A4 dan pemecahan baris foto lintas halaman.
  */
 function streamJoinOpnamePdf(
-  { project, targetDate, fullTitle, categories, extraHeaderRows = [] },
+  { project, targetDate, fullTitle, categories, extraHeaderRows = [], documentTitle },
   outStream,
   options = {},
 ) {
@@ -591,6 +591,9 @@ function streamJoinOpnamePdf(
     size: "A4",
     layout: "portrait",
     margin: MARGIN,
+    info: {
+      Title: documentTitle || fullTitle || "Laporan Join Opname",
+    },
   });
   doc.pipe(outStream);
 
