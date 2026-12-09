@@ -6,6 +6,10 @@ const {
   computeItemScheduleTiming,
   formatScheduleTimingBadge,
 } = require("./scheduleStatusHelper");
+const {
+  loadEffectiveProgressContext,
+  resolveEffectiveDailyProgress,
+} = require("./effectiveProgressService");
 
 const ITEM_COLORS = ["FFFFE6E6", "FFE6F3FF", "FFE6FFE6", "FFFFF2E6", "FFF2E6FF", "FFE6FFFF", "FFFFF9E6", "FFFFE6F9"];
 
@@ -488,6 +492,17 @@ async function buildTimeScheduleSheet(
     allItems.push(...g.items);
     (g.children || []).forEach(sg => allItems.push(...sg.items));
   });
+
+  const effectiveCtx = await loadEffectiveProgressContext(prisma, [projectId]);
+  for (const it of allItems) {
+    const eff = resolveEffectiveDailyProgress(
+      effectiveCtx,
+      projectId,
+      it.id,
+      it.dailyProgress,
+    );
+    it.dailyProgress = eff.entries;
+  }
 
   let minDate = project.startDate ? new Date(project.startDate) : null;
   let maxDate = minDate ? new Date(minDate) : null;

@@ -244,3 +244,81 @@ test("JO Client PDF export calculates item weights from RAP total price", async 
     loaded.restore();
   }
 });
+
+function buildSyncedMockPrisma() {
+  const base = buildMockPrisma();
+  return {
+    ...base,
+    spkContract: {
+      findMany: async () => [
+        {
+          id: "spk-1",
+          projectId: "proj-1",
+          spkNumber: "001/SPK",
+          status: "DITANDATANGANI",
+          snapshot: {
+            workScope: [
+              { poJasaItemId: "poj-1", rabItemId: "rab-1", totalPrice: 500000 },
+            ],
+          },
+        },
+      ],
+    },
+    purchaseOrderItem: { findMany: async () => [] },
+    dailyProgressSubcon: {
+      findMany: async () => [
+        {
+          id: "dps-1",
+          spkContractId: "spk-1",
+          poJasaItemId: "poj-1",
+          date: new Date("2026-11-01T00:00:00.000Z"),
+          progressPercent: 80,
+          photoUrls: ["/uploads/progress-subcon/synced-photo.jpg"],
+        },
+      ],
+    },
+  };
+}
+
+test("JO Client Excel and PDF exports pull progress and photoUrls from DailyProgressSubcon with Opsi A fallback", async () => {
+  const loadedExcel = loadClientExportRouterWithPrisma("./joinOpnameExcel.routes", buildSyncedMockPrisma());
+  try {
+    const resExcel = await invokeExportRouter(loadedExcel.router, {
+      url: "/proj-1/join-opname/export/excel",
+      query: { type: "daily", date: "2026-11-01" },
+    });
+    assert.equal(resExcel.status, 200);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(resExcel.buffer);
+    const ws = wb.getWorksheet("General");
+    let rowA = null;
+    let totalProgressRow = null;
+    ws.eachRow((row) => {
+      if (row.getCell(3).value === "Item A") rowA = row;
+      if (row.getCell(3).value === "TOTAL PROGRESS") totalProgressRow = row;
+    });
+    assert.ok(rowA && totalProgressRow);
+    // Item A now uses 80% from DailyProgressSubcon -> bobot = 0.25 * 0.8 = 0.2
+    assert.equal(rowA.getCell(11).value, 0.2);
+    // Item B falls back to DailyProgress (100% * 0.75 = 0.75) -> total = 0.95
+    assert.equal(totalProgressRow.getCell(11).value, 0.95);
+  } finally {
+    loadedExcel.restore();
+  }
+
+  const loadedPdf = loadClientExportRouterWithPrisma("./joinOpnamePdf.routes", buildSyncedMockPrisma());
+  try {
+    const resPdf = await invokeExportRouter(loadedPdf.router, {
+      url: "/proj-1/join-opname/export/pdf",
+      query: { type: "daily", date: "2026-11-01" },
+    });
+    assert.equal(resPdf.status, 200);
+    const payload = loadedPdf.getCapturedPdfPayload();
+    const items = payload.categories[0].items;
+    assert.equal(items[0].progNow, 80);
+    assert.deepEqual(items[0].photos, ["/uploads/progress-subcon/synced-photo.jpg"]);
+    assert.equal(items[1].progNow, 100);
+  } finally {
+    loadedPdf.restore();
+  }
+});

@@ -7,6 +7,10 @@ const {
   statusForProgress,
   formatStatusWithTiming,
 } = require("../../services/scheduleStatusHelper");
+const {
+  loadEffectiveProgressContext,
+  resolveEffectiveDailyProgress,
+} = require("../../services/effectiveProgressService");
 const router = express.Router();
 const ExcelJS = require("exceljs");
 const { PrismaClient } = require("@prisma/client");
@@ -144,6 +148,26 @@ router.get("/:projectId/join-opname/export/excel", async (req, res) => {
       },
       orderBy: { order: "asc" },
     });
+
+    const effectiveCtx = await loadEffectiveProgressContext(prisma, [projectId]);
+    const applyEffectiveProgress = (list = []) => {
+      for (const it of list) {
+        const eff = resolveEffectiveDailyProgress(
+          effectiveCtx,
+          projectId,
+          it.id,
+          it.dailyProgress,
+        );
+        it.dailyProgress = eff.entries;
+      }
+    };
+    for (const g of allGroups) {
+      applyEffectiveProgress(g.items);
+      for (const c of g.children || []) {
+        applyEffectiveProgress(c.items);
+      }
+    }
+    applyEffectiveProgress(allUngroupedItems);
 
     const wb = new ExcelJS.Workbook();
     const existingSheetNames = new Set();

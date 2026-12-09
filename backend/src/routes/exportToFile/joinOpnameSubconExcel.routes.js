@@ -83,7 +83,9 @@ function makeSafeSheetName(rawName, existingSheetNames) {
  * sudah berstatus DITANDATANGANI / SELESAI.
  */
 function buildSubconExcelTargets(context, { workCategoryId = null } = {}) {
-  const unlockedCategories = (context.categories || []).filter((c) => c.unlocked);
+  const unlockedCategories = (context.categories || []).filter(
+    (c) => c.unlocked && (!c.isNonSubcon || workCategoryId === c.workCategoryId),
+  );
   const filteredCats = workCategoryId
     ? unlockedCategories.filter((c) => c.workCategoryId === workCategoryId)
     : unlockedCategories;

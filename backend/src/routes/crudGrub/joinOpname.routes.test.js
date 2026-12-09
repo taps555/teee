@@ -66,82 +66,18 @@ function invokeRouter(
   });
 }
 
-test("DELETE /rab-items/:id/progress/photo returns 400 when date or photoUrl missing", async () => {
+test("PUT /rab-items/:id/progress and DELETE /rab-items/:id/progress/photo return 403 (JO Client read-only)", async () => {
   const loaded = loadJoinOpnameRouterWithPrisma({});
   try {
-    const res1 = await invokeRouter(loaded.router, {
-      method: "DELETE",
-      url: "/rab-items/item-1/progress/photo",
-      body: { date: "2026-11-26" },
+    const resPut = await invokeRouter(loaded.router, {
+      method: "PUT",
+      url: "/rab-items/item-1/progress",
+      body: { date: "2026-11-26", progressPercent: 50 },
     });
-    assert.equal(res1.status, 400);
+    assert.equal(resPut.status, 403);
+    assert.match(resPut.body.error, /read-only/i);
 
-    const res2 = await invokeRouter(loaded.router, {
-      method: "DELETE",
-      url: "/rab-items/item-1/progress/photo",
-      body: { photoUrl: "/uploads/progress/test.jpg" },
-    });
-    assert.equal(res2.status, 400);
-  } finally {
-    loaded.restore();
-  }
-});
-
-test("DELETE /rab-items/:id/progress/photo returns 400 for invalid date or unsafe photoUrl", async () => {
-  const loaded = loadJoinOpnameRouterWithPrisma({});
-  try {
-    const badDate = await invokeRouter(loaded.router, {
-      method: "DELETE",
-      url: "/rab-items/item-1/progress/photo",
-      body: {
-        date: "not-a-date",
-        photoUrl: "/uploads/progress/test.jpg",
-      },
-    });
-    assert.equal(badDate.status, 400);
-
-    const traversal = await invokeRouter(loaded.router, {
-      method: "DELETE",
-      url: "/rab-items/item-1/progress/photo",
-      body: {
-        date: "2026-11-26",
-        photoUrl: "/uploads/progress/../../secret.txt",
-      },
-    });
-    assert.equal(traversal.status, 400);
-
-    const wrongPrefix = await invokeRouter(loaded.router, {
-      method: "DELETE",
-      url: "/rab-items/item-1/progress/photo",
-      body: {
-        date: "2026-11-26",
-        photoUrl: "/uploads/surveys/test.jpg",
-      },
-    });
-    assert.equal(wrongPrefix.status, 400);
-  } finally {
-    loaded.restore();
-  }
-});
-
-test("DELETE /rab-items/:id/progress/photo returns 404 when progress or photoUrl not found", async () => {
-  let mode = "no-progress";
-  const mockPrisma = {
-    dailyProgress: {
-      findUnique: async () => {
-        if (mode === "no-progress") return null;
-        return {
-          id: "dp-1",
-          rabItemId: "item-1",
-          date: new Date("2026-11-26T00:00:00.000Z"),
-          photoUrls: ["/uploads/progress/other.jpg"],
-        };
-      },
-    },
-  };
-  const loaded = loadJoinOpnameRouterWithPrisma(mockPrisma);
-  try {
-    const res1 = await invokeRouter(loaded.router, {
+    const resDelete = await invokeRouter(loaded.router, {
       method: "DELETE",
       url: "/rab-items/item-1/progress/photo",
       body: {
@@ -149,89 +85,9 @@ test("DELETE /rab-items/:id/progress/photo returns 404 when progress or photoUrl
         photoUrl: "/uploads/progress/test.jpg",
       },
     });
-    assert.equal(res1.status, 404);
-
-    mode = "no-photo";
-    const res2 = await invokeRouter(loaded.router, {
-      method: "DELETE",
-      url: "/rab-items/item-1/progress/photo",
-      body: {
-        date: "2026-11-26",
-        photoUrl: "/uploads/progress/test.jpg",
-      },
-    });
-    assert.equal(res2.status, 404);
+    assert.equal(resDelete.status, 403);
+    assert.match(resDelete.body.error, /read-only/i);
   } finally {
-    loaded.restore();
-  }
-});
-
-test("DELETE /rab-items/:id/progress/photo removes photoUrl from DB and unlinks file on disk", async () => {
-  const uploadDir = path.resolve(process.cwd(), "public/uploads/progress");
-  fs.mkdirSync(uploadDir, { recursive: true });
-  const filename = `progress-test-${Date.now()}.jpg`;
-  const filePath = path.join(uploadDir, filename);
-  fs.writeFileSync(filePath, "dummy-image");
-  const targetUrl = `/uploads/progress/${filename}`;
-  const keptUrl = "/uploads/progress/progress-keep.jpg";
-
-  let updatedData = null;
-  let capturedWhere = null;
-
-  const mockPrisma = {
-    dailyProgress: {
-      findUnique: async ({ where }) => {
-        capturedWhere = where;
-        return {
-          id: "dp-1",
-          rabItemId: "item-1",
-          date: new Date("2026-11-26T00:00:00.000Z"),
-          progressPercent: 50,
-          photoUrls: [targetUrl, keptUrl],
-        };
-      },
-      update: async ({ where, data }) => {
-        updatedData = { where, data };
-        return {
-          id: "dp-1",
-          rabItemId: "item-1",
-          date: new Date("2026-11-26T00:00:00.000Z"),
-          progressPercent: 50,
-          photoUrls: data.photoUrls,
-        };
-      },
-    },
-  };
-
-  const loaded = loadJoinOpnameRouterWithPrisma(mockPrisma);
-  try {
-    const res = await invokeRouter(loaded.router, {
-      method: "DELETE",
-      url: "/rab-items/item-1/progress/photo",
-      body: {
-        date: "2026-11-26",
-        photoUrl: targetUrl,
-      },
-    });
-
-    assert.equal(res.status, 200);
-    assert.deepEqual(capturedWhere, {
-      rabItemId_date: {
-        rabItemId: "item-1",
-        date: new Date("2026-11-26T00:00:00.000Z"),
-      },
-    });
-    assert.deepEqual(updatedData, {
-      where: { id: "dp-1" },
-      data: { photoUrls: [keptUrl] },
-    });
-    assert.deepEqual(res.body.data.photoUrls, [keptUrl]);
-
-    // Wait briefly for async fs.unlink callback
-    await new Promise((r) => setTimeout(r, 80));
-    assert.equal(fs.existsSync(filePath), false);
-  } finally {
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     loaded.restore();
   }
 });
@@ -468,33 +324,139 @@ test("GET /projects/:projectId/join-opname expands days for early/late progress 
   }
 });
 
-test("PUT /rab-items/:id/progress rejects new entry after TS endDate when item already reached 100% by endDate", async () => {
+test("GET /projects/:projectId/join-opname syncs DailyProgressSubcon + Opsi A fallback and builds dailySummary + cumulativeProgress", async () => {
+  const startDate = new Date("2026-11-01T00:00:00.000Z");
   const mockPrisma = {
-    rabItem: {
-      findUnique: async () => ({
-        id: "rab-1",
-        timeSchedule: {
-          startDate: new Date("2026-11-10T00:00:00.000Z"),
-          endDate: new Date("2026-11-12T00:00:00.000Z"),
-        },
-      }),
+    project: {
+      findUnique: async () => ({ id: "proj-sync", name: "Sync Project", startDate }),
     },
-    dailyProgress: {
+    spkContract: {
       findMany: async () => [
-        { date: new Date("2026-11-12T00:00:00.000Z"), progressPercent: 100, photoUrls: [] },
+        {
+          id: "spk-1",
+          projectId: "proj-sync",
+          spkNumber: "001/SPK",
+          status: "DITANDATANGANI",
+          snapshot: {
+            workScope: [
+              { poJasaItemId: "poj-1", rabItemId: "rab-sub", totalPrice: 1000000 },
+              { poJasaItemId: "poj-2", rabItemId: "rab-legacy", totalPrice: 1000000 },
+            ],
+          },
+        },
       ],
+    },
+    purchaseOrderItem: { findMany: async () => [] },
+    dailyProgressSubcon: {
+      findMany: async () => [
+        {
+          id: "dps-1",
+          spkContractId: "spk-1",
+          poJasaItemId: "poj-1",
+          date: new Date("2026-11-01T00:00:00.000Z"),
+          progressPercent: 40,
+          photoUrls: ["/uploads/progress-subcon/s1.jpg"],
+        },
+        {
+          id: "dps-2",
+          spkContractId: "spk-1",
+          poJasaItemId: "poj-1",
+          date: new Date("2026-11-02T00:00:00.000Z"),
+          progressPercent: 60,
+          photoUrls: [],
+        },
+      ],
+    },
+    rabGroup: {
+      findMany: async () => [
+        {
+          id: "grp-1",
+          name: "PEKERJAAN UTAMA",
+          items: [
+            {
+              id: "rab-sub",
+              name: "Item Subcon",
+              paymentUnit: "m2",
+              volume: 10,
+              rapTotalPrice: 1000000,
+              rapUnitPrice: 100000,
+              groupId: "grp-1",
+              parentId: null,
+              bvItem: { id: "bv-1", parentBvItemId: null },
+              dailyProgress: [
+                { date: new Date("2026-11-01T00:00:00.000Z"), progressPercent: 5, photoUrls: ["/uploads/progress/old.jpg"] },
+              ],
+              timeSchedule: {
+                startDate: new Date("2026-11-01T00:00:00.000Z"),
+                endDate: new Date("2026-11-02T00:00:00.000Z"),
+              },
+            },
+            {
+              id: "rab-legacy",
+              name: "Item Fallback Lama",
+              paymentUnit: "m2",
+              volume: 10,
+              rapTotalPrice: 1000000,
+              rapUnitPrice: 100000,
+              groupId: "grp-1",
+              parentId: null,
+              bvItem: { id: "bv-2", parentBvItemId: null },
+              dailyProgress: [
+                { date: new Date("2026-11-01T00:00:00.000Z"), progressPercent: 50, photoUrls: ["/uploads/progress/legacy.jpg"] },
+              ],
+              timeSchedule: {
+                startDate: new Date("2026-11-01T00:00:00.000Z"),
+                endDate: new Date("2026-11-02T00:00:00.000Z"),
+              },
+            },
+          ],
+          children: [],
+        },
+      ],
+    },
+    rabItem: { findMany: async () => [] },
+    timeSchedule: {
+      aggregate: async () => ({
+        _min: { startDate: new Date("2026-11-01T00:00:00.000Z") },
+        _max: { endDate: new Date("2026-11-02T00:00:00.000Z") },
+      }),
     },
   };
 
   const loaded = loadJoinOpnameRouterWithPrisma(mockPrisma);
   try {
     const res = await invokeRouter(loaded.router, {
-      method: "PUT",
-      url: "/rab-items/rab-1/progress",
-      body: { date: "2026-11-15", progressPercent: 0 },
+      method: "GET",
+      url: "/projects/proj-sync/join-opname",
     });
-    assert.equal(res.status, 400);
-    assert.match(res.body.error, /100%/);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.readOnly, true);
+    assert.equal(res.body.items.length, 2);
+
+    const [subItem, legacyItem] = res.body.items;
+    assert.equal(subItem.progressSource, "SUBCON");
+    assert.equal(subItem.rekapProgress, 100);
+    assert.deepEqual(subItem.progressEntries["2026-11-01"].photoUrls, ["/uploads/progress-subcon/s1.jpg"]);
+    assert.equal(subItem.dailyBreakdown[0].cumulativeProgress, 40);
+    assert.equal(subItem.dailyBreakdown[1].cumulativeProgress, 100);
+
+    assert.equal(legacyItem.progressSource, "LEGACY_CLIENT");
+    assert.equal(legacyItem.rekapProgress, 50);
+    assert.deepEqual(legacyItem.progressEntries["2026-11-01"].photoUrls, ["/uploads/progress/legacy.jpg"]);
+    assert.equal(legacyItem.dailyBreakdown[0].cumulativeProgress, 50);
+    assert.equal(legacyItem.dailyBreakdown[1].cumulativeProgress, 50);
+
+    assert.equal(res.body.dailySummary.length, res.body.days.length);
+    assert.ok(res.body.dailySummary.length >= 2);
+    // Day 1: 50%*40% + 50%*50% = 20 + 25 = 45%
+    assert.equal(res.body.dailySummary[0].dailyWeight, 45);
+    assert.equal(res.body.dailySummary[0].cumulativeWeight, 45);
+    assert.equal(res.body.dailySummary[0].itemCount, 2);
+    assert.equal(res.body.dailySummary[0].photoCount, 2);
+    // Day 2: 50%*60% = 30%, cumulative = 75%
+    assert.equal(res.body.dailySummary[1].dailyWeight, 30);
+    assert.equal(res.body.dailySummary[1].cumulativeWeight, 75);
+    assert.equal(res.body.dailySummary[1].itemCount, 1);
   } finally {
     loaded.restore();
   }
