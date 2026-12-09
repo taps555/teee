@@ -55,6 +55,10 @@ function invokeExportRouter(router, { url, query = {} }) {
       res.statusCode = code;
       return res;
     };
+    res.type = (val) => {
+      headers["content-type"] = val;
+      return res;
+    };
     res.json = (payload) => {
       res.headersSent = true;
       resolve({ status: res.statusCode, headers, json: payload, buffer: Buffer.alloc(0) });
@@ -62,7 +66,8 @@ function invokeExportRouter(router, { url, query = {} }) {
     };
     res.send = (payload) => {
       res.headersSent = true;
-      resolve({ status: res.statusCode, headers, body: payload, buffer: Buffer.from(String(payload)) });
+      const buffer = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload));
+      resolve({ status: res.statusCode, headers, body: payload, buffer });
       return res;
     };
     res.on("finish", () => {
@@ -269,6 +274,45 @@ test("JO Subcon PDF export rejects locked category and streams valid PDF for unl
     );
     assert.equal(resOk.buffer.subarray(0, 5).toString("utf8"), "%PDF-");
   } finally {
+    loaded.restore();
+  }
+});
+
+test("JO Subcon PDF previewTicket=1 returns ticket URL and serves inline PDF with Subcon filename", async () => {
+  const { clearPdfPreviewStore } = require("../../services/pdfPreviewStore");
+  clearPdfPreviewStore();
+  const loaded = loadExportRouterWithPrisma(
+    "./joinOpnameSubconPdf.routes",
+    buildMockPrisma({ unlocked: true }),
+  );
+  const previewRouter = require("./pdfPreview.routes");
+  try {
+    const ticketRes = await invokeExportRouter(loaded.router, {
+      url: "/proj-1/join-opname-subcon/export/pdf",
+      query: { workCategoryId: "cat-mep", type: "daily", date: "2026-11-01", previewTicket: "1" },
+    });
+    assert.equal(ticketRes.status, 200);
+    assert.ok(ticketRes.json?.ticket);
+    assert.equal(
+      ticketRes.json?.fileName,
+      "Join_Opname_Subcon_Proyek_Export_Uji_MEP_HARIAN_01-11-2026.pdf",
+    );
+    assert.equal(
+      ticketRes.json?.previewUrl,
+      `/api/pdf-preview/${ticketRes.json.ticket}/Join_Opname_Subcon_Proyek_Export_Uji_MEP_HARIAN_01-11-2026.pdf`,
+    );
+
+    const previewPath = ticketRes.json.previewUrl.replace(/^\/api/, "");
+    const pdfRes = await invokeExportRouter(previewRouter, { url: previewPath });
+    assert.equal(pdfRes.status, 200);
+    assert.equal(pdfRes.headers["content-type"], "application/pdf");
+    assert.match(
+      pdfRes.headers["content-disposition"],
+      /^inline; filename="Join_Opname_Subcon_Proyek_Export_Uji_MEP_HARIAN_01-11-2026\.pdf"/,
+    );
+    assert.equal(pdfRes.buffer.subarray(0, 5).toString("utf8"), "%PDF-");
+  } finally {
+    clearPdfPreviewStore();
     loaded.restore();
   }
 });

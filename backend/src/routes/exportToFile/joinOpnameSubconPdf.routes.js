@@ -11,6 +11,10 @@ const {
   streamJoinOpnamePdf,
 } = require("../../services/joinOpnamePdfService");
 const {
+  createPdfPreviewTicket,
+  renderPdfToBuffer,
+} = require("../../services/pdfPreviewStore");
+const {
   loadSubconProjectContext,
   buildJoinOpnameSubconPayload,
 } = require("../../services/joinOpnameSubconService");
@@ -20,8 +24,14 @@ const router = express.Router();
 router.get("/:projectId/join-opname-subcon/export/pdf", async (req, res) => {
   try {
     const { projectId } = req.params;
-    const { workCategoryId, discipline, workSubCategoryId, date, type = "daily" } =
-      req.query;
+    const {
+      workCategoryId,
+      discipline,
+      workSubCategoryId,
+      date,
+      type = "daily",
+      previewTicket,
+    } = req.query;
 
     const context = await loadSubconProjectContext(prisma, projectId);
     if (!context) return res.status(404).send("Project not found");
@@ -203,7 +213,7 @@ router.get("/:projectId/join-opname-subcon/export/pdf", async (req, res) => {
 
     const safeProjectName = (project.name || "Project")
       .replace(/[^a-z0-9]+/gi, "_")
-      .replace(/^_+|_+$/g, "");
+      .replace(/^_+|_+$/g, "") || "Project";
     const catPart = payload.activeWorkCategoryCode
       ? `_${String(payload.activeWorkCategoryCode).replace(/[^a-z0-9]+/gi, "_").toUpperCase()}`
       : "";
@@ -213,11 +223,39 @@ router.get("/:projectId/join-opname-subcon/export/pdf", async (req, res) => {
     const datePart = `${String(targetDate.getDate()).padStart(2, "0")}-${String(targetDate.getMonth() + 1).padStart(2, "0")}-${targetDate.getFullYear()}`;
     const fileName = `Join_Opname_Subcon_${safeProjectName}${catPart}${subFilePart}_${titleType}_${datePart}.pdf`;
 
+    if (previewTicket === "1" || previewTicket === "true") {
+      const buffer = await renderPdfToBuffer((out) =>
+        streamJoinOpnamePdf(
+          {
+            project,
+            targetDate,
+            fullTitle,
+            categories,
+            extraHeaderRows,
+            documentTitle: fileName,
+          },
+          out,
+        ),
+      );
+      const { ticket, fileName: safeName, previewUrl } = createPdfPreviewTicket({
+        buffer,
+        fileName,
+      });
+      return res.json({ ticket, fileName: safeName, previewUrl });
+    }
+
     res.setHeader("Content-disposition", `inline; filename="${fileName}"`);
     res.setHeader("Content-type", "application/pdf");
 
     streamJoinOpnamePdf(
-      { project, targetDate, fullTitle, categories, extraHeaderRows },
+      {
+        project,
+        targetDate,
+        fullTitle,
+        categories,
+        extraHeaderRows,
+        documentTitle: fileName,
+      },
       res,
     );
   } catch (error) {
