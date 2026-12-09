@@ -20,6 +20,7 @@ import toast from "react-hot-toast";
 
 function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
   const dailyTableWrapperRef = React.useRef(null);
+  const rekapCardRef = React.useRef(null);
 
   const {
     projectId,
@@ -322,6 +323,7 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                       Kategori Pekerjaan (Berdasarkan SPK Subcon Ditandatangani)
                     </h2>
                     <div
+                      className="jo-chip-scroll-row"
                       style={{
                         display: "flex",
                         gap: "8px",
@@ -396,6 +398,7 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                           </span>
                         </div>
                         <div
+                          className="jo-chip-scroll-row"
                           style={{
                             display: "flex",
                             gap: "8px",
@@ -522,7 +525,7 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                         }
                       />
                     )}
-                    <div className="jo-card jo-table-card">
+                    <div className="jo-card jo-table-card" ref={rekapCardRef}>
                       <div className="jo-table-header">
                         <div>
                           <h2>
@@ -537,6 +540,7 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                           </p>
                         </div>
                         <div
+                          className="jo-table-actions"
                           style={{
                             display: "flex",
                             gap: "10px",
@@ -695,6 +699,9 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                               hari berdasarkan nilai deal SPK Subcon.
                             </p>
                           </div>
+                        </div>
+                        <div className="jo-mobile-scroll-hint">
+                          ← Geser tabel ke samping untuk melihat detail per tanggal →
                         </div>
                         <div
                           className="jo-table-wrapper"
@@ -912,10 +919,17 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                                                         ),
                                                       },
                                                     });
-                                                    window.scrollTo({
-                                                      top: 0,
-                                                      behavior: "smooth",
-                                                    });
+                                                    if (rekapCardRef.current) {
+                                                      rekapCardRef.current.scrollIntoView({
+                                                        behavior: "smooth",
+                                                        block: "start",
+                                                      });
+                                                    } else {
+                                                      window.scrollTo({
+                                                        top: 0,
+                                                        behavior: "smooth",
+                                                      });
+                                                    }
                                                   }}
                                                   className="jo-btn jo-btn-secondary"
                                                   style={{
@@ -1068,6 +1082,28 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                             </tfoot>
                           </table>
                         </div>
+                      </div>
+                    )}
+
+                    {!isLockedView && unsavedChanges?.size > 0 && (
+                      <div className="jo-mobile-sticky-save-bar">
+                        <div className="jo-mobile-sticky-save-info">
+                          <strong>{unsavedChanges.size} pekerjaan</strong> belum disimpan
+                        </div>
+                        <button
+                          type="button"
+                          className="jo-btn jo-btn-save"
+                          onClick={handleSaveAllProgress}
+                          disabled={savingBatch}
+                          style={{
+                            backgroundColor: "#10b981",
+                            borderColor: "#10b981",
+                          }}
+                        >
+                          {savingBatch
+                            ? "Menyimpan..."
+                            : `Simpan Semua (${unsavedChanges.size})`}
+                        </button>
                       </div>
                     )}
                   </>

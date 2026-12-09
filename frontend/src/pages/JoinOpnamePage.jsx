@@ -14,6 +14,7 @@ import toast from "react-hot-toast";
 
 function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
   const dailyTableWrapperRef = React.useRef(null);
+  const rekapCardRef = React.useRef(null);
 
   const {
     projectId, projectList, loadingProjects, projectError,
@@ -168,7 +169,7 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                   <h2 style={{ fontSize: '13px', fontWeight: 600, color: '#9ca3af', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                     Label Utama (Kategori)
                   </h2>
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <div className="jo-chip-scroll-row" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                     <button
                       type="button"
                       className={`tsp-btn ${discipline === 'General' ? 'tsp-btn-primary' : ''}`}
@@ -201,7 +202,7 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                         <span style={{ fontSize: '11px', color: '#888' }}>Memuat...</span>
                       )}
                     </div>
-                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <div className="jo-chip-scroll-row" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                       <button
                         type="button"
                         className={`tsp-btn tsp-btn-sm ${!activeSubCategoryId ? 'tsp-btn-primary' : ''}`}
@@ -232,13 +233,13 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                 )}
               </div>
 
-              <div className="jo-card jo-table-card">
+              <div className="jo-card jo-table-card" ref={rekapCardRef}>
                 <div className="jo-table-header">
                   <div>
                     <h2>Rekap Progress</h2>
                     <p>Rekap progress dan foto dokumentasi pada tanggal yang dipilih (read-only).</p>
                   </div>
-                  <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <div className="jo-table-actions" style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
                     <div className="jo-selected-date">{formatDate(selectedDate)}</div>
                     <select 
                       className="jo-btn jo-btn-primary"
@@ -320,6 +321,9 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
             <div className="jo-card jo-breakdown-card">
               <div className="jo-table-header">
                 <div><h2>Breakdown Progress Harian</h2><p>Progress, bobot, dan volume terlaksana setiap hari.</p></div>
+              </div>
+              <div className="jo-mobile-scroll-hint">
+                ← Geser tabel ke samping untuk melihat detail per tanggal →
               </div>
               <div className="jo-table-wrapper" ref={dailyTableWrapperRef}>
                 <table className="jo-table jo-daily-table">
@@ -409,7 +413,11 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                                     type="button"
                                     onClick={() => {
                                       handleDateChange({ target: { value: toInputDate(day.date) } });
-                                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                                      if (rekapCardRef.current) {
+                                        rekapCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                      } else {
+                                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                                      }
                                     }}
                                     className="jo-btn jo-btn-secondary"
                                     style={{ 
