@@ -2,6 +2,11 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { joinOpnameService } from "../services/joinOpnameService";
 import { workCategoryService } from "../services/workCategoryService";
 import { getLocalTodayInputDate, toInputDate } from "../services/utils";
+import {
+  buildParentNameMap,
+  matchesJoinOpnameSearch,
+  filterBreakdownItemsBySearch,
+} from "../utils/joinOpnameSearch";
 
 export function useJoinOpname(initialProjectId, onProjectChange) {
   const [selectedProjectId, setSelectedProjectId] = useState(initialProjectId || "");
@@ -40,6 +45,7 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
   }, [selectedDate]);
 
   const [scheduleFilter, setScheduleFilter] = useState("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
 
   const setDiscipline = useCallback((nextDiscipline) => {
     setDisciplineState(nextDiscipline);
@@ -183,6 +189,7 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
     setSelectedProjectId(nextProjectId);
     setData(null); setError(null); setProgressInputs({}); setSelectedDate("");
     setScheduleFilter("ALL");
+    setSearchQuery("");
     onProjectChange?.(nextProjectId || null);
     return true;
   };
@@ -202,9 +209,11 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
   const { groupedItems, scheduleFilterCounts } = useMemo(() => {
     const counts = { ALL: 0, IN_SCHEDULE: 0, EARLY: 0, LATE: 0 };
     const classifiedLeaves = new Map();
+    const parentNameMap = buildParentNameMap(items);
 
     items.forEach((item) => {
       if (item.hasChildren) return;
+      if (!matchesJoinOpnameSearch(item, searchQuery, parentNameMap)) return;
 
       const entry = item.progressEntries?.[selectedDate];
       const breakdown = (item.dailyBreakdown || []).find((day) => toInputDate(day.date) === selectedDate);
@@ -276,7 +285,12 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
       ),
       scheduleFilterCounts: counts,
     };
-  }, [items, selectedDate, scheduleFilter]);
+  }, [items, selectedDate, scheduleFilter, searchQuery]);
+
+  const filteredBreakdownItems = useMemo(
+    () => filterBreakdownItemsBySearch(items, searchQuery),
+    [items, searchQuery],
+  );
 
   const selectedDay = useMemo(() => days.find((day) => toInputDate(day.date) === selectedDate), [days, selectedDate]);
 
@@ -336,10 +350,11 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
     data, loading, error,
     selectedDate, progressInputs,
     handleProjectChange, handleDateChange,
-    items, days, dailySummary, totalDays, startDate, groupedItems, selectedDay, summary,
+    items, days, dailySummary, totalDays, startDate, groupedItems, filteredBreakdownItems, selectedDay, summary,
     discipline, setDiscipline, filterLabel, setFilterLabel,
     activeSubCategoryId, setActiveSubCategoryId,
     filterSubcategories, loadingFilterSubcategories, subCategoryCounts,
     scheduleFilter, setScheduleFilter, scheduleFilterCounts,
+    searchQuery, setSearchQuery,
   };
 }

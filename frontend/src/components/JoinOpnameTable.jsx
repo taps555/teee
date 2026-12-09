@@ -149,13 +149,20 @@ export default function JoinOpnameTable({
   getRowPrice = (item) => item.rapTotalPrice ?? item.rabTotalPrice,
   showSubconMeta = false,
   readOnly = false,
+  searchQuery = '',
 }) {
   const [previewPhotoUrl, setPreviewPhotoUrl] = React.useState(null);
 
   if (!groupedItems || groupedItems.length === 0) {
+    const trimmedSearch = String(searchQuery || '').trim();
     return (
       <div className="jo-table-empty">
-        {readOnly ? (
+        {trimmedSearch ? (
+          <>
+            Tidak ada pekerjaan yang cocok dengan pencarian{' '}
+            <strong>&ldquo;{trimmedSearch}&rdquo;</strong>.
+          </>
+        ) : readOnly ? (
           'Tidak ada pekerjaan terjadwal atau beraktivitas pada tanggal ini.'
         ) : (
           <>

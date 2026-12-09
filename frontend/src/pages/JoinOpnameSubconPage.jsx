@@ -56,6 +56,7 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
     totalDays,
     startDate,
     groupedItems,
+    filteredBreakdownItems,
     selectedDay,
     summary,
     unsavedChanges,
@@ -63,6 +64,8 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
     scheduleFilter,
     setScheduleFilter,
     scheduleFilterCounts,
+    searchQuery,
+    setSearchQuery,
     earlyCandidates,
     handleAddManualEarlyItems,
     handleRemoveManualEarlyItem,
@@ -640,6 +643,39 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                         </div>
                       </div>
 
+                      <div className="jo-search-row">
+                        <div className="jo-search-bar">
+                          <Search size={15} />
+                          <input
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder={
+                              isNonSubconView
+                                ? "Cari nama pekerjaan, group, atau sub label..."
+                                : "Cari nama pekerjaan, group, subcon, atau no. SPK..."
+                            }
+                            aria-label="Cari item pekerjaan"
+                          />
+                          {searchQuery && (
+                            <button
+                              type="button"
+                              className="jo-search-clear"
+                              onClick={() => setSearchQuery("")}
+                              aria-label="Hapus pencarian"
+                              title="Hapus pencarian"
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
+                        </div>
+                        {searchQuery.trim() && (
+                          <span className="jo-search-meta">
+                            Menampilkan {scheduleFilterCounts.ALL} pekerjaan
+                          </span>
+                        )}
+                      </div>
+
                       <div className="jo-schedule-filter-bar">
                         <button
                           type="button"
@@ -686,6 +722,7 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                         getRowId={(item) => item.itemKey}
                         getRowPrice={(item) => item.dealTotalPrice}
                         showSubconMeta={!isNonSubconView}
+                        searchQuery={searchQuery}
                       />
                     </div>
 
@@ -763,7 +800,20 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                               </tr>
                             </thead>
                             <tbody>
-                              {items.map((item) => (
+                              {filteredBreakdownItems.length === 0 ? (
+                                <tr>
+                                  <td
+                                    colSpan={days.length + 3}
+                                    style={{
+                                      textAlign: "center",
+                                      padding: "20px",
+                                      color: "#9ca3af",
+                                    }}
+                                  >
+                                    Tidak ada item pekerjaan yang cocok dengan pencarian.
+                                  </td>
+                                </tr>
+                              ) : filteredBreakdownItems.map((item) => (
                                 <tr key={item.itemKey}>
                                   <td className="jo-name-cell jo-daily-sticky-name">
                                     <div
