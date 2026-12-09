@@ -3,61 +3,36 @@ import { useJoinOpname } from "../hooks/useJoinOpname";
 import { formatPercent, formatDate, formatNumber, toInputDate } from "../services/utils";
 import { joinOpnameService } from "../services/joinOpnameService";
 import JoinOpnameTable from "../components/JoinOpnameTable";
+import JoinOpnameDailyAccumulation from "../components/JoinOpnameDailyAccumulation";
 import ProjectSelector from "../components/ProjectSelector";
 import Header from "../components/Header";
-import DateInputDDMMYYYY, { formatDateDisplay } from "../components/DateInputDDMMYYYY";
-import { Image, Plus, Search, X } from "lucide-react";
+import DateInputDDMMYYYY from "../components/DateInputDDMMYYYY";
+import { Image, Lock } from "lucide-react";
 import "../styles/JoinOpname.css";
 import "../styles/TimeSchedulePage.css";
 import toast from "react-hot-toast";
 
 function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
   const dailyTableWrapperRef = React.useRef(null);
+  const rekapCardRef = React.useRef(null);
 
   const {
     projectId, projectList, loadingProjects, projectError,
-    data, loading, error, notice,
-    selectedDate, progressInputs, busyItems,
-    handleProjectChange, handleDateChange, handleProgressChange, handleFileChange, handleRemovePendingFile, handleDeletePhoto, handleSaveProgress,
-    items, days, totalDays, startDate, groupedItems, selectedDay, summary,
+    data, loading, error,
+    selectedDate, progressInputs,
+    handleProjectChange, handleDateChange,
+    items, days, dailySummary, totalDays, startDate, groupedItems, selectedDay, summary,
     discipline, setDiscipline, filterLabel, setFilterLabel,
     activeSubCategoryId, setActiveSubCategoryId,
     filterSubcategories, loadingFilterSubcategories, subCategoryCounts,
-    unsavedChanges, savingBatch, handleSaveAllProgress,
     scheduleFilter, setScheduleFilter, scheduleFilterCounts,
-    earlyCandidates, handleAddManualEarlyItems, handleRemoveManualEarlyItem
   } = useJoinOpname(initialProjectId, onProjectChange);
 
-  const [showEarlyModal, setShowEarlyModal] = React.useState(false);
-  const [earlySearch, setEarlySearch] = React.useState("");
-  const [selectedEarlyIds, setSelectedEarlyIds] = React.useState([]);
-
-  const filteredEarlyCandidates = React.useMemo(() => {
-    const q = earlySearch.trim().toLowerCase();
-    if (!q) return earlyCandidates;
-    return earlyCandidates.filter(
-      (it) =>
-        (it.name || "").toLowerCase().includes(q) ||
-        (it.groupName || "").toLowerCase().includes(q)
-    );
-  }, [earlyCandidates, earlySearch]);
-
-  const toggleEarlyCandidate = (id) => {
-    setSelectedEarlyIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
-  };
-
-  const confirmAddEarlyItems = () => {
-    if (selectedEarlyIds.length === 0) return;
-    handleAddManualEarlyItems(selectedEarlyIds);
-    if (scheduleFilter !== "ALL" && scheduleFilter !== "EARLY") {
-      setScheduleFilter("ALL");
-    }
-    setSelectedEarlyIds([]);
-    setEarlySearch("");
-    setShowEarlyModal(false);
-  };
+  const dailySummaryMap = React.useMemo(() => {
+    const map = new Map();
+    (dailySummary || []).forEach((s) => map.set(s.dayNumber, s));
+    return map;
+  }, [dailySummary]);
 
   React.useEffect(() => {
     toast.dismiss('loading-jo');
@@ -99,7 +74,7 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
         <div className="join-opname-header">
         <div>
           <h1>Join Opname Client</h1>
-          <p>Input progress aktual pekerjaan lapangan beserta foto dokumentasi.</p>
+          <p>Rekap progress aktual pekerjaan proyek yang disinkronkan dari Join Opname Subcon (Read-Only).</p>
         </div>
         <div className="join-opname-header-badge">
           {loading ? "Memuat..." : `${totalDays} Hari`}
@@ -161,6 +136,25 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
             </div>
           </div>
 
+          <div className="jo-card jo-readonly-banner">
+            <Lock size={16} color="#d4af37" style={{ flexShrink: 0 }} />
+            <div>
+              <strong>Mode Rekap (Read-Only):</strong> Pengisian progress harian dan upload foto kini dilakukan melalui halaman{" "}
+              <strong>Join Opname Subcon</strong> (termasuk tab <strong>NON-SUBCON</strong> untuk item non-SPK). Data dan foto historis lama tetap tersimpan dan ditampilkan di sini.
+            </div>
+          </div>
+
+          {!loading && !error && data && days.length > 0 && (
+            <JoinOpnameDailyAccumulation
+              dailySummary={dailySummary}
+              days={days}
+              items={items}
+              selectedDate={selectedDate}
+              onSelectDate={(dateKey) => handleDateChange({ target: { value: dateKey } })}
+              title="Akumulasi Progress Harian"
+            />
+          )}
+
           {loading && <div className="jo-card jo-loading"><div className="jo-spinner" /><span>Memuat data Join Opname Client...</span></div>}
           {error && !loading && (
             <div className="jo-card jo-error-card">
@@ -175,7 +169,7 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                   <h2 style={{ fontSize: '13px', fontWeight: 600, color: '#9ca3af', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                     Label Utama (Kategori)
                   </h2>
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <div className="jo-chip-scroll-row" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                     <button
                       type="button"
                       className={`tsp-btn ${discipline === 'General' ? 'tsp-btn-primary' : ''}`}
@@ -208,7 +202,7 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                         <span style={{ fontSize: '11px', color: '#888' }}>Memuat...</span>
                       )}
                     </div>
-                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <div className="jo-chip-scroll-row" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                       <button
                         type="button"
                         className={`tsp-btn tsp-btn-sm ${!activeSubCategoryId ? 'tsp-btn-primary' : ''}`}
@@ -239,41 +233,13 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                 )}
               </div>
 
-              <div className="jo-card jo-table-card">
+              <div className="jo-card jo-table-card" ref={rekapCardRef}>
                 <div className="jo-table-header">
                   <div>
                     <h2>Rekap Progress</h2>
-                    <p>Input progress dan upload foto pada tanggal yang dipilih, lalu simpan.</p>
+                    <p>Rekap progress dan foto dokumentasi pada tanggal yang dipilih (read-only).</p>
                   </div>
-                  <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-                    {unsavedChanges?.size > 0 && (
-                      <button 
-                        className="jo-btn jo-btn-save" 
-                        onClick={handleSaveAllProgress}
-                        disabled={savingBatch}
-                        style={{ backgroundColor: '#10b981', borderColor: '#10b981' }}
-                      >
-                        {savingBatch ? "Menyimpan..." : `Simpan Semua Perubahan (${unsavedChanges.size})`}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="jo-btn jo-btn-early"
-                      onClick={() => {
-                        setSelectedEarlyIds([]);
-                        setEarlySearch("");
-                        setShowEarlyModal(true);
-                      }}
-                      disabled={earlyCandidates.length === 0}
-                      title={
-                        earlyCandidates.length > 0
-                          ? "Tambah pekerjaan yang dikerjakan lebih awal sebelum jadwal TS"
-                          : "Tidak ada item yang dijadwalkan setelah tanggal opname ini"
-                      }
-                    >
-                      <Plus size={14} />
-                      Input Lebih Awal ({earlyCandidates.length})
-                    </button>
+                  <div className="jo-table-actions" style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
                     <div className="jo-selected-date">{formatDate(selectedDate)}</div>
                     <select 
                       className="jo-btn jo-btn-primary"
@@ -344,14 +310,8 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                 <JoinOpnameTable 
                   groupedItems={groupedItems} 
                   progressInputs={progressInputs} 
-                  busyItems={busyItems} 
                   selectedDate={selectedDate}
-                  handleProgressChange={handleProgressChange}
-                  handleFileChange={handleFileChange}
-                  handleRemovePendingFile={handleRemovePendingFile}
-                  handleDeletePhoto={handleDeletePhoto}
-                  handleRemoveManualEarlyItem={handleRemoveManualEarlyItem}
-                  handleSaveProgress={handleSaveProgress}
+                  readOnly={true}
                 />
               </div>
             </>
@@ -361,6 +321,9 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
             <div className="jo-card jo-breakdown-card">
               <div className="jo-table-header">
                 <div><h2>Breakdown Progress Harian</h2><p>Progress, bobot, dan volume terlaksana setiap hari.</p></div>
+              </div>
+              <div className="jo-mobile-scroll-hint">
+                ← Geser tabel ke samping untuk melihat detail per tanggal →
               </div>
               <div className="jo-table-wrapper" ref={dailyTableWrapperRef}>
                 <table className="jo-table jo-daily-table">
@@ -438,6 +401,11 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                                     {formatPercent(breakdown?.progress || 0)}%
                                   </strong>
                                   <small>Vol: {formatNumber(breakdown?.volume || 0)}</small>
+                                  {(breakdown?.hasProgress || (breakdown?.progress || 0) > 0) && (
+                                    <small className="jo-day-cum">
+                                      Akum: {formatPercent(breakdown?.cumulativeProgress || 0)}%
+                                    </small>
+                                  )}
                                 
                                 {/* Fungsi untuk melihat foto aktual lapangan jika URL tersedia */}
                                 {breakdown?.photoUrls && breakdown.photoUrls.length > 0 && (
@@ -445,7 +413,11 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                                     type="button"
                                     onClick={() => {
                                       handleDateChange({ target: { value: toInputDate(day.date) } });
-                                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                                      if (rekapCardRef.current) {
+                                        rekapCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                      } else {
+                                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                                      }
                                     }}
                                     className="jo-btn jo-btn-secondary"
                                     style={{ 
@@ -518,100 +490,52 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot>
+                    <tr className="jo-daily-footer-row">
+                      <td className="jo-daily-sticky-name">Total Progress Harian</td>
+                      <td className="jo-daily-sticky-weight">-</td>
+                      {days.map((day) => {
+                        const daySum = dailySummaryMap.get(day.dayNumber);
+                        const w = Number(daySum?.dailyWeight || 0);
+                        return (
+                          <td
+                            key={`daily-sum-${day.dayNumber}`}
+                            className={selectedDate === toInputDate(day.date) ? "jo-current-day-cell" : ""}
+                          >
+                            <span className={w > 0 ? "jo-footer-val is-positive" : "jo-footer-val"}>
+                              {w > 0 ? `+${formatPercent(w)}%` : "0.00%"}
+                            </span>
+                          </td>
+                        );
+                      })}
+                      <td className="jo-daily-sticky-right">-</td>
+                    </tr>
+                    <tr className="jo-daily-footer-row jo-daily-footer-accum">
+                      <td className="jo-daily-sticky-name">Akumulasi Progress s/d Hari</td>
+                      <td className="jo-daily-sticky-weight">100.00%</td>
+                      {days.map((day) => {
+                        const daySum = dailySummaryMap.get(day.dayNumber);
+                        const cum = Number(daySum?.cumulativeWeight || 0);
+                        return (
+                          <td
+                            key={`cum-sum-${day.dayNumber}`}
+                            className={selectedDate === toInputDate(day.date) ? "jo-current-day-cell" : ""}
+                          >
+                            <strong className="jo-footer-cum">{formatPercent(cum)}%</strong>
+                          </td>
+                        );
+                      })}
+                      <td className="jo-daily-sticky-right">
+                        <strong>{formatPercent(summary.accumulatedWeight)}%</strong>
+                      </td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </div>
           )}
 
         </>
-      )}
-
-      {showEarlyModal && (
-        <div className="jo-modal-backdrop" onClick={() => setShowEarlyModal(false)}>
-          <div className="jo-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="jo-modal-header">
-              <div>
-                <h3>Input Pekerjaan Lebih Awal</h3>
-                <p>
-                  Pilih item dengan jadwal mulai setelah {formatDateDisplay(selectedDate) || selectedDate} yang ingin dikerjakan lebih awal.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="jo-modal-close"
-                onClick={() => setShowEarlyModal(false)}
-                aria-label="Tutup"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="jo-modal-search">
-              <Search size={14} />
-              <input
-                type="text"
-                value={earlySearch}
-                onChange={(e) => setEarlySearch(e.target.value)}
-                placeholder="Cari nama pekerjaan atau group..."
-              />
-            </div>
-
-            <div className="jo-modal-list">
-              {filteredEarlyCandidates.length === 0 ? (
-                <div className="jo-modal-empty">
-                  Tidak ada item pekerjaan yang tersedia untuk dikerjakan lebih awal pada tanggal ini.
-                </div>
-              ) : (
-                filteredEarlyCandidates.map((it) => {
-                  const checked = selectedEarlyIds.includes(it.rabItemId);
-                  return (
-                    <label
-                      key={it.rabItemId}
-                      className={`jo-early-option ${checked ? "is-checked" : ""}`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleEarlyCandidate(it.rabItemId)}
-                      />
-                      <div className="jo-early-option-info">
-                        <div className="jo-early-option-title">
-                          {it.isChild && <span style={{ color: "#9ca3af" }}>↳ </span>}
-                          {it.name}
-                        </div>
-                        <div className="jo-early-option-meta">
-                          <span>Group: {it.groupName || "-"}</span>
-                          <span>
-                            Jadwal TS: {formatDateDisplay(it.startDate)} s/d {formatDateDisplay(it.endDate)}
-                          </span>
-                          <span>Rekap: {formatPercent(it.rekapProgress)}%</span>
-                        </div>
-                      </div>
-                    </label>
-                  );
-                })
-              )}
-            </div>
-
-            <div className="jo-modal-footer">
-              <button
-                type="button"
-                className="jo-btn jo-btn-secondary"
-                onClick={() => setShowEarlyModal(false)}
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                className="jo-btn jo-btn-primary"
-                disabled={selectedEarlyIds.length === 0}
-                onClick={confirmAddEarlyItems}
-              >
-                Tambahkan ke Input ({selectedEarlyIds.length})
-              </button>
-            </div>
-          </div>
-        </div>
       )}
       </div>
     </div>

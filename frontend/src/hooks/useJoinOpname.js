@@ -1,20 +1,19 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { timeScheduleService } from "../services/timeScheduleService";
 import { joinOpnameService } from "../services/joinOpnameService";
 import { workCategoryService } from "../services/workCategoryService";
-import toast from "react-hot-toast";
-import { toInputDate } from "../services/utils";
-
-function getLocalTodayInputDate() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
+import { getLocalTodayInputDate, toInputDate } from "../services/utils";
 
 export function useJoinOpname(initialProjectId, onProjectChange) {
-  const [projectId, setProjectId] = useState(initialProjectId || "");
+  const [selectedProjectId, setSelectedProjectId] = useState(initialProjectId || "");
+  const [prevInitialProjectId, setPrevInitialProjectId] = useState(initialProjectId || "");
+  if ((initialProjectId || "") !== prevInitialProjectId) {
+    setPrevInitialProjectId(initialProjectId || "");
+    if (initialProjectId) {
+      setSelectedProjectId(initialProjectId);
+    }
+  }
+  const projectId = selectedProjectId;
+
   const [projectList, setProjectList] = useState([]);
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [projectError, setProjectError] = useState(null);
@@ -22,12 +21,10 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  
+
   const [selectedDate, setSelectedDate] = useState("");
   const [progressInputs, setProgressInputs] = useState({});
-  const [busyItems, setBusyItems] = useState({});
-  const [notice, setNotice] = useState(null);
-  const [discipline, setDiscipline] = useState("General");
+  const [discipline, setDisciplineState] = useState("General");
   const [filterLabel, setFilterLabel] = useState("General");
 
   // State subkategori (hierarki 2-tier: Kategori -> Subkategori)
@@ -36,29 +33,30 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
   const [loadingFilterSubcategories, setLoadingFilterSubcategories] = useState(false);
   const [subCategoryCounts, setSubCategoryCounts] = useState({});
   const subcategoryRequestRef = useRef(0);
+  const joinOpnameReqRef = useRef(0);
+  const selectedDateRef = useRef(selectedDate);
+  useEffect(() => {
+    selectedDateRef.current = selectedDate;
+  }, [selectedDate]);
 
-  const [unsavedChanges, setUnsavedChanges] = useState(new Set());
-  const [savingBatch, setSavingBatch] = useState(false);
   const [scheduleFilter, setScheduleFilter] = useState("ALL");
-  const [manualEarlyByDate, setManualEarlyByDate] = useState({});
 
-  const showNotice = useCallback((type, message) => {
-    if (type === 'success') {
-      toast.success(message);
-    } else {
-      toast.error(message);
-    }
+  const setDiscipline = useCallback((nextDiscipline) => {
+    setDisciplineState(nextDiscipline);
+    setActiveSubCategoryId("");
+    setFilterSubcategories([]);
+    setSubCategoryCounts({});
   }, []);
 
   const buildProgressInputs = useCallback((items, date) => {
     const result = {};
     if (!date) return result;
-    
+
     items.forEach((item) => {
       const entry = item.progressEntries?.[date];
       const breakdown = (item.dailyBreakdown || []).find((day) => toInputDate(day.date) === date);
       const hasEntry = !!entry || !!breakdown?.hasProgress;
-      
+
       let defaultPercent = "0";
       if (hasEntry) {
         defaultPercent = String((entry?.percent ?? breakdown?.progress) ?? 0);
@@ -66,43 +64,50 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
 
       result[item.rabItemId] = {
         percent: defaultPercent,
-        files: [],
-        existingPhotoUrls: entry?.photoUrls || breakdown?.photoUrls || []
+        existingPhotoUrls: entry?.photoUrls || breakdown?.photoUrls || [],
       };
     });
     return result;
   }, []);
 
-  const fetchProjects = useCallback(async () => {
-    setLoadingProjects(true);
-    try {
-      const json = await joinOpnameService.getProjects();
-      const projects = Array.isArray(json) ? json : (json?.data || json?.projects || []);
-      setProjectList(projects);
-      // Auto-selection dihilangkan atas permintaan user
-      // if (!projectId && projects.length > 0) setProjectId(projects[0].id);
-    } catch (err) {
-      setProjectError(err.message);
-    } finally {
-      setLoadingProjects(false);
-    }
+  useEffect(() => {
+    let cancelled = false;
+    joinOpnameService
+      .getProjects()
+      .then((json) => {
+        if (cancelled) return;
+        const projects = Array.isArray(json) ? json : (json?.data || json?.projects || []);
+        setProjectList(projects);
+      })
+      .catch((err) => {
+        if (!cancelled) setProjectError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingProjects(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Muat subkategori saat kategori aktif berubah (hierarki: Kategori -> Subkategori)
   useEffect(() => {
-    setActiveSubCategoryId("");
-    setFilterSubcategories([]);
-    setSubCategoryCounts({});
-
     if (!projectId || !discipline || discipline === "General") {
       subcategoryRequestRef.current += 1;
-      setLoadingFilterSubcategories(false);
+      Promise.resolve().then(() => {
+        setFilterSubcategories([]);
+        setLoadingFilterSubcategories(false);
+      });
       return;
     }
 
     const reqId = subcategoryRequestRef.current + 1;
     subcategoryRequestRef.current = reqId;
-    setLoadingFilterSubcategories(true);
+    Promise.resolve().then(() => {
+      if (subcategoryRequestRef.current === reqId) {
+        setLoadingFilterSubcategories(true);
+      }
+    });
 
     workCategoryService.getSubcategories(discipline)
       .then((rows) => {
@@ -120,267 +125,82 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
       });
   }, [projectId, discipline]);
 
-  // Hitung jumlah item per subkategori saat data kategori dimuat
   useEffect(() => {
-    if (!data?.items) {
-      setSubCategoryCounts({});
+    if (!projectId) {
+      Promise.resolve().then(() => setData(null));
       return;
     }
-    const counts = {};
-    data.items.forEach((it) => {
-      if (it.workSubCategoryId) {
-        counts[it.workSubCategoryId] = (counts[it.workSubCategoryId] || 0) + 1;
-      }
-    });
-    setSubCategoryCounts((prev) => {
-      if (!activeSubCategoryId) return counts;
-      return prev;
-    });
-  }, [data, activeSubCategoryId]);
 
-  const fetchJoinOpname = useCallback(async (id, disc = discipline, subCatId = activeSubCategoryId) => {
-    if (!id) { setData(null); return; }
-    setLoading(true); setError(null);
-    try {
-      const json = await joinOpnameService.getJoinOpname(id, disc === "General" ? "" : disc, subCatId);
-      setData(json);
-      if (!selectedDate) {
-        const initDate = getLocalTodayInputDate();
-        setSelectedDate(initDate);
-        setProgressInputs(buildProgressInputs(json?.items || [], initDate));
-      } else {
-        setProgressInputs(buildProgressInputs(json?.items || [], selectedDate));
-      }
-    } catch (err) { setError(err.message); } finally { setLoading(false); }
-  }, [selectedDate, buildProgressInputs, discipline, activeSubCategoryId]);
+    let cancelled = false;
+    const reqId = ++joinOpnameReqRef.current;
+    Promise.resolve().then(() => {
+      if (cancelled || joinOpnameReqRef.current !== reqId) return;
+      setLoading(true);
+      setError(null);
+    });
 
-  useEffect(() => { if (initialProjectId) setProjectId(initialProjectId); }, [initialProjectId]);
-  useEffect(() => { fetchProjects(); }, [fetchProjects]);
-  useEffect(() => {
-    if (projectId) fetchJoinOpname(projectId, discipline, activeSubCategoryId);
-    else setData(null);
-  }, [projectId, discipline, activeSubCategoryId, fetchJoinOpname]);
+    joinOpnameService
+      .getJoinOpname(projectId, discipline === "General" ? "" : discipline, activeSubCategoryId)
+      .then((json) => {
+        if (cancelled || joinOpnameReqRef.current !== reqId) return;
+        setData(json);
+        if (!activeSubCategoryId) {
+          const counts = {};
+          (json?.items || []).forEach((it) => {
+            if (it.workSubCategoryId) {
+              counts[it.workSubCategoryId] = (counts[it.workSubCategoryId] || 0) + 1;
+            }
+          });
+          setSubCategoryCounts(counts);
+        }
+        const currentDate = selectedDateRef.current;
+        if (!currentDate) {
+          const initDate = getLocalTodayInputDate();
+          setSelectedDate(initDate);
+          setProgressInputs(buildProgressInputs(json?.items || [], initDate));
+        } else {
+          setProgressInputs(buildProgressInputs(json?.items || [], currentDate));
+        }
+      })
+      .catch((err) => {
+        if (!cancelled && joinOpnameReqRef.current === reqId) {
+          setError(err.message);
+        }
+      })
+      .finally(() => {
+        if (!cancelled && joinOpnameReqRef.current === reqId) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, discipline, activeSubCategoryId, buildProgressInputs]);
 
   const handleProjectChange = (e) => {
-    if (unsavedChanges.size > 0 && !window.confirm("Ada pekerjaan yang belum disimpan! Yakin ingin pindah project?")) return false;
     const nextProjectId = e.target.value;
-    setProjectId(nextProjectId);
+    setSelectedProjectId(nextProjectId);
     setData(null); setError(null); setProgressInputs({}); setSelectedDate("");
-    setUnsavedChanges(new Set());
-    setManualEarlyByDate({});
     setScheduleFilter("ALL");
     onProjectChange?.(nextProjectId || null);
     return true;
   };
 
   const handleDateChange = (e) => {
-    if (unsavedChanges.size > 0 && !window.confirm("Ada pekerjaan yang belum disimpan! Yakin ingin pindah tanggal?")) return;
     const date = e.target.value;
     setSelectedDate(date);
     setProgressInputs(buildProgressInputs(data?.items || [], date));
-    setUnsavedChanges(new Set());
-  };
-
-  const handleAddManualEarlyItems = useCallback((rabItemIds) => {
-    if (!selectedDate || !Array.isArray(rabItemIds) || rabItemIds.length === 0) return;
-    setManualEarlyByDate((prev) => {
-      const existing = prev[selectedDate] || [];
-      const merged = Array.from(new Set([...existing, ...rabItemIds]));
-      return { ...prev, [selectedDate]: merged };
-    });
-  }, [selectedDate]);
-
-  const handleRemoveManualEarlyItem = useCallback((rabItemId) => {
-    if (!selectedDate) return;
-    setManualEarlyByDate((prev) => {
-      const existing = prev[selectedDate] || [];
-      return { ...prev, [selectedDate]: existing.filter((id) => id !== rabItemId) };
-    });
-  }, [selectedDate]);
-
-  const handleProgressChange = (rabItemId, value) => {
-    let numericValue = value.replace(/[^0-9.-]/g, "");
-    if (numericValue !== "" && numericValue !== "-" && Number(numericValue) > 100) numericValue = "100";
-    setProgressInputs((prev) => ({
-      ...prev,
-      [rabItemId]: { ...prev[rabItemId], percent: numericValue }
-    }));
-    setUnsavedChanges(prev => new Set(prev).add(rabItemId));
-  };
-
-  const handleFileChange = (rabItemId, fileList) => {
-    const newFiles = Array.from(fileList || []);
-    if (newFiles.length === 0) return;
-    setProgressInputs((prev) => {
-      const current = prev[rabItemId] || { percent: "0", files: [], existingPhotoUrls: [] };
-      return {
-        ...prev,
-        [rabItemId]: {
-          ...current,
-          files: [...(current.files || []), ...newFiles]
-        }
-      };
-    });
-    setUnsavedChanges(prev => new Set(prev).add(rabItemId));
-  };
-
-  const handleRemovePendingFile = (rabItemId, fileIndex) => {
-    const current = progressInputs[rabItemId];
-    if (!current || !Array.isArray(current.files)) return;
-    const nextFiles = current.files.filter((_, idx) => idx !== fileIndex);
-    setProgressInputs((prev) => ({
-      ...prev,
-      [rabItemId]: { ...prev[rabItemId], files: nextFiles }
-    }));
-
-    if (nextFiles.length === 0) {
-      const item = (data?.items || []).find((it) => it.rabItemId === rabItemId);
-      const breakdown = (item?.dailyBreakdown || []).find((day) => toInputDate(day.date) === selectedDate);
-      const initialPercent = breakdown && breakdown.hasProgress ? String(breakdown.progress ?? 0) : "0";
-      if (String(current.percent ?? "0") === initialPercent) {
-        setUnsavedChanges((prev) => {
-          const next = new Set(prev);
-          next.delete(rabItemId);
-          return next;
-        });
-      }
-    }
-  };
-
-  const handleDeletePhoto = async (item, photoUrl) => {
-    if (!projectId || !selectedDate || !photoUrl) return;
-    if (!window.confirm("Yakin ingin menghapus foto ini?")) return;
-
-    setBusyItems((prev) => ({ ...prev, [item.rabItemId]: true }));
-
-    try {
-      await toast.promise(
-        joinOpnameService.deleteProgressPhoto(item.rabItemId, selectedDate, photoUrl),
-        {
-          loading: "Menghapus foto...",
-          success: "Foto berhasil dihapus.",
-          error: (err) => err.message || "Gagal menghapus foto."
-        }
-      );
-
-      setProgressInputs((prev) => {
-        const current = prev[item.rabItemId];
-        if (!current) return prev;
-        return {
-          ...prev,
-          [item.rabItemId]: {
-            ...current,
-            existingPhotoUrls: (current.existingPhotoUrls || []).filter((u) => u !== photoUrl)
-          }
-        };
-      });
-
-      setData((prev) => {
-        if (!prev?.items) return prev;
-        return {
-          ...prev,
-          items: prev.items.map((it) => {
-            if (it.rabItemId !== item.rabItemId) return it;
-            return {
-              ...it,
-              dailyBreakdown: (it.dailyBreakdown || []).map((day) => {
-                if (toInputDate(day.date) !== selectedDate) return day;
-                return {
-                  ...day,
-                  photoUrls: (day.photoUrls || []).filter((u) => u !== photoUrl)
-                };
-              })
-            };
-          })
-        };
-      });
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setBusyItems((prev) => ({ ...prev, [item.rabItemId]: false }));
-    }
-  };
-
-  const handleSaveProgress = async (item) => {
-    if (!projectId) return;
-    if (!selectedDate) return showNotice("error", "Pilih tanggal progress terlebih dahulu.");
-
-    const inputData = progressInputs[item.rabItemId];
-    const progress = Number(inputData?.percent || 0);
-
-    if (!Number.isFinite(progress) || progress > 100) {
-      return showNotice("error", "Progress maksimal 100%.");
-    }
-
-    setBusyItems((prev) => ({ ...prev, [item.rabItemId]: true }));
-    
-    toast.promise(joinOpnameService.updateProgress(item.rabItemId, selectedDate, progress, inputData.files), {
-      loading: 'Menyimpan progress...',
-      success: `Progress "${item.name}" berhasil disimpan.`,
-      error: (err) => err.message || 'Gagal menyimpan progress.'
-    }).then(() => {
-      setUnsavedChanges((prev) => {
-        const next = new Set(prev);
-        next.delete(item.rabItemId);
-        return next;
-      });
-      fetchJoinOpname(projectId, discipline, activeSubCategoryId);
-    }).catch(err => {
-      console.error(err);
-    }).finally(() => {
-      setBusyItems((prev) => ({ ...prev, [item.rabItemId]: false }));
-    });
-  };
-
-  const handleSaveAllProgress = async () => {
-    if (!projectId) return;
-    if (!selectedDate) return showNotice("error", "Pilih tanggal progress terlebih dahulu.");
-    if (unsavedChanges.size === 0) return;
-
-    const itemsToSave = (data?.items || []).filter(i => unsavedChanges.has(i.rabItemId) && !i.hasChildren);
-    if (itemsToSave.length === 0) return;
-
-    setSavingBatch(true);
-    const newBusy = {};
-    itemsToSave.forEach(i => newBusy[i.rabItemId] = true);
-    setBusyItems(prev => ({ ...prev, ...newBusy }));
-
-    const promises = itemsToSave.map(item => {
-      const inputData = progressInputs[item.rabItemId];
-      const progress = Number(inputData?.percent || 0);
-      return joinOpnameService.updateProgress(item.rabItemId, selectedDate, progress, inputData.files);
-    });
-
-    toast.promise(Promise.all(promises), {
-      loading: 'Menyimpan semua progress...',
-      success: `Berhasil menyimpan ${itemsToSave.length} pekerjaan.`,
-      error: 'Beberapa progress gagal disimpan.'
-    }).then(() => {
-      setUnsavedChanges(new Set());
-      fetchJoinOpname(projectId, discipline, activeSubCategoryId);
-    }).finally(() => {
-      setSavingBatch(false);
-      setBusyItems(prev => {
-        const next = { ...prev };
-        itemsToSave.forEach(i => next[i.rabItemId] = false);
-        return next;
-      });
-    });
   };
 
   const items = useMemo(() => data?.items || [], [data]);
   const days = useMemo(() => data?.days || [], [data]);
+  const dailySummary = useMemo(() => data?.dailySummary || [], [data]);
   const totalDays = data?.totalDays || 0;
   const startDate = data?.startDate || null;
 
-  const manualEarlySet = useMemo(
-    () => new Set(manualEarlyByDate[selectedDate] || []),
-    [manualEarlyByDate, selectedDate]
-  );
-
-  const { groupedItems, scheduleFilterCounts, earlyCandidates } = useMemo(() => {
+  const { groupedItems, scheduleFilterCounts } = useMemo(() => {
     const counts = { ALL: 0, IN_SCHEDULE: 0, EARLY: 0, LATE: 0 };
-    const candidates = [];
     const classifiedLeaves = new Map();
 
     items.forEach((item) => {
@@ -390,7 +210,6 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
       const breakdown = (item.dailyBreakdown || []).find((day) => toInputDate(day.date) === selectedDate);
       const hasProgressToday = !!entry || !!breakdown?.hasProgress;
       const rekap = Number(item.rekapProgress) || 0;
-      const isManualEarly = manualEarlySet.has(item.rabItemId);
 
       let rowTimingMode;
       let shouldInclude;
@@ -400,10 +219,7 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
         shouldInclude = rekap < 100 || hasProgressToday;
       } else if (selectedDate && selectedDate < item.startDate) {
         rowTimingMode = "EARLY";
-        shouldInclude = hasProgressToday || isManualEarly;
-        if (!shouldInclude && rekap < 100) {
-          candidates.push(item);
-        }
+        shouldInclude = hasProgressToday;
       } else if (selectedDate && selectedDate > item.endDate) {
         rowTimingMode = "LATE";
         shouldInclude = rekap < 100 || hasProgressToday;
@@ -429,7 +245,6 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
         classifiedLeaves.set(item.rabItemId, {
           ...item,
           rowTimingMode,
-          isManualEarly: isManualEarly && !hasProgressToday,
         });
       }
     });
@@ -460,9 +275,8 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
         groupItems.some((it) => !it.hasChildren)
       ),
       scheduleFilterCounts: counts,
-      earlyCandidates: candidates,
     };
-  }, [items, selectedDate, manualEarlySet, scheduleFilter]);
+  }, [items, selectedDate, scheduleFilter]);
 
   const selectedDay = useMemo(() => days.find((day) => toInputDate(day.date) === selectedDate), [days, selectedDate]);
 
@@ -519,15 +333,13 @@ export function useJoinOpname(initialProjectId, onProjectChange) {
 
   return {
     projectId, projectList, loadingProjects, projectError,
-    data, loading, error, notice,
-    selectedDate, progressInputs, busyItems,
-    handleProjectChange, handleDateChange, handleProgressChange, handleFileChange, handleRemovePendingFile, handleDeletePhoto, handleSaveProgress,
-    items, days, totalDays, startDate, groupedItems, selectedDay, summary,
+    data, loading, error,
+    selectedDate, progressInputs,
+    handleProjectChange, handleDateChange,
+    items, days, dailySummary, totalDays, startDate, groupedItems, selectedDay, summary,
     discipline, setDiscipline, filterLabel, setFilterLabel,
     activeSubCategoryId, setActiveSubCategoryId,
     filterSubcategories, loadingFilterSubcategories, subCategoryCounts,
-    unsavedChanges, savingBatch, handleSaveAllProgress,
     scheduleFilter, setScheduleFilter, scheduleFilterCounts,
-    earlyCandidates, handleAddManualEarlyItems, handleRemoveManualEarlyItem
   };
 }

@@ -1,6 +1,10 @@
 "use strict";
 
 const prisma = require("../lib/prisma");
+const {
+  loadEffectiveProgressContext,
+  resolveEffectiveDailyProgress,
+} = require("./effectiveProgressService");
 
 /**
  * Menghitung akumulasi progres proyek berbasis bobot kontrak (Join Opname).
@@ -50,6 +54,8 @@ async function getProjectsProgressMap(projectIds) {
     itemsByProject.get(it.projectId).push(it);
   }
 
+  const effectiveCtx = await loadEffectiveProgressContext(prisma, projectIds);
+
   for (const projectId of projectIds) {
     const items = itemsByProject.get(projectId) || [];
     if (items.length === 0) {
@@ -93,7 +99,13 @@ async function getProjectsProgressMap(projectIds) {
         );
         if (itemVal <= 0) continue;
 
-        const sumProg = (it.dailyProgress || []).reduce(
+        const eff = resolveEffectiveDailyProgress(
+          effectiveCtx,
+          projectId,
+          it.id,
+          it.dailyProgress,
+        );
+        const sumProg = (eff.entries || []).reduce(
           (s, dp) => s + Number(dp.progressPercent || 0),
           0
         );

@@ -12,6 +12,10 @@ const {
   formatStatusWithTiming,
 } = require("../../services/scheduleStatusHelper");
 const {
+  loadEffectiveProgressContext,
+  resolveEffectiveDailyProgress,
+} = require("../../services/effectiveProgressService");
+const {
   fmtDate,
   streamJoinOpnamePdf,
 } = require("../../services/joinOpnamePdfService");
@@ -111,6 +115,17 @@ router.get("/:projectId/join-opname/export/pdf", async (req, res) => {
         if (matchingParentRabItemIds.has(it.id)) return true;
         return false;
       });
+    }
+
+    const effectiveCtx = await loadEffectiveProgressContext(prisma, [projectId]);
+    for (const it of rabItems) {
+      const eff = resolveEffectiveDailyProgress(
+        effectiveCtx,
+        projectId,
+        it.id,
+        it.dailyProgress,
+      );
+      it.dailyProgress = eff.entries;
     }
 
     const parentIds = new Set();
