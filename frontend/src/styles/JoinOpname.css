@@ -1109,3 +1109,341 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   color: #9ca3af;
   line-height: 1.5;
 }
+
+.jo-readonly-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 16px;
+  border-left: 4px solid #d4af37;
+  background: rgba(212, 175, 55, 0.08);
+  font-size: 12.5px;
+  color: #e5e7eb;
+  line-height: 1.5;
+}
+
+.jo-readonly-banner strong {
+  color: #f3d778;
+}
+
+.jo-readonly-progress-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jo-readonly-pct {
+  font-size: 13px;
+  color: #9ca3af;
+}
+
+.jo-readonly-pct.is-active {
+  color: #d4af37;
+}
+
+.jo-tag-source-subcon {
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  margin-left: 0;
+}
+
+.jo-tag-source-legacy {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  margin-left: 0;
+}
+
+.jo-tag-source-nonsubcon {
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  margin-left: 0;
+}
+
+.jo-cat-non-subcon {
+  border-color: #2c5268 !important;
+}
+
+.jo-cat-non-subcon.tsp-btn-primary {
+  background: linear-gradient(135deg, #38bdf8, #0284c7) !important;
+  border-color: #38bdf8 !important;
+  color: #081018 !important;
+}
+
+.jo-accum-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.jo-accum-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.jo-accum-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.jo-accum-title-row h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #d4af37;
+  text-transform: uppercase;
+}
+
+.jo-accum-header p {
+  margin: 0;
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.jo-accum-filter-group {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.jo-accum-filter-group .jo-filter-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.jo-accum-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .jo-accum-kpis {
+    grid-template-columns: 1fr;
+  }
+}
+
+.jo-accum-kpi {
+  background: #0c0b09;
+  border: 1px solid #2a261e;
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jo-accum-kpi.is-cumulative {
+  border-color: #4a4231;
+}
+
+.jo-accum-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: #9ca3af;
+}
+
+.jo-accum-kpi-value {
+  font-size: 22px;
+  line-height: 1.15;
+  color: #d4af37;
+  font-family: 'Fraunces', serif;
+}
+
+.jo-accum-kpi-value.is-daily {
+  color: #4ade80;
+}
+
+.jo-accum-kpi-sub {
+  font-size: 11px;
+  color: #9ca3af;
+}
+
+.jo-accum-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: #23201b;
+  overflow: hidden;
+}
+
+.jo-accum-progress-track.is-mini {
+  height: 4px;
+}
+
+.jo-accum-progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #b89326, #f0cf65);
+  transition: width 0.25s ease;
+}
+
+.jo-accum-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 2px 2px 8px;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+}
+
+.jo-accum-day {
+  flex: 0 0 132px;
+  scroll-snap-align: start;
+  background: #0c0b09;
+  border: 1px solid #2a261e;
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: left;
+  color: #e5e7eb;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+}
+
+.jo-accum-day:hover {
+  border-color: #d4af37;
+  transform: translateY(-1px);
+}
+
+.jo-accum-day.has-activity {
+  border-color: #3f3828;
+}
+
+.jo-accum-day.is-today {
+  border-color: rgba(234, 179, 8, 0.55);
+}
+
+.jo-accum-day.is-selected {
+  background: #1e1b13;
+  border-color: #d4af37;
+  box-shadow: 0 0 0 1px rgba(212, 175, 55, 0.45);
+}
+
+.jo-accum-day-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.jo-accum-day-num {
+  font-size: 11px;
+  font-weight: 700;
+  color: #e5e7eb;
+}
+
+.jo-accum-today-badge {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eab308;
+  color: #0c0b09;
+}
+
+.jo-accum-day-date {
+  font-size: 10px;
+  color: #9ca3af;
+}
+
+.jo-accum-day-cum {
+  font-size: 16px;
+  font-weight: 700;
+  color: #d4af37;
+  font-family: 'Fraunces', serif;
+  margin-top: 2px;
+}
+
+.jo-accum-day-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  color: #9ca3af;
+  margin-top: 2px;
+}
+
+.jo-accum-day-meta .is-positive {
+  color: #4ade80;
+  font-weight: 700;
+}
+
+.jo-accum-photo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #93c5fd;
+  font-weight: 600;
+}
+
+.jo-day-cum {
+  color: #4ade80 !important;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.jo-daily-table tfoot td {
+  background: #12110e;
+  border-top: 2px solid #4a4231;
+  border-bottom: 1px solid #2a261e;
+  font-size: 11px;
+  padding: 8px 10px;
+}
+
+.jo-daily-table tfoot tr.jo-daily-footer-accum td {
+  background: #1b1811;
+  border-top: 1px solid #363024;
+  border-bottom: 2px solid #d4af37;
+}
+
+.jo-daily-table tfoot td.jo-daily-sticky-name,
+.jo-daily-table tfoot td.jo-daily-sticky-weight,
+.jo-daily-table tfoot td.jo-daily-sticky-right {
+  z-index: 6;
+  font-weight: 700;
+  color: #e5e7eb;
+}
+
+.jo-daily-table tfoot tr.jo-daily-footer-row td.jo-daily-sticky-name,
+.jo-daily-table tfoot tr.jo-daily-footer-row td.jo-daily-sticky-weight,
+.jo-daily-table tfoot tr.jo-daily-footer-row td.jo-daily-sticky-right {
+  background: #12110e;
+}
+
+.jo-daily-table tfoot tr.jo-daily-footer-accum td.jo-daily-sticky-name,
+.jo-daily-table tfoot tr.jo-daily-footer-accum td.jo-daily-sticky-weight,
+.jo-daily-table tfoot tr.jo-daily-footer-accum td.jo-daily-sticky-right {
+  background: #1b1811;
+  color: #d4af37;
+}
+
+.jo-footer-val {
+  color: #9ca3af;
+  font-weight: 600;
+}
+
+.jo-footer-val.is-positive {
+  color: #4ade80;
+}
+
+.jo-footer-cum {
+  color: #d4af37;
+  font-size: 12px;
+}

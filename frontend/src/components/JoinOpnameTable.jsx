@@ -8,7 +8,7 @@ const DISCIPLINE_BADGE = { INTERIOR: '#a0522d', SIPIL: '#4682b4', GENERAL: '#666
 export default function JoinOpnameTable({
   groupedItems,
   progressInputs,
-  busyItems,
+  busyItems = {},
   selectedDate,
   handleProgressChange,
   handleFileChange,
@@ -20,11 +20,19 @@ export default function JoinOpnameTable({
   getRowId = (item) => item.rabItemId,
   getRowPrice = (item) => item.rapTotalPrice ?? item.rabTotalPrice,
   showSubconMeta = false,
+  readOnly = false,
 }) {
   if (!groupedItems || groupedItems.length === 0) {
     return (
       <div className="jo-table-empty">
-        Tidak ada pekerjaan terjadwal atau telat pada tanggal ini. Gunakan tombol <strong>Input Lebih Awal</strong> jika ada pekerjaan yang dimulai sebelum jadwal TS.
+        {readOnly ? (
+          "Tidak ada pekerjaan terjadwal atau beraktivitas pada tanggal ini."
+        ) : (
+          <>
+            Tidak ada pekerjaan terjadwal atau telat pada tanggal ini. Gunakan tombol{" "}
+            <strong>Input Lebih Awal</strong> jika ada pekerjaan yang dimulai sebelum jadwal TS.
+          </>
+        )}
       </div>
     );
   }
@@ -43,14 +51,14 @@ export default function JoinOpnameTable({
             <th>Progress Rekap</th>
             <th>Status</th>
             <th className="jo-input-column">Progress {formatDate(selectedDate)}</th>
-            <th>Aksi</th>
+            {!readOnly && <th>Aksi</th>}
           </tr>
         </thead>
         <tbody>
           {groupedItems.map(([groupName, groupItems]) => (
             <React.Fragment key={groupName}>
               <tr className="jo-group-row">
-                <td colSpan={10}>{groupName}</td>
+                <td colSpan={readOnly ? 9 : 10}>{groupName}</td>
               </tr>
               {groupItems.map((item) => {
                 const rowId = getRowId(item);
@@ -138,6 +146,21 @@ export default function JoinOpnameTable({
                         {!item.hasChildren && !item.hasSchedule && (
                           <span className="jo-tag jo-tag-unscheduled">Belum Dijadwalkan</span>
                         )}
+                        {readOnly && !item.hasChildren && item.progressSource === "SUBCON" && (
+                          <span className="jo-tag jo-tag-source-subcon" title="Progress & foto disinkronkan dari Join Opname Subcon">
+                            JO Subcon
+                          </span>
+                        )}
+                        {readOnly && !item.hasChildren && item.progressSource === "LEGACY_CLIENT" && (
+                          <span className="jo-tag jo-tag-source-legacy" title="Data historis Join Opname Client sebelum migrasi ke JO Subcon">
+                            Data Lama
+                          </span>
+                        )}
+                        {readOnly && !item.hasChildren && item.progressSource === "NON_SUBCON" && (
+                          <span className="jo-tag jo-tag-source-nonsubcon" title="Pekerjaan Non-Subcon / Internal">
+                            Non-Subcon
+                          </span>
+                        )}
                       </div>
                       {showSubconMeta && !item.hasChildren && (
                         <div className="jo-subcon-meta-row">
@@ -170,6 +193,43 @@ export default function JoinOpnameTable({
                     <td className="jo-input-cell">
                       {item.hasChildren ? (
                         <span className="jo-muted">Parent</span>
+                      ) : readOnly ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          {(() => {
+                            const dailyPercent = Number(inputData.percent || 0);
+                            const dailyVol = (dailyPercent / 100) * Number(item.volume || 0);
+                            const photos = Array.isArray(inputData.existingPhotoUrls) ? inputData.existingPhotoUrls : [];
+                            return (
+                              <>
+                                <div className="jo-readonly-progress-line">
+                                  <strong className={dailyPercent > 0 ? "jo-readonly-pct is-active" : "jo-readonly-pct"}>
+                                    {dailyPercent > 0 ? `+${formatPercent(dailyPercent)}%` : "0.00%"}
+                                  </strong>
+                                  <small className="jo-muted">Vol: {formatNumber(dailyVol)}</small>
+                                </div>
+                                {photos.length > 0 ? (
+                                  <div className="jo-photo-list">
+                                    {photos.map((url, i) => (
+                                      <div key={`${url}-${i}`} className="jo-photo-chip">
+                                        <a
+                                          href={`${(import.meta.env.VITE_API_URL || '').replace(/\/$/, '')}${url}`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="jo-btn jo-btn-secondary jo-photo-link"
+                                        >
+                                          <Image size={12} />
+                                          Foto {i + 1}
+                                        </a>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <span className="jo-muted" style={{ fontSize: '10px' }}>Tidak ada foto</span>
+                                )}
+                              </>
+                            );
+                          })()}
+                        </div>
                       ) : (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                           <div className="jo-progress-input-wrapper">
@@ -245,34 +305,36 @@ export default function JoinOpnameTable({
                         </div>
                       )}
                     </td>
-                    <td>
-                      {!item.hasChildren && (
-                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                          <button
-                            type="button"
-                            className="jo-btn jo-btn-save"
-                            onClick={() => handleSaveProgress(item)}
-                            disabled={busy}
-                            title="Simpan"
-                            style={{ padding: '6px' }}
-                          >
-                            {busy ? "..." : <Save size={14} />}
-                          </button>
-                          {item.isManualEarly && handleRemoveManualEarlyItem && (
+                    {!readOnly && (
+                      <td>
+                        {!item.hasChildren && (
+                          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
                             <button
                               type="button"
-                              className="jo-btn jo-btn-secondary"
-                              onClick={() => handleRemoveManualEarlyItem(rowId)}
+                              className="jo-btn jo-btn-save"
+                              onClick={() => handleSaveProgress(item)}
                               disabled={busy}
-                              title="Hapus dari daftar input hari ini"
-                              style={{ padding: '6px', minHeight: 0 }}
+                              title="Simpan"
+                              style={{ padding: '6px' }}
                             >
-                              <X size={14} />
+                              {busy ? "..." : <Save size={14} />}
                             </button>
-                          )}
-                        </div>
-                      )}
-                    </td>
+                            {item.isManualEarly && handleRemoveManualEarlyItem && (
+                              <button
+                                type="button"
+                                className="jo-btn jo-btn-secondary"
+                                onClick={() => handleRemoveManualEarlyItem(rowId)}
+                                disabled={busy}
+                                title="Hapus dari daftar input hari ini"
+                                style={{ padding: '6px', minHeight: 0 }}
+                              >
+                                <X size={14} />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}

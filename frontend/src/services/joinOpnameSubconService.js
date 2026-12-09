@@ -109,11 +109,56 @@ export const joinOpnameSubconService = {
     return handleResponse(response);
   },
 
+  updateNonSubconProgress: async (rabItemId, date, progressPercent, files = null) => {
+    const formData = new FormData();
+    formData.append("date", date);
+    formData.append("progressPercent", progressPercent);
+
+    if (files && files.length > 0) {
+      const { compressFiles } = await import("../utils/imageCompression.js");
+      const compressedFiles = await compressFiles(files);
+      for (let i = 0; i < compressedFiles.length; i++) {
+        formData.append("foto", compressedFiles[i]);
+      }
+    }
+
+    const response = await fetch(
+      buildApiUrl(
+        API_BASE_URL,
+        `/join-opname-subcon/non-subcon/${rabItemId}/progress`,
+      ),
+      {
+        method: "PUT",
+        body: formData,
+        headers: joinOpnameSubconService.getAuthHeaders(),
+      },
+    );
+    return handleResponse(response);
+  },
+
   deleteProgressPhoto: async (spkContractId, poJasaItemId, date, photoUrl) => {
     const response = await fetch(
       buildApiUrl(
         API_BASE_URL,
         `/join-opname-subcon/${spkContractId}/${poJasaItemId}/progress/photo`,
+      ),
+      {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          ...joinOpnameSubconService.getAuthHeaders(),
+        },
+        body: JSON.stringify({ date, photoUrl }),
+      },
+    );
+    return handleResponse(response);
+  },
+
+  deleteNonSubconProgressPhoto: async (rabItemId, date, photoUrl) => {
+    const response = await fetch(
+      buildApiUrl(
+        API_BASE_URL,
+        `/join-opname-subcon/non-subcon/${rabItemId}/progress/photo`,
       ),
       {
         method: "DELETE",
@@ -158,11 +203,21 @@ export const joinOpnameSubconService = {
     return openAuthenticatedDocument(url, { download: true, filename });
   },
 
-  exportExcel: (projectId, date, type = "daily", monthStr = null, meta = {}) => {
+  exportExcel: (
+    projectId,
+    date,
+    type = "daily",
+    monthStr = null,
+    meta = {},
+    workCategoryId = null,
+  ) => {
     const params = {};
     if (date) params.date = date;
     if (type) params.type = type;
     if (monthStr) params.month = monthStr;
+    if (workCategoryId === "__NON_SUBCON__") {
+      params.workCategoryId = workCategoryId;
+    }
 
     const url = buildApiUrl(
       API_BASE_URL,
@@ -172,6 +227,10 @@ export const joinOpnameSubconService = {
     const filename = buildJoinOpnameSubconExportFilename({
       projectName: meta.projectName,
       projectId,
+      categoryCode:
+        workCategoryId === "__NON_SUBCON__"
+          ? meta.categoryCode || "NON_SUBCON"
+          : undefined,
       date,
       type,
       ext: "xlsx",
