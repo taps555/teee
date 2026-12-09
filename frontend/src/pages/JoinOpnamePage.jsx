@@ -265,7 +265,9 @@ function JoinOpnamePage({ initialProjectId = null, onProjectChange }) {
                       value=""
                       onChange={(e) => {
                         if (e.target.value) {
-                          joinOpnameService.exportPdf(projectId, discipline, selectedDate, e.target.value, activeSubCategoryId, exportMeta);
+                          joinOpnameService
+                            .exportPdf(projectId, discipline, selectedDate, e.target.value, activeSubCategoryId, exportMeta)
+                            .catch((err) => toast.error(err?.message || "Gagal membuka preview PDF."));
                           e.target.value = "";
                         }
                       }}

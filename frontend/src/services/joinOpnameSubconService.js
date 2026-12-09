@@ -4,7 +4,7 @@ import {
   sanitizeFilePart,
   formatFilenameDate,
 } from "./utils";
-import { openAuthenticatedDocument } from "./authenticatedDocumentService";
+import { openAuthenticatedDocument, previewAuthenticatedPdf } from "./authenticatedDocumentService";
 
 const rawApi = (import.meta.env.VITE_API_URL || "")
   .replace(/\/api\/?$/, "")
@@ -200,7 +200,7 @@ export const joinOpnameSubconService = {
       type,
       ext: "pdf",
     });
-    return openAuthenticatedDocument(url, { download: true, filename });
+    return previewAuthenticatedPdf(url, { filename });
   },
 
   exportExcel: (

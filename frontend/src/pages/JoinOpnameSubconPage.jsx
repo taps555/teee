@@ -620,14 +620,16 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                             value=""
                             onChange={(e) => {
                               if (e.target.value) {
-                                joinOpnameSubconService.exportPdf(
-                                  projectId,
-                                  workCategoryId,
-                                  selectedDate,
-                                  e.target.value,
-                                  activeSubCategoryId,
-                                  exportMeta,
-                                );
+                                joinOpnameSubconService
+                                  .exportPdf(
+                                    projectId,
+                                    workCategoryId,
+                                    selectedDate,
+                                    e.target.value,
+                                    activeSubCategoryId,
+                                    exportMeta,
+                                  )
+                                  .catch((err) => toast.error(err?.message || "Gagal membuka preview PDF."));
                                 e.target.value = "";
                               }
                             }}
