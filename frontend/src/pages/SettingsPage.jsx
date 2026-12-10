@@ -480,8 +480,8 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
           <div className="setting-inline">
             <button className="setting-btn" disabled={(logPagination.page || 1) <= 1} onClick={() => setFilters({ ...filters, page: Math.max(1, (filters.page || 1) - 1) })}>‹ Sebelumnya</button>
             <button className="setting-btn" disabled={(logPagination.page || 1) >= (logPagination.pages || 1)} onClick={() => setFilters({ ...filters, page: (filters.page || 1) + 1 })}>Berikutnya ›</button>
-            <button className="setting-btn" onClick={() => securityService.downloadLogs('txt')}><Download size={15} /> TXT</button>
-            <button className="setting-btn" onClick={() => securityService.downloadLogs('xlsx')}><Download size={15} /> Excel</button>
+            <button className="setting-btn" onClick={() => securityService.downloadLogs('txt', filters)}><Download size={15} /> TXT</button>
+            <button className="setting-btn" onClick={() => securityService.downloadLogs('xlsx', filters)}><Download size={15} /> Excel</button>
           </div>
         </div>
       </section>
