@@ -11,7 +11,7 @@ const bcrypt = require('bcrypt');
 const prisma = require('../../lib/prisma');
 const { verifyToken } = require('../../middleware/auth');
 const { normalizeProfileUpdate, validatePasswordChange, publicUser, groupUsersByRole } = require('../../services/securityService');
-const { sanitizeActivityData } = require('../../services/activityLogService');
+const { sanitizeActivityData, resolveActor } = require('../../services/activityLogService');
 const { loadTemplate, saveTemplate, seedPermissions, MODULES, ROLE_ORDER, canManageRole, assertRole, getUserAccess } = require('../../services/permissionService');
 
 const router = express.Router();
@@ -58,7 +58,8 @@ function actor(req) {
 async function logSecurity(req, data, { statusCode = 200 } = {}) {
   const succeeded = Number(statusCode) < 400;
   try {
-    await prisma.activityLog.create({ data: { ...actor(req), status: succeeded ? 'SUCCESS' : 'FAILED', requestMethod: req.method, requestPath: req.originalUrl.split('?')[0], statusCode, ipAddress: req.ip || null, userAgent: req.headers['user-agent'] || null, changes: {}, ...data } });
+    const actor = await resolveActor(prisma, req);
+    await prisma.activityLog.create({ data: { ...actor, status: succeeded ? 'SUCCESS' : 'FAILED', requestMethod: req.method, requestPath: req.originalUrl.split('?')[0], statusCode, ipAddress: req.ip || null, userAgent: req.headers['user-agent'] || null, changes: {}, ...data } });
   } catch (error) {
     console.error('Security audit error:', error.message);
   }
@@ -206,6 +207,16 @@ router.get('/activity-logs', async (req, res) => {
     if (req.query.role) where.role = req.query.role;
     if (req.query.userId) where.userId = req.query.userId;
     if (req.query.projectId) where.projectId = req.query.projectId;
+    if (req.query.entityType) where.entityType = req.query.entityType;
+    const search = String(req.query.search || '').trim();
+    if (search) {
+      where.OR = [
+        { summary: { contains: search, mode: 'insensitive' } },
+        { entityName: { contains: search, mode: 'insensitive' } },
+        { userName: { contains: search, mode: 'insensitive' } },
+        { projectName: { contains: search, mode: 'insensitive' } },
+      ];
+    }
     if (req.query.from || req.query.to) {
       where.createdAt = {};
       if (req.query.from) where.createdAt.gte = new Date(`${req.query.from}T00:00:00.000Z`);
