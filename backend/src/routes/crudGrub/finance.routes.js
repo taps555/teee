@@ -924,11 +924,8 @@ router.put(
           where: { poId: req.params.id, status: { notIn: ["REJECTED", "APPROVED"] } },
         });
         if (!existingPengajuan) {
-          const seq = await prisma.pengajuanPembayaran.count({});
-          const noPengajuan = `PJB-${String(seq + 1).padStart(5, "0")}`;
-          pengajuan = await prisma.pengajuanPembayaran.create({
+          const created = await prisma.pengajuanPembayaran.create({
             data: {
-              noPengajuan,
               supplierId: po.supplierId || null,
               jasaId: po.jasaId || null,
               poId: po.id,
@@ -948,6 +945,15 @@ router.put(
               })),
             },
           });
+          const noPengajuan = `PJB-${String(created.seq).padStart(5, "0")}`;
+          pengajuan = await prisma.pengajuanPembayaran
+            .update({ where: { id: created.id }, data: { noPengajuan } })
+            .catch(async () =>
+              prisma.pengajuanPembayaran.update({
+                where: { id: created.id },
+                data: { noPengajuan: `${noPengajuan}-${created.id.slice(-4)}` },
+              }),
+            );
         }
       } catch (e) {
         console.error("Gagal membuat Pengajuan Pembayaran otomatis:", e);
@@ -1097,11 +1103,8 @@ router.put(
             },
           });
         } else {
-          const seq = await prisma.pengajuanPembayaran.count({});
-          const noPengajuan = `PJB-${String(seq + 1).padStart(5, "0")}`;
-          pengajuan = await prisma.pengajuanPembayaran.create({
+          const created = await prisma.pengajuanPembayaran.create({
             data: {
-              noPengajuan,
               supplierId: po.supplierId || null,
               jasaId: po.jasaId || null,
               poId: po.id,
@@ -1117,6 +1120,15 @@ router.put(
               items: null,
             },
           });
+          const noPengajuan = `PJB-${String(created.seq).padStart(5, "0")}`;
+          pengajuan = await prisma.pengajuanPembayaran
+            .update({ where: { id: created.id }, data: { noPengajuan } })
+            .catch(async () =>
+              prisma.pengajuanPembayaran.update({
+                where: { id: created.id },
+                data: { noPengajuan: `${noPengajuan}-${created.id.slice(-4)}` },
+              }),
+            );
         }
       } catch (e) {
         console.error("Gagal finalkan Pengajuan Pembayaran:", e);

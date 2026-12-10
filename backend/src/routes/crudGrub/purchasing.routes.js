@@ -432,11 +432,72 @@ router.get("/pengajuan-bayar/budget-monitoring", async (req, res) => {
 });
 
 /**
+ * Auto-heal PO berstatus MENUNGGU_ATASAN yang belum punya PengajuanPembayaran aktif
+ * (misal akibat kegagalan nomor unik PJB- sebelumnya).
+ */
+async function syncMissingPengajuanFromVerifiedPOs(projectId) {
+  try {
+    const poWhere = {
+      status: "MENUNGGU_ATASAN",
+      pengajuanPembayaran: {
+        none: { status: { not: "REJECTED" } },
+      },
+    };
+    if (projectId) poWhere.projectId = projectId;
+
+    const stuckPOs = await prisma.purchaseOrder.findMany({
+      where: poWhere,
+      include: { items: true },
+    });
+
+    for (const po of stuckPOs) {
+      try {
+        const created = await prisma.pengajuanPembayaran.create({
+          data: {
+            supplierId: po.supplierId || null,
+            jasaId: po.jasaId || null,
+            poId: po.id,
+            projectId: po.projectId,
+            tanggal: po.verifiedAt || new Date(),
+            totalTagihan: po.grandTotal || po.subTotal || 0,
+            status: "APPROVED_FINANCE",
+            catatanFinance: po.catatanFinance || null,
+            verifiedById: po.verifiedById || null,
+            verifiedAt: po.verifiedAt || new Date(),
+            items: (po.items || []).map((it) => ({
+              description: it.description,
+              qty: it.qty,
+              unit: it.unit,
+              unitPrice: it.unitPrice,
+              total: it.total,
+            })),
+          },
+        });
+        const noPengajuan = `PJB-${String(created.seq).padStart(5, "0")}`;
+        await prisma.pengajuanPembayaran
+          .update({ where: { id: created.id }, data: { noPengajuan } })
+          .catch(async () =>
+            prisma.pengajuanPembayaran.update({
+              where: { id: created.id },
+              data: { noPengajuan: `${noPengajuan}-${created.id.slice(-4)}` },
+            }),
+          );
+      } catch (innerErr) {
+        console.error(`Auto-heal PengajuanPembayaran PO ${po.poNumber || po.id} gagal:`, innerErr);
+      }
+    }
+  } catch (err) {
+    console.error("syncMissingPengajuanFromVerifiedPOs error:", err);
+  }
+}
+
+/**
  * GET /api/pengajuan-bayar
  */
 router.get("/pengajuan-bayar", async (req, res) => {
   try {
     const { projectId, status } = req.query;
+    await syncMissingPengajuanFromVerifiedPOs(projectId);
     const where = {};
     if (projectId) where.projectId = projectId;
     if (status) where.status = { in: String(status).split(",") };
@@ -483,6 +544,7 @@ router.get("/pengajuan-bayar", async (req, res) => {
 router.get("/pengajuan-bayar/inbox-atasan", async (req, res) => {
   try {
     const { projectId } = req.query;
+    await syncMissingPengajuanFromVerifiedPOs(projectId);
     const where = { status: "APPROVED_FINANCE" };
     if (projectId) where.projectId = projectId;
 
