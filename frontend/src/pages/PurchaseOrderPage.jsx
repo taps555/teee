@@ -223,8 +223,9 @@ const PurchaseOrderPage = () => {
     const first = matItems[0];
     if (isItemFulfilled(first) || first.procurementStatus === 'COMPLETED') return true;
 
-    const tEst = matItems.reduce((sum, curr) => sum + (curr.estimatedVolume || 0), 0);
-    const tOrd = matItems.reduce((sum, curr) => sum + (curr.orderedVolume || 0), 0);
+    const rapTargetVol = Number(first.rapVolume ?? first.estimatedVolume ?? 0);
+    const tEst = rapTargetVol > 0 ? rapTargetVol : matItems.reduce((sum, curr) => sum + (curr.estimatedVolume || 0), 0);
+    const tOrd = matItems.reduce((sum, curr) => sum + (curr.poStatus === 'REJECTED' ? 0 : (curr.orderedVolume || 0)), 0);
     return tEst > 0 && tOrd >= tEst;
   };
 
