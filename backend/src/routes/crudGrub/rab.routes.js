@@ -11,7 +11,7 @@ const { normalizeAhspOverhead } = require("../../services/ahspPricingService");
 const { recordChange, recordDelete, recordBulkDelete, collectRabSubtreeIds } = require("../../services/bvRabAuditService");
 const { assertProjectEditable } = require("../../services/bvRabApprovalService");
 const { resolveOhBreakdown, calculateRabOh, normalizeOhDefinitions, alignOhComponents, DEFAULT_OH_DEFINITIONS } = require("../../services/rabOhService");
-const { findMasterMatch, propagatePriceToActiveRab } = require("../../services/priceItemPropagationService");
+const { findMasterMatch, syncMasterToJobComponents } = require("../../services/priceItemPropagationService");
 const { normalizeRabOrderScopes } = require("../../services/rabOrderService");
 
 const redactSellingResponse = (req, res, next) => {
@@ -446,7 +446,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
           where: { id: c.priceItemId },
           data: { name: nextName, unit: nextUnit, price: Number.isFinite(nextPrice) ? nextPrice : Number(target.price) },
         });
-        await propagatePriceToActiveRab(prisma, c.priceItemId);
+        await syncMasterToJobComponents(prisma, c.priceItemId);
         masterSynced += 1;
       }
     }
@@ -1507,6 +1507,211 @@ router.post(
       res
         .status(500)
         .json({ error: "Gagal membatalkan pengiriman ke Finance." });
+    }
+  },
+);
+
+/**
+ * POST /projects/:projectId/rab/sync-master-prices?dryRun=true
+ *
+ * Sinkronkan harga komponen RAB dengan harga master PriceItem (bahan/alat/jasa)
+ * yang ter-link. Jaring pengaman untuk kasus di mana propagasi otomatis tidak
+ * sempat jalan (import HSPK massal, batal kirim ke Finance, data lama).
+ *
+ * - dryRun=true (default): hanya menghitung, tidak menulis apa pun.
+ * - dryRun=false: menerapkan hasil perhitungan.
+ * - Project LOCKED (sudah dikirim Finance) ditolak.
+ * - Hanya komponen dengan priceItemId terisi; komponen manual tidak disentuh.
+ * - OH tiap item tetap memakai setelan yang tersimpan di item.
+ */
+router.post(
+  "/projects/:projectId/rab/sync-master-prices",
+  verifyToken,
+  authorizeRoles("OWNER", "ADMIN", "PERENCANA"),
+  async (req, res) => {
+    try {
+      const { projectId } = req.params;
+      const dryRun = String(req.query.dryRun ?? "true").toLowerCase() !== "false";
+
+      const project = await prisma.project.findUnique({
+        where: { id: projectId },
+        select: { id: true, name: true, rabStatus: true },
+      });
+      if (!project) return res.status(404).json({ error: "Proyek tidak ditemukan." });
+      if (project.rabStatus === "LOCKED") {
+        return res.status(409).json({
+          error: "RAB sudah dikirim ke Finance. Batalkan pengiriman dulu sebelum menyinkronkan harga.",
+        });
+      }
+      await assertProjectEditable(prisma, projectId);
+
+      const items = await prisma.rabItem.findMany({
+        where: { projectId },
+        select: {
+          id: true,
+          name: true,
+          volume: true,
+          rapUnitPrice: true,
+          rapTotalPrice: true,
+          rabUnitPrice: true,
+          rabTotalPrice: true,
+          operationalPercent: true,
+          wastePercent: true,
+          profitPercent: true,
+          overheadPercent: true,
+          ohComponents: true,
+          components: {
+            select: {
+              id: true,
+              priceItemId: true,
+              coefficient: true,
+              unitPrice: true,
+              lineTotal: true,
+              priceItem: { select: { price: true } },
+            },
+          },
+        },
+        orderBy: { order: "asc" },
+      });
+
+      const before = {
+        rapTotal: 0,
+        rabTotal: 0,
+      };
+      const changes = [];
+
+      for (const item of items) {
+        before.rapTotal += Number(item.rapTotalPrice || 0);
+        before.rabTotal += Number(item.rabTotalPrice || 0);
+
+        const linked = item.components.filter((component) => component.priceItemId && component.priceItem);
+        if (linked.length === 0) continue;
+
+        const staleComponents = linked.filter((component) => {
+          const masterPrice = Number(component.priceItem.price);
+          return Number(component.unitPrice) !== masterPrice;
+        });
+        if (staleComponents.length === 0) continue;
+
+        // Hitung ulang komponen ter-link; komponen manual dibiarkan apa adanya.
+        let rapUnitPrice = 0;
+        const nextComponents = item.components.map((component) => {
+          const isLinked = Boolean(component.priceItemId && component.priceItem);
+          const masterPrice = isLinked ? Number(component.priceItem.price) : Number(component.unitPrice);
+          const lineTotal = Number(component.coefficient) * masterPrice;
+          rapUnitPrice += lineTotal;
+          return { id: component.id, unitPrice: masterPrice, lineTotal, isLinked };
+        });
+
+        const oh = resolveOhBreakdown({
+          operationalPercent: Number(item.operationalPercent ?? item.overheadPercent ?? 0),
+          wastePercent: Number(item.wastePercent ?? 0),
+          profitPercent: Number(item.profitPercent ?? 0),
+          ...(Array.isArray(item.ohComponents) ? { ohComponents: item.ohComponents } : {}),
+        });
+        const pricing = calculateRabOh(rapUnitPrice, Number(item.volume || 0), oh);
+
+        changes.push({
+          rabItemId: item.id,
+          name: item.name,
+          components: nextComponents,
+          before: {
+            rapUnitPrice: Number(item.rapUnitPrice || 0),
+            rapTotalPrice: Number(item.rapTotalPrice || 0),
+            rabUnitPrice: Number(item.rabUnitPrice || 0),
+            rabTotalPrice: Number(item.rabTotalPrice || 0),
+          },
+          after: {
+            rapUnitPrice,
+            rapTotalPrice: pricing.rapTotalPrice,
+            rabUnitPrice: pricing.rabUnitPrice,
+            rabTotalPrice: pricing.rabTotalPrice,
+          },
+          oh: {
+            operationalPercent: oh.operationalPercent,
+            wastePercent: oh.wastePercent,
+            profitPercent: oh.profitPercent,
+            overheadPercent: oh.overheadPercent,
+          },
+          staleComponentCount: staleComponents.length,
+        });
+      }
+
+      const after = {
+        rapTotal: before.rapTotal
+          - changes.reduce((sum, row) => sum + row.before.rapTotalPrice, 0)
+          + changes.reduce((sum, row) => sum + row.after.rapTotalPrice, 0),
+        rabTotal: before.rabTotal
+          - changes.reduce((sum, row) => sum + row.before.rabTotalPrice, 0)
+          + changes.reduce((sum, row) => sum + row.after.rabTotalPrice, 0),
+      };
+
+      const summary = {
+        projectId: project.id,
+        projectName: project.name,
+        dryRun,
+        itemsChecked: items.length,
+        itemsChanged: changes.length,
+        componentsChanged: changes.reduce((sum, row) => sum + row.staleComponentCount, 0),
+        before,
+        after,
+        delta: { rapTotal: after.rapTotal - before.rapTotal, rabTotal: after.rabTotal - before.rabTotal },
+      };
+
+      if (dryRun) {
+        return res.json({
+          message: changes.length
+            ? `${changes.length} item RAB akan berubah (${summary.componentsChanged} komponen). Total RAB Rp ${before.rabTotal.toLocaleString("id-ID")} → Rp ${after.rabTotal.toLocaleString("id-ID")}.`
+            : "Semua harga RAB sudah sesuai master. Tidak ada yang perlu disinkronkan.",
+          summary,
+          preview: changes.map((row) => ({
+            rabItemId: row.rabItemId,
+            name: row.name,
+            components: row.staleComponentCount,
+            before: row.before,
+            after: row.after,
+          })),
+        });
+      }
+
+      if (changes.length > 0) {
+        await prisma.$transaction(async (tx) => {
+          for (const row of changes) {
+            for (const component of row.components) {
+              if (!component.isLinked) continue;
+              await tx.rabItemComponent.update({
+                where: { id: component.id },
+                data: { unitPrice: component.unitPrice, lineTotal: component.lineTotal },
+              });
+            }
+            await tx.rabItem.update({
+              where: { id: row.rabItemId },
+              data: {
+                rapUnitPrice: row.after.rapUnitPrice,
+                rapTotalPrice: row.after.rapTotalPrice,
+                rabUnitPrice: row.after.rabUnitPrice,
+                rabTotalPrice: row.after.rabTotalPrice,
+                operationalPercent: row.oh.operationalPercent,
+                wastePercent: row.oh.wastePercent,
+                profitPercent: row.oh.profitPercent,
+                overheadPercent: row.oh.overheadPercent,
+              },
+            });
+          }
+        }, { timeout: 120000, maxWait: 15000 });
+      }
+
+      res.json({
+        message: changes.length
+          ? `Sinkron selesai. ${changes.length} item RAB diperbarui (${summary.componentsChanged} komponen). Total RAB Rp ${before.rabTotal.toLocaleString("id-ID")} → Rp ${after.rabTotal.toLocaleString("id-ID")}.`
+          : "Semua harga RAB sudah sesuai master. Tidak ada yang perlu disinkronkan.",
+        summary,
+      });
+    } catch (error) {
+      console.error("Sync Master Prices Error:", error);
+      res
+        .status(error.statusCode || 500)
+        .json({ error: error.message || "Gagal menyinkronkan harga master ke RAB." });
     }
   },
 );

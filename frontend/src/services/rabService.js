@@ -64,6 +64,14 @@ export const rabService = {
     return switched;
   },
 
+  // Sinkron harga master (bahan/alat/jasa) ke RAB project ini.
+  // dryRun=true → hanya preview, tidak menulis.
+  syncMasterPrices: (projectId, dryRun = true) =>
+    fetchAPI(`/projects/${projectId}/rab/sync-master-prices?dryRun=${dryRun ? 'true' : 'false'}`, {
+      method: 'POST',
+      headers: authHeaders(),
+    }),
+
   // Bulk price update — OH selalu tiga komponen.
   bulkPrice: async (ids, rapUnitPrice, ohBreakdown) => {
     const promises = ids.map(id =>

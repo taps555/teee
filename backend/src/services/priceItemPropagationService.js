@@ -1,20 +1,17 @@
 "use strict";
 
 /**
- * Propagasi perubahan harga master PriceItem ke RAB aktif.
+ * Penyamaan harga master PriceItem.
  *
  * Aturan yang disepakati user:
- * - Perubahan harga master menjalar ke JobComponent (snapshot harga komponen
- *   HSPK yang sudah tersimpan) dan ke RabItemComponent yang nge-link
- *   (priceItemId terisi), TAPI hanya untuk project yang rabStatus !== "LOCKED"
- *   (RAB yang sudah dikirim Finance aman).
+ * - Perubahan harga master TIDAK lagi otomatis mengubah RAB, baik project
+ *   DRAFT maupun LOCKED. RAB hanya berubah lewat aksi eksplisit
+ *   "Sinkron Harga Master" (POST /projects/:projectId/rab/sync-master-prices).
+ * - Yang tetap otomatis: snapshot harga komponen HSPK (JobComponent), supaya
+ *   editor HSPK tidak menampilkan harga lama. Ini tidak mengubah nilai RAB.
  * - Harga komponen RAB = harga master baru; lineTotal dihitung ulang;
  *   rapUnitPrice = Σ lineTotal komponen; RAB dihitung ulang dari breakdown OH
  *   yang tersimpan di item (RAB = RAP × (1 + OH/100), satu kalkulator).
- * - Komponen HSPK yang harga satuannya di-override manual (unitPrice terisi)
- *   ikut disamakan dengan master, karena calculateService memakai unitPrice
- *   sebagai harga final — tanpa ini editor HSPK tetap menampilkan harga lama.
- * - Tidak membuat approval baru; ini bagian dari save master.
  */
 
 const { calculateRabOh, resolveOhBreakdown } = require("./rabOhService");
@@ -33,6 +30,21 @@ async function propagatePriceToJobComponents(db, priceItemId, newPrice) {
   return result.count;
 }
 
+/**
+ * Samakan harga master ke komponen HSPK. Dipakai saat master disimpan.
+ * Tidak menyentuh RAB — itu tugas sync eksplisit.
+ */
+async function syncMasterToJobComponents(db, priceItemId) {
+  const priceItem = await db.priceItem.findUnique({ where: { id: priceItemId } });
+  if (!priceItem) return { touchedJobComponents: 0 };
+  const touchedJobComponents = await propagatePriceToJobComponents(db, priceItemId, Number(priceItem.price));
+  return { touchedJobComponents };
+}
+
+/**
+ * Terapkan harga master ke RAB. Hanya dipanggil dari aksi sync eksplisit
+ * (lihat POST /projects/:projectId/rab/sync-master-prices).
+ */
 async function propagatePriceToActiveRab(db, priceItemId) {
   const priceItem = await db.priceItem.findUnique({ where: { id: priceItemId } });
   if (!priceItem) return { touchedItems: 0, skippedLocked: 0, touchedJobComponents: 0 };
@@ -114,4 +126,4 @@ async function findMasterMatch(db, { type, name, unit, period, grade, workCatego
   return db.priceItem.findFirst({ where, orderBy: { updatedAt: "desc" } });
 }
 
-module.exports = { propagatePriceToActiveRab, findMasterMatch };
+module.exports = { propagatePriceToActiveRab, syncMasterToJobComponents, findMasterMatch };
