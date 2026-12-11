@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, RefreshCw, Undo2, AlertTriangle, Check } from "lucide-react";
 import toast from "react-hot-toast";
 import { rabService } from "../services/rabService";
@@ -42,6 +42,8 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
   const [tab, setTab] = useState("change");
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState("order");
+  const deferredSearch = useDeferredValue(search);
+  const [renderLimit, setRenderLimit] = useState(60);
   const [history, setHistory] = useState([]);
   const [historyBusy, setHistoryBusy] = useState(null);
   const [applied, setApplied] = useState(null);
@@ -210,7 +212,7 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
     (component) => component.status === "ambiguous" || component.status === "unmatched" || component.status === "zeroMaster",
   ) || row.status === "manual"), [rows]);
 
-  const term = search.trim().toLowerCase();
+  const term = deferredSearch.trim().toLowerCase();
 
   // Cocokkan baris lewat nama item, grup, kategori, atau nama komponennya.
   const matchesSearch = useCallback((row) => {
@@ -258,6 +260,14 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
 
   const selectedCount = selectedIds.size;
   const actionableTotal = useMemo(() => rows.reduce((sum, row) => sum + (row.actionable || 0), 0), [rows]);
+
+  // Render bertahap supaya project besar tidak menggambar ratusan baris sekaligus.
+  useEffect(() => {
+    setRenderLimit(60);
+  }, [tab, term, sortBy]);
+
+  const shownRows = useMemo(() => visibleRows.slice(0, renderLimit), [visibleRows, renderLimit]);
+  const hiddenCount = Math.max(0, visibleRows.length - shownRows.length);
 
   return (
     <div className={styles["rab-modal-overlay"]}>
@@ -402,7 +412,7 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
                     {tab === "change" ? "Tidak ada harga yang perlu diubah. Semua sudah sesuai master." : "Tidak ada data di tab ini."}
                   </p>
                 )}
-                {visibleRows.map((row) => {
+                {shownRows.map((row) => {
                   const actionable = (row.components || []).filter((component) => component.actionable);
                   const picked = actionable.filter((component) => selectedIds.has(component.id)).length;
                   const isOpen = expanded.has(row.rabItemId) || Boolean(term);
@@ -506,6 +516,17 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
                     </div>
                   );
                 })}
+                {hiddenCount > 0 && (
+                  <div className={styles["sync-more"]}>
+                    <button
+                      type="button"
+                      className={styles["sync-linkbtn"]}
+                      onClick={() => setRenderLimit((prev) => prev + 60)}
+                    >
+                      Tampilkan {Math.min(60, hiddenCount)} baris lagi ({hiddenCount} tersisa)
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 

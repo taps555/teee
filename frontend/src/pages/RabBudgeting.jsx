@@ -947,11 +947,22 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
 
   // Cari bahan/alat/upah (jasa) dari master PriceItem untuk mengisi nama + satuan + harga
-  const searchBahan = async (query, targetIdx) => {
+  // Debounce pencarian bahan: ketikan cepat tidak menembak 3 request per huruf.
+  const bahanSearchTimer = useRef(null);
+  const bahanSearchSeq = useRef(0);
+
+  const searchBahan = (query, targetIdx) => {
     setEditModal((prev) => ({ ...prev, bahanQuery: query, bahanTargetIdx: targetIdx }));
+    if (bahanSearchTimer.current) clearTimeout(bahanSearchTimer.current);
     if (query.trim().length < 2) {
-      return setEditModal((prev) => ({ ...prev, bahanResults: [] }));
+      setEditModal((prev) => ({ ...prev, bahanResults: [] }));
+      return;
     }
+    bahanSearchTimer.current = setTimeout(() => runSearchBahan(query.trim()), 350);
+  };
+
+  const runSearchBahan = async (query) => {
+    const seq = ++bahanSearchSeq.current;
     try {
       // HSPK GLOBAL: master dicari lintas semua kategori — sama seperti
       // penarikan HSPK. Yang tetap difilter: grade & periode.
@@ -965,7 +976,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         : null;
       const period = project?.hspkPeriod;
       const grade = item.grade || categoryConfig?.grade || project?.grade || "";
-      const scope = new URLSearchParams({ q: query.trim() });
+      const scope = new URLSearchParams({ q: query });
       if (grade) scope.set("grade", grade);
       if (period) scope.set("period", period);
       const queryString = scope.toString();
@@ -985,6 +996,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         ra.ok ? ra.json() : { data: [] },
         ru.ok ? ru.json() : { data: [] },
       ]);
+      if (seq !== bahanSearchSeq.current) return; // hasil usang, sudah ada ketikan lebih baru
       const toItems = (response) => Array.isArray(response) ? response : (Array.isArray(response?.data) ? response.data : []);
       const merged = [
         ...toItems(db),
@@ -993,6 +1005,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       ];
       setEditModal((prev) => ({ ...prev, bahanResults: merged.slice(0, 30) }));
     } catch {
+      if (seq !== bahanSearchSeq.current) return;
       setEditModal((prev) => ({ ...prev, bahanResults: [] }));
     }
   };
@@ -1164,18 +1177,20 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       // di backend (rule Tambah Baris), tanpa popup.
       const linkedRows = rows.filter((c) => c.priceItemId);
       if (linkedRows.length > 0) {
-        const diffs = [];
-        for (const row of linkedRows) {
-          try {
-            // Ambil master by id langsung: nama di baris bisa saja sudah
-            // diubah user, jadi pencarian by nama tertentu miss.
-            const res = await priceItemService.get(row.priceItemId);
-            const master = res?.data;
-            if (master && (master.name !== row.name || master.unit !== row.unit || Number(master.price) !== row.unitPrice)) {
-              diffs.push({ row, master });
-            }
-          } catch { /* master check gagal: lanjut save biasa */ }
-        }
+        // Cek master secara paralel; sebelumnya satu-per-satu (lambat kalau komponen banyak).
+        const checked = await Promise.all(
+          linkedRows.map(async (row) => {
+            try {
+              const res = await priceItemService.get(row.priceItemId);
+              const master = res?.data;
+              if (master && (master.name !== row.name || master.unit !== row.unit || Number(master.price) !== row.unitPrice)) {
+                return { row, master };
+              }
+            } catch { /* master check gagal: lanjut save biasa */ }
+            return null;
+          }),
+        );
+        const diffs = checked.filter(Boolean);
         if (diffs.length > 0) {
           setMasterSyncModal({ rows, breakdownPayload, item, isByOwner, isStip, gradeToSave, diffs });
           return;

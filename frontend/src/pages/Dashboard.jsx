@@ -37,7 +37,7 @@ const Dashboard = ({ onViewDetails, onCreateBv, onCreateSurvey }) => {
     error,
     refresh: loadProjects,
     deleteProject,
-  } = useProjects();
+  } = useProjects({ withSurveyStatus: true });
 
   // Modal State (Create & Edit memakai modal yang sama)
   const [isModalOpen, setIsModalOpen] = useState(false);

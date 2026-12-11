@@ -22,6 +22,49 @@ const {
   buildFinanceSyncItems,
 } = require("../../services/rabManualPoService");
 
+// Cache daftar harga master untuk pencocokan sinkron RAB.
+// Tanpa cache, setiap buka modal sinkron menarik SELURUH tabel PriceItem.
+// TTL pendek supaya perubahan master tetap cepat terlihat.
+const MASTER_INDEX_TTL_MS = 60 * 1000;
+let masterIndexCache = { at: 0, rows: null, promise: null };
+
+async function loadMasterPriceIndexRows() {
+  const now = Date.now();
+  if (masterIndexCache.rows && now - masterIndexCache.at < MASTER_INDEX_TTL_MS) {
+    return masterIndexCache.rows;
+  }
+  if (masterIndexCache.promise) return masterIndexCache.promise;
+
+  masterIndexCache.promise = prisma.priceItem
+    .findMany({
+      select: {
+        id: true,
+        type: true,
+        name: true,
+        unit: true,
+        price: true,
+        period: true,
+        grade: true,
+        workCategoryId: true,
+        updatedAt: true,
+      },
+    })
+    .then((rows) => {
+      masterIndexCache = { at: Date.now(), rows, promise: null };
+      return rows;
+    })
+    .catch((error) => {
+      masterIndexCache.promise = null;
+      throw error;
+    });
+
+  return masterIndexCache.promise;
+}
+
+function invalidateMasterPriceIndex() {
+  masterIndexCache = { at: 0, rows: null, promise: null };
+}
+
 const redactSellingResponse = (req, res, next) => {
   if (req.user?.role === "OWNER" || req.user?.role === "ADMIN") return next();
   if (req.user?.canSeeSelling) return next();
@@ -151,6 +194,7 @@ router.get("/rab-items/:id/components", verifyToken, async (req, res) => {
       select: {
         id: true,
         projectId: true,
+        sourceJobTypeId: true,
         components: {
           orderBy: [{ order: "asc" }, { id: "asc" }],
           include: { priceItem: { select: { id: true, type: true, name: true, unit: true, price: true } } },
@@ -518,6 +562,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
         await syncMasterToJobComponents(prisma, c.priceItemId);
         masterSynced += 1;
       }
+      if (masterSynced > 0) invalidateMasterPriceIndex();
     }
 
     res.json({ message: "Item RAB berhasil diperbarui", data: updated, masterSynced });
@@ -1660,19 +1705,7 @@ router.post(
       // satuan + nama, setelah spasi & huruf besar/kecil dinormalkan.
       const normText = (value) => String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
 
-      const masterRows = await prisma.priceItem.findMany({
-        select: {
-          id: true,
-          type: true,
-          name: true,
-          unit: true,
-          price: true,
-          period: true,
-          grade: true,
-          workCategoryId: true,
-          updatedAt: true,
-        },
-      });
+      const masterRows = await loadMasterPriceIndexRows();
       const masterIndex = new Map();
       for (const row of masterRows) {
         const key = `${String(row.type || "").toUpperCase()}|${normText(row.unit)}|${normText(row.name)}`;
@@ -2068,6 +2101,7 @@ router.post(
           });
           return entry.id;
         }, { timeout: 120000, maxWait: 15000 });
+        invalidateMasterPriceIndex();
       }
 
       res.json({

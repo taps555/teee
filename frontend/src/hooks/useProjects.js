@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { projectService } from "../services/projectService";
 
-export const useProjects = () => {
+export const useProjects = ({ withSurveyStatus = false } = {}) => {
   const [projects, setProjects] = useState([]);
   const [surveyStatus, setSurveyStatus] = useState({});
   const [loading, setLoading] = useState(true);
@@ -17,7 +17,7 @@ export const useProjects = () => {
       setProjects(projectList);
 
       // Ambil status survey secara paralel hanya jika projek tidak kosong
-      if (projectList.length > 0) {
+      if (withSurveyStatus && projectList.length > 0) {
         setLoadingSurvey(true);
 
         // Gunakan Promise.allSettled agar jika 1 survey error, yang lain tetap jalan
@@ -52,7 +52,7 @@ export const useProjects = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [withSurveyStatus]);
 
   const createProject = useCallback(async (projectData) => {
     try {
