@@ -850,7 +850,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     setSyncFromMaster({ loading: true, summary: null, preview: [] });
     try {
       const res = await rabService.syncMasterPrices(projectId, true);
-      setSyncFromMaster({ loading: false, summary: res?.summary || null, preview: res?.preview || [], message: res?.message });
+      setSyncFromMaster({ loading: false, summary: res?.summary || null, preview: res?.preview || [], issues: res?.issues || {}, message: res?.message });
     } catch (err) {
       setSyncFromMaster(null);
       toast.error(err.message || "Gagal memeriksa harga master.");
@@ -2603,8 +2603,24 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                       <span>Item berubah</span><strong>{syncFromMaster.summary.itemsChanged}</strong>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                      <span>Komponen berubah</span><strong>{syncFromMaster.summary.componentsChanged}</strong>
+                      <span>Komponen harga berubah</span><strong>{syncFromMaster.summary.componentsChanged}</strong>
                     </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                      <span>Komponen lama di-link ke master</span><strong>{syncFromMaster.summary.componentsLinked ?? 0}</strong>
+                    </div>
+                    {syncFromMaster.summary.manualItems > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, color: '#9ca3af' }}>
+                        <span>Item harga manual (tidak disinkron)</span><strong>{syncFromMaster.summary.manualItems}</strong>
+                      </div>
+                    )}
+                    {(syncFromMaster.summary.unmatched > 0 || syncFromMaster.summary.ambiguous > 0 || syncFromMaster.summary.zeroMaster > 0) && (
+                      <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #333', fontSize: '12px', color: '#fbbf24' }}>
+                        Perlu perhatian:{' '}
+                        {syncFromMaster.summary.unmatched > 0 && <span>{syncFromMaster.summary.unmatched} tidak ketemu master </span>}
+                        {syncFromMaster.summary.ambiguous > 0 && <span>· {syncFromMaster.summary.ambiguous} ambigu (harga master beda) </span>}
+                        {syncFromMaster.summary.zeroMaster > 0 && <span>· {syncFromMaster.summary.zeroMaster} master harga 0</span>}
+                      </div>
+                    )}
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginTop: 8 }}>
                       <span>Total RAB</span>
                       <strong>
@@ -2643,6 +2659,76 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                         ))}
                       </tbody>
                     </table>
+                  </div>
+                )}
+                {syncFromMaster.issues?.autoLinked?.length > 0 && (
+                  <div style={{ marginTop: '12px' }}>
+                    <div style={{ fontSize: '12px', color: '#9ca3af', marginBottom: '4px' }}>
+                      Komponen lama yang di-link ke master ({syncFromMaster.issues.autoLinked.length})
+                    </div>
+                    <div style={{ maxHeight: '150px', overflowY: 'auto' }}>
+                      <table style={{ width: '100%', fontSize: '12px', borderCollapse: 'collapse' }}>
+                        <thead>
+                          <tr style={{ textAlign: 'left', color: '#9ca3af' }}>
+                            <th style={{ padding: '4px 6px' }}>Item</th>
+                            <th style={{ padding: '4px 6px' }}>Komponen</th>
+                            <th style={{ padding: '4px 6px' }}>Satuan</th>
+                            <th style={{ padding: '4px 6px', textAlign: 'right' }}>Harga lama</th>
+                            <th style={{ padding: '4px 6px', textAlign: 'right' }}>Harga master</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {syncFromMaster.issues.autoLinked.map((row, i) => (
+                            <tr key={`${row.rabItemId}-${i}`} style={{ borderTop: '1px solid #262626' }}>
+                              <td style={{ padding: '4px 6px' }}>{row.itemName}</td>
+                              <td style={{ padding: '4px 6px' }}>{row.componentName}</td>
+                              <td style={{ padding: '4px 6px' }}>{row.unit}</td>
+                              <td style={{ padding: '4px 6px', textAlign: 'right' }}>{Number(row.beforePrice || 0).toLocaleString('id-ID')}</td>
+                              <td style={{ padding: '4px 6px', textAlign: 'right' }}>{Number(row.masterPrice || 0).toLocaleString('id-ID')}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+                {(syncFromMaster.issues?.unmatched?.length > 0 || syncFromMaster.issues?.ambiguous?.length > 0) && (
+                  <div style={{ marginTop: '12px' }}>
+                    <div style={{ fontSize: '12px', color: '#fbbf24', marginBottom: '4px' }}>
+                      Tidak disinkron (perlu dicek manual)
+                    </div>
+                    <div style={{ maxHeight: '150px', overflowY: 'auto' }}>
+                      <table style={{ width: '100%', fontSize: '12px', borderCollapse: 'collapse' }}>
+                        <thead>
+                          <tr style={{ textAlign: 'left', color: '#9ca3af' }}>
+                            <th style={{ padding: '4px 6px' }}>Item</th>
+                            <th style={{ padding: '4px 6px' }}>Komponen</th>
+                            <th style={{ padding: '4px 6px' }}>Satuan</th>
+                            <th style={{ padding: '4px 6px' }}>Alasan</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(syncFromMaster.issues?.unmatched || []).map((row, i) => (
+                            <tr key={`u-${i}`} style={{ borderTop: '1px solid #262626' }}>
+                              <td style={{ padding: '4px 6px' }}>{row.itemName}</td>
+                              <td style={{ padding: '4px 6px' }}>{row.componentName}</td>
+                              <td style={{ padding: '4px 6px' }}>{row.unit}</td>
+                              <td style={{ padding: '4px 6px' }}>tidak ada master dengan nama &amp; satuan sama</td>
+                            </tr>
+                          ))}
+                          {(syncFromMaster.issues?.ambiguous || []).map((row, i) => (
+                            <tr key={`a-${i}`} style={{ borderTop: '1px solid #262626' }}>
+                              <td style={{ padding: '4px 6px' }}>{row.itemName}</td>
+                              <td style={{ padding: '4px 6px' }}>{row.componentName}</td>
+                              <td style={{ padding: '4px 6px' }}>{row.unit}</td>
+                              <td style={{ padding: '4px 6px' }}>
+                                harga master beda: {(row.candidates || []).map((c) => Number(c.price || 0).toLocaleString('id-ID')).join(' / ')}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </>

@@ -1613,6 +1613,7 @@ router.post(
         select: {
           id: true,
           name: true,
+          workCategoryId: true,
           volume: true,
           rapUnitPrice: true,
           rapTotalPrice: true,
@@ -1626,6 +1627,9 @@ router.post(
           components: {
             select: {
               id: true,
+              name: true,
+              unit: true,
+              section: true,
               priceItemId: true,
               coefficient: true,
               unitPrice: true,
@@ -1637,34 +1641,183 @@ router.post(
         orderBy: { order: "asc" },
       });
 
+      // ===== Auto-link komponen lama ke master =====
+      // Komponen hasil impor HSPK/data lama tidak punya priceItemId, sehingga
+      // tidak pernah ikut sinkron. Di sini dicocokkan lewat type (section) +
+      // satuan + nama, setelah spasi & huruf besar/kecil dinormalkan.
+      const normText = (value) => String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
+
+      const masterRows = await prisma.priceItem.findMany({
+        select: {
+          id: true,
+          type: true,
+          name: true,
+          unit: true,
+          price: true,
+          period: true,
+          grade: true,
+          workCategoryId: true,
+          updatedAt: true,
+        },
+      });
+      const masterIndex = new Map();
+      for (const row of masterRows) {
+        const key = `${String(row.type || "").toUpperCase()}|${normText(row.unit)}|${normText(row.name)}`;
+        if (!masterIndex.has(key)) masterIndex.set(key, []);
+        masterIndex.get(key).push(row);
+      }
+
+      // Aturan pemilihan master (tidak menebak harga):
+      // - kandidat harga identik → pilih work category item, lalu periode terbaru,
+      //   lalu yang terakhir diubah
+      // - kandidat harga berbeda → "ambiguous", dilaporkan, tidak diterapkan
+      // - master harga 0 → "zeroMaster", dilaporkan, tidak diterapkan
+      const resolveMaster = (component, itemWorkCategoryId) => {
+        const key = `${String(component.section || "").toUpperCase()}|${normText(component.unit)}|${normText(component.name)}`;
+        const candidates = masterIndex.get(key) || [];
+        if (candidates.length === 0) return { status: "unmatched" };
+
+        const sorted = [...candidates].sort((a, b) => {
+          const wcA = itemWorkCategoryId && a.workCategoryId === itemWorkCategoryId ? 1 : 0;
+          const wcB = itemWorkCategoryId && b.workCategoryId === itemWorkCategoryId ? 1 : 0;
+          if (wcA !== wcB) return wcB - wcA;
+          if (Number(a.period || 0) !== Number(b.period || 0)) {
+            return Number(b.period || 0) - Number(a.period || 0);
+          }
+          return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+        });
+
+        const prices = new Set(candidates.map((row) => Number(row.price)));
+        if (prices.size > 1) {
+          // Kandidat harganya beda. Urutan penyelesaian (semua aman, tanpa menebak):
+          // 1. work category item harus pas → kalau menyisakan satu harga, pakai itu
+          // 2. harga komponen persis sama dengan satu kandidat → pakai itu
+          // 3. selain itu "ambiguous" → dilaporkan, tidak diterapkan
+          const wcMatched = itemWorkCategoryId
+            ? candidates.filter((row) => row.workCategoryId === itemWorkCategoryId)
+            : [];
+          if (wcMatched.length > 0) {
+            const wcPrices = new Set(wcMatched.map((row) => Number(row.price)));
+            if (wcPrices.size === 1) {
+              const pick = wcMatched.sort((a, b) => Number(b.period || 0) - Number(a.period || 0))[0];
+              if (Number(pick.price) > 0) return { status: "matched", master: pick };
+            }
+          }
+          const currentPrice = Number(component.unitPrice);
+          const sameAsCurrent = currentPrice > 0
+            ? sorted.filter((row) => Number(row.price) === currentPrice)
+            : [];
+          if (sameAsCurrent.length === 1) return { status: "matched", master: sameAsCurrent[0] };
+          return {
+            status: "ambiguous",
+            candidates: sorted.slice(0, 5).map((row) => ({
+              id: row.id,
+              price: Number(row.price),
+              period: row.period,
+              grade: row.grade,
+              workCategoryId: row.workCategoryId,
+            })),
+          };
+        }
+        const chosen = sorted[0];
+        if (!(Number(chosen.price) > 0)) return { status: "zeroMaster", master: chosen };
+        return { status: "matched", master: chosen };
+      };
+
       const before = {
         rapTotal: 0,
         rabTotal: 0,
       };
       const changes = [];
+      const autoLinked = [];
+      const unmatchedComponents = [];
+      const ambiguousComponents = [];
+      const zeroMasterComponents = [];
+      let manualItems = 0;
 
       for (const item of items) {
         before.rapTotal += Number(item.rapTotalPrice || 0);
         before.rabTotal += Number(item.rabTotalPrice || 0);
 
-        const linked = item.components.filter((component) => component.priceItemId && component.priceItem);
-        if (linked.length === 0) continue;
+        // Item tanpa komponen = harga diketik manual, bukan turunan master.
+        if (item.components.length === 0) {
+          manualItems += 1;
+          continue;
+        }
 
-        const staleComponents = linked.filter((component) => {
-          const masterPrice = Number(component.priceItem.price);
-          return Number(component.unitPrice) !== masterPrice;
-        });
-        if (staleComponents.length === 0) continue;
-
-        // Hitung ulang komponen ter-link; komponen manual dibiarkan apa adanya.
         let rapUnitPrice = 0;
+        let priceChanged = 0;
+        let newlyLinked = 0;
         const nextComponents = item.components.map((component) => {
-          const isLinked = Boolean(component.priceItemId && component.priceItem);
-          const masterPrice = isLinked ? Number(component.priceItem.price) : Number(component.unitPrice);
-          const lineTotal = Number(component.coefficient) * masterPrice;
+          const alreadyLinked = Boolean(component.priceItemId && component.priceItem);
+          let nextPriceItemId = alreadyLinked ? component.priceItemId : null;
+          let masterPrice = alreadyLinked ? Number(component.priceItem.price) : null;
+
+          if (!alreadyLinked) {
+            const resolved = resolveMaster(component, item.workCategoryId);
+            if (resolved.status === "matched") {
+              masterPrice = Number(resolved.master.price);
+              nextPriceItemId = resolved.master.id;
+              newlyLinked += 1;
+              autoLinked.push({
+                rabItemId: item.id,
+                itemName: item.name,
+                componentName: component.name,
+                unit: component.unit,
+                section: component.section,
+                beforePrice: Number(component.unitPrice),
+                masterPrice,
+                period: resolved.master.period,
+              });
+            } else if (resolved.status === "ambiguous") {
+              ambiguousComponents.push({
+                rabItemId: item.id,
+                itemName: item.name,
+                componentName: component.name,
+                unit: component.unit,
+                section: component.section,
+                candidates: resolved.candidates,
+              });
+            } else if (resolved.status === "zeroMaster") {
+              zeroMasterComponents.push({
+                rabItemId: item.id,
+                itemName: item.name,
+                componentName: component.name,
+                unit: component.unit,
+                section: component.section,
+              });
+            } else {
+              unmatchedComponents.push({
+                rabItemId: item.id,
+                itemName: item.name,
+                componentName: component.name,
+                unit: component.unit,
+                section: component.section,
+              });
+            }
+          }
+
+          // Komponen yang tidak berhasil dicocokkan tetap memakai harga tersimpan.
+          const effectivePrice = masterPrice === null ? Number(component.unitPrice) : masterPrice;
+          const lineTotal = Number(component.coefficient) * effectivePrice;
           rapUnitPrice += lineTotal;
-          return { id: component.id, unitPrice: masterPrice, lineTotal, isLinked };
+
+          const isLinked = Boolean(nextPriceItemId);
+          if (isLinked && Number(component.unitPrice) !== effectivePrice) priceChanged += 1;
+
+          return {
+            id: component.id,
+            priceItemId: nextPriceItemId,
+            unitPrice: effectivePrice,
+            lineTotal,
+            isLinked,
+            needsWrite:
+              nextPriceItemId !== component.priceItemId
+              || Number(component.unitPrice) !== effectivePrice,
+          };
         });
+
+        if (newlyLinked === 0 && priceChanged === 0) continue;
 
         const oh = resolveOhBreakdown({
           operationalPercent: Number(item.operationalPercent ?? item.overheadPercent ?? 0),
@@ -1696,7 +1849,8 @@ router.post(
             profitPercent: oh.profitPercent,
             overheadPercent: oh.overheadPercent,
           },
-          staleComponentCount: staleComponents.length,
+          staleComponentCount: priceChanged,
+          newlyLinked,
         });
       }
 
@@ -1716,24 +1870,57 @@ router.post(
         itemsChecked: items.length,
         itemsChanged: changes.length,
         componentsChanged: changes.reduce((sum, row) => sum + row.staleComponentCount, 0),
+        componentsLinked: autoLinked.length,
+        manualItems,
+        unmatched: unmatchedComponents.length,
+        ambiguous: ambiguousComponents.length,
+        zeroMaster: zeroMasterComponents.length,
         before,
         after,
         delta: { rapTotal: after.rapTotal - before.rapTotal, rabTotal: after.rabTotal - before.rabTotal },
       };
 
+      // Ringkasan teks: berapa item/komponen yang berubah + link baru + yang
+      // tidak bisa diproses (supaya tidak ada perubahan diam-diam).
+      const buildMessage = (applied) => {
+        const notes = [];
+        if (autoLinked.length) notes.push(`${autoLinked.length} komponen lama di-link ke master`);
+        if (unmatchedComponents.length) notes.push(`${unmatchedComponents.length} komponen tidak ketemu master`);
+        if (ambiguousComponents.length) notes.push(`${ambiguousComponents.length} komponen ambigu (harga master beda)`);
+        if (zeroMasterComponents.length) notes.push(`${zeroMasterComponents.length} komponen master harganya 0`);
+        if (manualItems) notes.push(`${manualItems} item harga manual tidak disinkron`);
+        const tail = notes.length ? ` ${notes.join(", ")}.` : "";
+        if (changes.length === 0) {
+          return `Semua harga RAB sudah sesuai master. Tidak ada yang perlu disinkronkan.${tail}`;
+        }
+        const head = applied
+          ? `Sinkron selesai. ${changes.length} item RAB diperbarui`
+          : `${changes.length} item RAB akan berubah`;
+        return `${head} (${summary.componentsChanged} komponen harga berubah, ${summary.componentsLinked} komponen baru ter-link). Total RAB Rp ${before.rabTotal.toLocaleString("id-ID")} → Rp ${after.rabTotal.toLocaleString("id-ID")}.${tail}`;
+      };
+
+      const buildPreview = () => changes.map((row) => ({
+        rabItemId: row.rabItemId,
+        name: row.name,
+        components: row.staleComponentCount,
+        linked: row.newlyLinked,
+        before: row.before,
+        after: row.after,
+      }));
+
+      const issues = {
+        autoLinked: autoLinked.slice(0, 200),
+        unmatched: unmatchedComponents.slice(0, 200),
+        ambiguous: ambiguousComponents.slice(0, 200),
+        zeroMaster: zeroMasterComponents.slice(0, 200),
+      };
+
       if (dryRun) {
         return res.json({
-          message: changes.length
-            ? `${changes.length} item RAB akan berubah (${summary.componentsChanged} komponen). Total RAB Rp ${before.rabTotal.toLocaleString("id-ID")} → Rp ${after.rabTotal.toLocaleString("id-ID")}.`
-            : "Semua harga RAB sudah sesuai master. Tidak ada yang perlu disinkronkan.",
+          message: buildMessage(false),
           summary,
-          preview: changes.map((row) => ({
-            rabItemId: row.rabItemId,
-            name: row.name,
-            components: row.staleComponentCount,
-            before: row.before,
-            after: row.after,
-          })),
+          preview: buildPreview(),
+          issues,
         });
       }
 
@@ -1741,10 +1928,14 @@ router.post(
         await prisma.$transaction(async (tx) => {
           for (const row of changes) {
             for (const component of row.components) {
-              if (!component.isLinked) continue;
+              if (!component.needsWrite) continue;
               await tx.rabItemComponent.update({
                 where: { id: component.id },
-                data: { unitPrice: component.unitPrice, lineTotal: component.lineTotal },
+                data: {
+                  priceItemId: component.priceItemId,
+                  unitPrice: component.unitPrice,
+                  lineTotal: component.lineTotal,
+                },
               });
             }
             await tx.rabItem.update({
@@ -1765,10 +1956,9 @@ router.post(
       }
 
       res.json({
-        message: changes.length
-          ? `Sinkron selesai. ${changes.length} item RAB diperbarui (${summary.componentsChanged} komponen). Total RAB Rp ${before.rabTotal.toLocaleString("id-ID")} → Rp ${after.rabTotal.toLocaleString("id-ID")}.`
-          : "Semua harga RAB sudah sesuai master. Tidak ada yang perlu disinkronkan.",
+        message: buildMessage(true),
         summary,
+        issues,
       });
     } catch (error) {
       console.error("Sync Master Prices Error:", error);
