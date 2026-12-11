@@ -8,7 +8,7 @@ const { verifyToken, authorizeRoles } = require("../../middleware/auth");
 const { attachSellingAccess } = require("../../middleware/moduleAccess");
 const { redactSellingFields, validateJobTypeForProject, buildWorkCategoryItemWhere, resolveRabSwitchJobClassification } = require("../../services/bvCalculationService");
 const { normalizeAhspOverhead } = require("../../services/ahspPricingService");
-const { recordChange, recordDelete, recordBulkDelete, collectRabSubtreeIds } = require("../../services/bvRabAuditService");
+const { recordChange, recordDelete, recordBulkDelete, collectRabSubtreeIds, actorFromRequest } = require("../../services/bvRabAuditService");
 const { assertProjectEditable } = require("../../services/bvRabApprovalService");
 const { resolveOhBreakdown, calculateRabOh, normalizeOhDefinitions, alignOhComponents, DEFAULT_OH_DEFINITIONS } = require("../../services/rabOhService");
 const { findMasterMatch, syncMasterToJobComponents } = require("../../services/priceItemPropagationService");
@@ -1596,6 +1596,15 @@ router.post(
       const { projectId } = req.params;
       const dryRun = String(req.query.dryRun ?? "true").toLowerCase() !== "false";
 
+      // Pilihan komponen dari UI (opsional). Kosong = semua yang bisa disinkron.
+      const rawIds = req.body?.componentIds ?? req.query.componentIds;
+      let selectedIds = null;
+      if (Array.isArray(rawIds)) {
+        selectedIds = new Set(rawIds.map((value) => String(value)));
+      } else if (typeof rawIds === "string" && rawIds.trim()) {
+        selectedIds = new Set(rawIds.split(",").map((value) => value.trim()).filter(Boolean));
+      }
+
       const project = await prisma.project.findUnique({
         where: { id: projectId },
         select: { id: true, name: true, rabStatus: true },
@@ -1614,7 +1623,11 @@ router.post(
           id: true,
           name: true,
           workCategoryId: true,
+          order: true,
+          paymentUnit: true,
           volume: true,
+          group: { select: { name: true } },
+          workCategory: { select: { name: true } },
           rapUnitPrice: true,
           rapTotalPrice: true,
           rabUnitPrice: true,
@@ -1729,59 +1742,102 @@ router.post(
         rabTotal: 0,
       };
       const changes = [];
+      const rows = [];
       const autoLinked = [];
       const unmatchedComponents = [];
       const ambiguousComponents = [];
       const zeroMasterComponents = [];
       let manualItems = 0;
 
+      const isSelected = (componentId) => !selectedIds || selectedIds.has(String(componentId));
+
       for (const item of items) {
         before.rapTotal += Number(item.rapTotalPrice || 0);
         before.rabTotal += Number(item.rabTotalPrice || 0);
 
+        const itemBefore = {
+          rapUnitPrice: Number(item.rapUnitPrice || 0),
+          rapTotalPrice: Number(item.rapTotalPrice || 0),
+          rabUnitPrice: Number(item.rabUnitPrice || 0),
+          rabTotalPrice: Number(item.rabTotalPrice || 0),
+        };
+        const rowBase = {
+          rabItemId: item.id,
+          name: item.name,
+          groupName: item.group?.name || null,
+          category: item.workCategory?.name || null,
+          order: item.order,
+          volume: Number(item.volume || 0),
+          unit: item.paymentUnit || "",
+          before: itemBefore,
+        };
+
         // Item tanpa komponen = harga diketik manual, bukan turunan master.
         if (item.components.length === 0) {
           manualItems += 1;
+          rows.push({
+            ...rowBase,
+            status: "manual",
+            actionable: 0,
+            selected: 0,
+            after: itemBefore,
+            deltaRabTotal: 0,
+            components: [],
+          });
           continue;
         }
 
         let rapUnitPrice = 0;
         let priceChanged = 0;
         let newlyLinked = 0;
-        const nextComponents = item.components.map((component) => {
+        let selectedCount = 0;
+        let actionableCount = 0;
+
+        const componentRows = item.components.map((component) => {
           const alreadyLinked = Boolean(component.priceItemId && component.priceItem);
-          let nextPriceItemId = alreadyLinked ? component.priceItemId : null;
+          const currentPrice = Number(component.unitPrice);
           let masterPrice = alreadyLinked ? Number(component.priceItem.price) : null;
+          let masterId = alreadyLinked ? component.priceItemId : null;
+          let status = alreadyLinked
+            ? (currentPrice === masterPrice ? "same" : "change")
+            : "unmatched";
+          let candidates = null;
 
           if (!alreadyLinked) {
             const resolved = resolveMaster(component, item.workCategoryId);
             if (resolved.status === "matched") {
               masterPrice = Number(resolved.master.price);
-              nextPriceItemId = resolved.master.id;
-              newlyLinked += 1;
+              masterId = resolved.master.id;
+              status = currentPrice === masterPrice ? "link" : "linkChange";
               autoLinked.push({
                 rabItemId: item.id,
                 itemName: item.name,
+                componentId: component.id,
                 componentName: component.name,
                 unit: component.unit,
                 section: component.section,
-                beforePrice: Number(component.unitPrice),
+                beforePrice: currentPrice,
                 masterPrice,
                 period: resolved.master.period,
               });
             } else if (resolved.status === "ambiguous") {
+              status = "ambiguous";
+              candidates = resolved.candidates;
               ambiguousComponents.push({
                 rabItemId: item.id,
                 itemName: item.name,
+                componentId: component.id,
                 componentName: component.name,
                 unit: component.unit,
                 section: component.section,
                 candidates: resolved.candidates,
               });
             } else if (resolved.status === "zeroMaster") {
+              status = "zeroMaster";
               zeroMasterComponents.push({
                 rabItemId: item.id,
                 itemName: item.name,
+                componentId: component.id,
                 componentName: component.name,
                 unit: component.unit,
                 section: component.section,
@@ -1790,6 +1846,7 @@ router.post(
               unmatchedComponents.push({
                 rabItemId: item.id,
                 itemName: item.name,
+                componentId: component.id,
                 componentName: component.name,
                 unit: component.unit,
                 section: component.section,
@@ -1797,27 +1854,37 @@ router.post(
             }
           }
 
-          // Komponen yang tidak berhasil dicocokkan tetap memakai harga tersimpan.
-          const effectivePrice = masterPrice === null ? Number(component.unitPrice) : masterPrice;
+          const actionable = status === "change" || status === "link" || status === "linkChange";
+          if (actionable) actionableCount += 1;
+          const picked = actionable && isSelected(component.id);
+          if (picked) {
+            selectedCount += 1;
+            if (status === "change" || status === "linkChange") priceChanged += 1;
+            if (status === "link" || status === "linkChange") newlyLinked += 1;
+          }
+
+          // Hanya komponen yang dicentang yang memakai harga master.
+          const effectivePrice = picked ? masterPrice : currentPrice;
           const lineTotal = Number(component.coefficient) * effectivePrice;
           rapUnitPrice += lineTotal;
 
-          const isLinked = Boolean(nextPriceItemId);
-          if (isLinked && Number(component.unitPrice) !== effectivePrice) priceChanged += 1;
-
           return {
             id: component.id,
-            priceItemId: nextPriceItemId,
-            unitPrice: effectivePrice,
+            name: component.name,
+            unit: component.unit,
+            section: component.section,
+            coefficient: Number(component.coefficient),
+            beforePrice: currentPrice,
+            beforePriceItemId: component.priceItemId || null,
+            afterPrice: masterPrice,
+            masterId,
+            status,
+            candidates,
+            actionable,
+            selected: picked,
             lineTotal,
-            isLinked,
-            needsWrite:
-              nextPriceItemId !== component.priceItemId
-              || Number(component.unitPrice) !== effectivePrice,
           };
         });
-
-        if (newlyLinked === 0 && priceChanged === 0) continue;
 
         const oh = resolveOhBreakdown({
           operationalPercent: Number(item.operationalPercent ?? item.overheadPercent ?? 0),
@@ -1827,22 +1894,39 @@ router.post(
         });
         const pricing = calculateRabOh(rapUnitPrice, Number(item.volume || 0), oh);
 
+        const itemAfter = {
+          rapUnitPrice,
+          rapTotalPrice: pricing.rapTotalPrice,
+          rabUnitPrice: pricing.rabUnitPrice,
+          rabTotalPrice: pricing.rabTotalPrice,
+        };
+
+        rows.push({
+          ...rowBase,
+          status: selectedCount > 0 ? "change" : (actionableCount > 0 ? "available" : "same"),
+          actionable: actionableCount,
+          selected: selectedCount,
+          after: itemAfter,
+          deltaRabTotal: itemAfter.rabTotalPrice - itemBefore.rabTotalPrice,
+          components: componentRows,
+        });
+
+        if (selectedCount === 0) continue;
+
         changes.push({
           rabItemId: item.id,
           name: item.name,
-          components: nextComponents,
-          before: {
-            rapUnitPrice: Number(item.rapUnitPrice || 0),
-            rapTotalPrice: Number(item.rapTotalPrice || 0),
-            rabUnitPrice: Number(item.rabUnitPrice || 0),
-            rabTotalPrice: Number(item.rabTotalPrice || 0),
-          },
-          after: {
-            rapUnitPrice,
-            rapTotalPrice: pricing.rapTotalPrice,
-            rabUnitPrice: pricing.rabUnitPrice,
-            rabTotalPrice: pricing.rabTotalPrice,
-          },
+          components: componentRows.map((component) => ({
+            id: component.id,
+            priceItemId: component.selected ? component.masterId : component.beforePriceItemId,
+            unitPrice: component.selected ? component.afterPrice : component.beforePrice,
+            lineTotal: component.lineTotal,
+            needsWrite: component.selected,
+            beforePrice: component.beforePrice,
+            beforePriceItemId: component.beforePriceItemId,
+          })),
+          before: itemBefore,
+          after: itemAfter,
           oh: {
             operationalPercent: oh.operationalPercent,
             wastePercent: oh.wastePercent,
@@ -1870,7 +1954,11 @@ router.post(
         itemsChecked: items.length,
         itemsChanged: changes.length,
         componentsChanged: changes.reduce((sum, row) => sum + row.staleComponentCount, 0),
-        componentsLinked: autoLinked.length,
+        componentsLinked: changes.reduce((sum, row) => sum + row.newlyLinked, 0),
+        componentsSelected: changes.reduce(
+          (sum, row) => sum + row.components.filter((component) => component.needsWrite).length,
+          0,
+        ),
         manualItems,
         unmatched: unmatchedComponents.length,
         ambiguous: ambiguousComponents.length,
@@ -1884,7 +1972,6 @@ router.post(
       // tidak bisa diproses (supaya tidak ada perubahan diam-diam).
       const buildMessage = (applied) => {
         const notes = [];
-        if (autoLinked.length) notes.push(`${autoLinked.length} komponen lama di-link ke master`);
         if (unmatchedComponents.length) notes.push(`${unmatchedComponents.length} komponen tidak ketemu master`);
         if (ambiguousComponents.length) notes.push(`${ambiguousComponents.length} komponen ambigu (harga master beda)`);
         if (zeroMasterComponents.length) notes.push(`${zeroMasterComponents.length} komponen master harganya 0`);
@@ -1894,38 +1981,31 @@ router.post(
           return `Semua harga RAB sudah sesuai master. Tidak ada yang perlu disinkronkan.${tail}`;
         }
         const head = applied
-          ? `Sinkron selesai. ${changes.length} item RAB diperbarui`
-          : `${changes.length} item RAB akan berubah`;
-        return `${head} (${summary.componentsChanged} komponen harga berubah, ${summary.componentsLinked} komponen baru ter-link). Total RAB Rp ${before.rabTotal.toLocaleString("id-ID")} → Rp ${after.rabTotal.toLocaleString("id-ID")}.${tail}`;
+          ? `Sinkron selesai. ${changes.length} baris RAB diperbarui`
+          : `${changes.length} baris RAB akan berubah`;
+        return `${head} (${summary.componentsSelected} komponen disinkron, ${summary.componentsChanged} harga berubah, ${summary.componentsLinked} link baru). Total RAB Rp ${before.rabTotal.toLocaleString("id-ID")} → Rp ${after.rabTotal.toLocaleString("id-ID")}.${tail}`;
       };
 
-      const buildPreview = () => changes.map((row) => ({
-        rabItemId: row.rabItemId,
-        name: row.name,
-        components: row.staleComponentCount,
-        linked: row.newlyLinked,
-        before: row.before,
-        after: row.after,
-      }));
-
       const issues = {
-        autoLinked: autoLinked.slice(0, 200),
-        unmatched: unmatchedComponents.slice(0, 200),
-        ambiguous: ambiguousComponents.slice(0, 200),
-        zeroMaster: zeroMasterComponents.slice(0, 200),
+        autoLinked: autoLinked.slice(0, 300),
+        unmatched: unmatchedComponents.slice(0, 300),
+        ambiguous: ambiguousComponents.slice(0, 300),
+        zeroMaster: zeroMasterComponents.slice(0, 300),
       };
 
       if (dryRun) {
         return res.json({
           message: buildMessage(false),
           summary,
-          preview: buildPreview(),
+          rows,
           issues,
         });
       }
 
+      let historyId = null;
+
       if (changes.length > 0) {
-        await prisma.$transaction(async (tx) => {
+        historyId = await prisma.$transaction(async (tx) => {
           for (const row of changes) {
             for (const component of row.components) {
               if (!component.needsWrite) continue;
@@ -1952,19 +2032,180 @@ router.post(
               },
             });
           }
+
+          // Simpan snapshot sebelum/sesudah supaya sinkron ini bisa di-undo
+          // (dipakai endpoint undo + panel riwayat sinkron).
+          const snapshotItems = changes.map((row) => ({
+            id: row.rabItemId,
+            name: row.name,
+            before: row.before,
+            after: row.after,
+            components: row.components
+              .filter((component) => component.needsWrite)
+              .map((component) => ({
+                id: component.id,
+                priceItemId: component.priceItemId,
+                unitPrice: component.unitPrice,
+                lineTotal: component.lineTotal,
+                beforePriceItemId: component.beforePriceItemId,
+                beforePrice: component.beforePrice,
+              })),
+          }));
+
+          const entry = await tx.bvRabChangeHistory.create({
+            data: {
+              projectId,
+              entityType: "RAB_SYNC",
+              entityId: `sync-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+              itemName: `Sinkron harga master (${changes.length} baris, ${summary.componentsSelected} komponen)`,
+              action: "SYNC_MASTER_PRICE",
+              status: "APPLIED",
+              beforeData: { rabTotal: before.rabTotal, items: snapshotItems },
+              afterData: { rabTotal: after.rabTotal, items: snapshotItems },
+              changes: [{ field: "rabTotal", before: before.rabTotal, after: after.rabTotal }],
+              ...actorFromRequest(req),
+            },
+          });
+          return entry.id;
         }, { timeout: 120000, maxWait: 15000 });
       }
 
       res.json({
         message: buildMessage(true),
         summary,
+        rows,
         issues,
+        historyId,
       });
     } catch (error) {
       console.error("Sync Master Prices Error:", error);
       res
         .status(error.statusCode || 500)
         .json({ error: error.message || "Gagal menyinkronkan harga master ke RAB." });
+    }
+  },
+);
+
+// Riwayat sinkron harga master (5 terakhir) untuk panel undo di UI.
+router.get(
+  "/projects/:projectId/rab/sync-master-prices/history",
+  attachSellingAccess,
+  async (req, res) => {
+    try {
+      const { projectId } = req.params;
+      const limit = Math.min(Math.max(Number(req.query.limit) || 5, 1), 20);
+      const entries = await prisma.bvRabChangeHistory.findMany({
+        where: { projectId, entityType: "RAB_SYNC", action: "SYNC_MASTER_PRICE" },
+        orderBy: { createdAt: "desc" },
+        take: limit,
+        select: {
+          id: true,
+          itemName: true,
+          status: true,
+          actorName: true,
+          createdAt: true,
+          undoneAt: true,
+          undoneByName: true,
+          beforeData: true,
+          afterData: true,
+          changes: true,
+        },
+      });
+      res.json({
+        entries: entries.map((entry) => ({
+          id: entry.id,
+          label: entry.itemName,
+          status: entry.status,
+          actorName: entry.actorName,
+          createdAt: entry.createdAt,
+          undoneAt: entry.undoneAt,
+          undoneByName: entry.undoneByName,
+          beforeRabTotal: Number(entry.beforeData?.rabTotal || 0),
+          afterRabTotal: Number(entry.afterData?.rabTotal || 0),
+          itemCount: Array.isArray(entry.beforeData?.items) ? entry.beforeData.items.length : 0,
+        })),
+      });
+    } catch (error) {
+      console.error("Sync Master History Error:", error);
+      res.status(error.statusCode || 500).json({ error: error.message || "Gagal memuat riwayat sinkron." });
+    }
+  },
+);
+
+// Undo satu aksi sinkron harga master (kembalikan harga & link komponen).
+router.post(
+  "/projects/:projectId/rab/sync-master-prices/undo/:historyId",
+  attachSellingAccess,
+  async (req, res) => {
+    try {
+      const { projectId, historyId } = req.params;
+
+      const project = await prisma.project.findUnique({
+        where: { id: projectId },
+        select: { id: true, rabStatus: true },
+      });
+      if (!project) return res.status(404).json({ error: "Proyek tidak ditemukan." });
+      if (project.rabStatus === "LOCKED") {
+        return res.status(409).json({
+          error: "RAB sudah dikirim ke Finance. Batalkan pengiriman dulu sebelum membatalkan sinkron.",
+        });
+      }
+      await assertProjectEditable(prisma, projectId);
+
+      const entry = await prisma.bvRabChangeHistory.findFirst({
+        where: { id: historyId, projectId, entityType: "RAB_SYNC", action: "SYNC_MASTER_PRICE" },
+      });
+      if (!entry) return res.status(404).json({ error: "Riwayat sinkron tidak ditemukan." });
+      if (entry.status === "UNDONE") {
+        return res.status(409).json({ error: "Sinkron ini sudah dibatalkan sebelumnya." });
+      }
+
+      const snapshot = Array.isArray(entry.beforeData?.items) ? entry.beforeData.items : [];
+      if (snapshot.length === 0) {
+        return res.status(409).json({ error: "Snapshot sinkron kosong, tidak bisa dibatalkan." });
+      }
+
+      await prisma.$transaction(async (tx) => {
+        for (const item of snapshot) {
+          for (const component of item.components || []) {
+            await tx.rabItemComponent.update({
+              where: { id: component.id },
+              data: {
+                priceItemId: component.beforePriceItemId || null,
+                unitPrice: Number(component.beforePrice || 0),
+                lineTotal: Number(component.lineTotal || 0),
+              },
+            });
+          }
+          await tx.rabItem.update({
+            where: { id: item.id },
+            data: {
+              rapUnitPrice: Number(item.before?.rapUnitPrice || 0),
+              rapTotalPrice: Number(item.before?.rapTotalPrice || 0),
+              rabUnitPrice: Number(item.before?.rabUnitPrice || 0),
+              rabTotalPrice: Number(item.before?.rabTotalPrice || 0),
+            },
+          });
+        }
+
+        await tx.bvRabChangeHistory.update({
+          where: { id: entry.id },
+          data: {
+            status: "UNDONE",
+            undoneAt: new Date(),
+            undoneById: req?.user?.userId || req?.user?.id || null,
+            undoneByName: req?.user?.name || req?.user?.username || null,
+          },
+        });
+      }, { timeout: 120000, maxWait: 15000 });
+
+      res.json({
+        message: `Sinkron dibatalkan. ${snapshot.length} baris RAB dikembalikan ke harga sebelumnya.`,
+        restoredItems: snapshot.length,
+      });
+    } catch (error) {
+      console.error("Sync Master Undo Error:", error);
+      res.status(error.statusCode || 500).json({ error: error.message || "Gagal membatalkan sinkron harga master." });
     }
   },
 );

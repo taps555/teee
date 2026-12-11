@@ -16,6 +16,7 @@ import {
   Info,
 } from "lucide-react";
 import BvRabHistoryPanel from "../components/BvRabHistoryPanel";
+import RabSyncMasterModal from "../components/RabSyncMasterModal";
 import BvRabApprovalBar from "../components/BvRabApprovalBar";
 import ProjectSelector from "../components/ProjectSelector";
 import styles from "../styles/RabBudgeting.module.css";
@@ -243,8 +244,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const [ohDetailItem, setOhDetailItem] = useState(null);
   const [ohEditDrafts, setOhEditDrafts] = useState({});
   const [masterSyncModal, setMasterSyncModal] = useState(null);
-  // Sinkron harga master (bahan/alat/jasa) → RAB: preview dulu, baru terapkan.
-  const [syncFromMaster, setSyncFromMaster] = useState(null);
+  // Sinkron harga master (bahan/alat/jasa) → RAB: modal pilih komponen + undo.
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [ohDrafts, setOhDrafts] = useState({});
   const [saveAsJobModal, setSaveAsJobModal] = useState(null);
   const [ovhNewComponent, setOvhNewComponent] = useState({ name: "", percent: "" });
@@ -843,32 +844,11 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
 
   // ===== Sinkron harga master (bahan/alat/jasa) → RAB =====
-  // Langkah 1: buka preview (dry-run). Langkah 2: terapkan setelah owner setuju.
-  const openSyncFromMaster = async () => {
+  // Buka modal: preview per baris + per komponen, bisa dipilih, bisa di-undo.
+  const openSyncFromMaster = () => {
     if (!projectId) return toast.error("Pilih project terlebih dahulu!");
     if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
-    setSyncFromMaster({ loading: true, summary: null, preview: [] });
-    try {
-      const res = await rabService.syncMasterPrices(projectId, true);
-      setSyncFromMaster({ loading: false, summary: res?.summary || null, preview: res?.preview || [], issues: res?.issues || {}, message: res?.message });
-    } catch (err) {
-      setSyncFromMaster(null);
-      toast.error(err.message || "Gagal memeriksa harga master.");
-    }
-  };
-
-  const applySyncFromMaster = async () => {
-    if (!projectId) return;
-    setSyncFromMaster((prev) => ({ ...prev, applying: true }));
-    try {
-      const res = await rabService.syncMasterPrices(projectId, false);
-      setSyncFromMaster(null);
-      toast.success(res?.message || "Harga RAB disinkronkan dari master.");
-      await refreshGroups();
-    } catch (err) {
-      setSyncFromMaster((prev) => ({ ...prev, applying: false }));
-      toast.error(err.message || "Gagal menyinkronkan harga.");
-    }
+    setSyncModalOpen(true);
   };
 
   // Popup "Simpan ke master?": kirim ulang save dengan syncToMaster=true/false.
@@ -2585,170 +2565,12 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       )}
 
       {/* ================= MODAL SINKRON HARGA MASTER → RAB ================= */}
-      {syncFromMaster && (
-        <div className={styles["rab-modal-overlay"]}>
-          <div className={styles["rab-modal"]} style={{ maxWidth: '720px' }}>
-            <h3>Sinkron Harga Master → RAB</h3>
-            {syncFromMaster.loading ? (
-              <p className={styles["rab-form-hint"]}>Memeriksa harga master bahan/alat/jasa...</p>
-            ) : (
-              <>
-                <p className={styles["rab-form-hint"]}>{syncFromMaster.message}</p>
-                {syncFromMaster.summary && (
-                  <div style={{ marginTop: '12px', padding: '12px', background: '#1a1a1a', border: '1px solid #333', borderRadius: '6px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                      <span>Item diperiksa</span><strong>{syncFromMaster.summary.itemsChecked}</strong>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                      <span>Item berubah</span><strong>{syncFromMaster.summary.itemsChanged}</strong>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                      <span>Komponen harga berubah</span><strong>{syncFromMaster.summary.componentsChanged}</strong>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                      <span>Komponen lama di-link ke master</span><strong>{syncFromMaster.summary.componentsLinked ?? 0}</strong>
-                    </div>
-                    {syncFromMaster.summary.manualItems > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, color: '#9ca3af' }}>
-                        <span>Item harga manual (tidak disinkron)</span><strong>{syncFromMaster.summary.manualItems}</strong>
-                      </div>
-                    )}
-                    {(syncFromMaster.summary.unmatched > 0 || syncFromMaster.summary.ambiguous > 0 || syncFromMaster.summary.zeroMaster > 0) && (
-                      <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #333', fontSize: '12px', color: '#fbbf24' }}>
-                        Perlu perhatian:{' '}
-                        {syncFromMaster.summary.unmatched > 0 && <span>{syncFromMaster.summary.unmatched} tidak ketemu master </span>}
-                        {syncFromMaster.summary.ambiguous > 0 && <span>· {syncFromMaster.summary.ambiguous} ambigu (harga master beda) </span>}
-                        {syncFromMaster.summary.zeroMaster > 0 && <span>· {syncFromMaster.summary.zeroMaster} master harga 0</span>}
-                      </div>
-                    )}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginTop: 8 }}>
-                      <span>Total RAB</span>
-                      <strong>
-                        Rp {Number(syncFromMaster.summary.before?.rabTotal || 0).toLocaleString('id-ID')}
-                        {' → '}
-                        Rp {Number(syncFromMaster.summary.after?.rabTotal || 0).toLocaleString('id-ID')}
-                      </strong>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                      <span>Selisih</span>
-                      <strong style={{ color: Number(syncFromMaster.summary.delta?.rabTotal || 0) < 0 ? '#ff6b6b' : '#4ade80' }}>
-                        Rp {Number(syncFromMaster.summary.delta?.rabTotal || 0).toLocaleString('id-ID')}
-                      </strong>
-                    </div>
-                  </div>
-                )}
-                {syncFromMaster.preview?.length > 0 && (
-                  <div style={{ marginTop: '12px', maxHeight: '260px', overflowY: 'auto' }}>
-                    <table style={{ width: '100%', fontSize: '12px', borderCollapse: 'collapse' }}>
-                      <thead>
-                        <tr style={{ textAlign: 'left', color: '#9ca3af' }}>
-                          <th style={{ padding: '4px 6px' }}>Item</th>
-                          <th style={{ padding: '4px 6px' }}>Komponen</th>
-                          <th style={{ padding: '4px 6px', textAlign: 'right' }}>RAB sebelum</th>
-                          <th style={{ padding: '4px 6px', textAlign: 'right' }}>RAB sesudah</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {syncFromMaster.preview.map((row) => (
-                          <tr key={row.rabItemId} style={{ borderTop: '1px solid #262626' }}>
-                            <td style={{ padding: '4px 6px' }}>{row.name}</td>
-                            <td style={{ padding: '4px 6px' }}>{row.components}</td>
-                            <td style={{ padding: '4px 6px', textAlign: 'right' }}>{Number(row.before?.rabTotalPrice || 0).toLocaleString('id-ID')}</td>
-                            <td style={{ padding: '4px 6px', textAlign: 'right' }}>{Number(row.after?.rabTotalPrice || 0).toLocaleString('id-ID')}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-                {syncFromMaster.issues?.autoLinked?.length > 0 && (
-                  <div style={{ marginTop: '12px' }}>
-                    <div style={{ fontSize: '12px', color: '#9ca3af', marginBottom: '4px' }}>
-                      Komponen lama yang di-link ke master ({syncFromMaster.issues.autoLinked.length})
-                    </div>
-                    <div style={{ maxHeight: '150px', overflowY: 'auto' }}>
-                      <table style={{ width: '100%', fontSize: '12px', borderCollapse: 'collapse' }}>
-                        <thead>
-                          <tr style={{ textAlign: 'left', color: '#9ca3af' }}>
-                            <th style={{ padding: '4px 6px' }}>Item</th>
-                            <th style={{ padding: '4px 6px' }}>Komponen</th>
-                            <th style={{ padding: '4px 6px' }}>Satuan</th>
-                            <th style={{ padding: '4px 6px', textAlign: 'right' }}>Harga lama</th>
-                            <th style={{ padding: '4px 6px', textAlign: 'right' }}>Harga master</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {syncFromMaster.issues.autoLinked.map((row, i) => (
-                            <tr key={`${row.rabItemId}-${i}`} style={{ borderTop: '1px solid #262626' }}>
-                              <td style={{ padding: '4px 6px' }}>{row.itemName}</td>
-                              <td style={{ padding: '4px 6px' }}>{row.componentName}</td>
-                              <td style={{ padding: '4px 6px' }}>{row.unit}</td>
-                              <td style={{ padding: '4px 6px', textAlign: 'right' }}>{Number(row.beforePrice || 0).toLocaleString('id-ID')}</td>
-                              <td style={{ padding: '4px 6px', textAlign: 'right' }}>{Number(row.masterPrice || 0).toLocaleString('id-ID')}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-                {(syncFromMaster.issues?.unmatched?.length > 0 || syncFromMaster.issues?.ambiguous?.length > 0) && (
-                  <div style={{ marginTop: '12px' }}>
-                    <div style={{ fontSize: '12px', color: '#fbbf24', marginBottom: '4px' }}>
-                      Tidak disinkron (perlu dicek manual)
-                    </div>
-                    <div style={{ maxHeight: '150px', overflowY: 'auto' }}>
-                      <table style={{ width: '100%', fontSize: '12px', borderCollapse: 'collapse' }}>
-                        <thead>
-                          <tr style={{ textAlign: 'left', color: '#9ca3af' }}>
-                            <th style={{ padding: '4px 6px' }}>Item</th>
-                            <th style={{ padding: '4px 6px' }}>Komponen</th>
-                            <th style={{ padding: '4px 6px' }}>Satuan</th>
-                            <th style={{ padding: '4px 6px' }}>Alasan</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(syncFromMaster.issues?.unmatched || []).map((row, i) => (
-                            <tr key={`u-${i}`} style={{ borderTop: '1px solid #262626' }}>
-                              <td style={{ padding: '4px 6px' }}>{row.itemName}</td>
-                              <td style={{ padding: '4px 6px' }}>{row.componentName}</td>
-                              <td style={{ padding: '4px 6px' }}>{row.unit}</td>
-                              <td style={{ padding: '4px 6px' }}>tidak ada master dengan nama &amp; satuan sama</td>
-                            </tr>
-                          ))}
-                          {(syncFromMaster.issues?.ambiguous || []).map((row, i) => (
-                            <tr key={`a-${i}`} style={{ borderTop: '1px solid #262626' }}>
-                              <td style={{ padding: '4px 6px' }}>{row.itemName}</td>
-                              <td style={{ padding: '4px 6px' }}>{row.componentName}</td>
-                              <td style={{ padding: '4px 6px' }}>{row.unit}</td>
-                              <td style={{ padding: '4px 6px' }}>
-                                harga master beda: {(row.candidates || []).map((c) => Number(c.price || 0).toLocaleString('id-ID')).join(' / ')}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-            <div className={styles["rab-modal-actions"]} style={{ marginTop: '24px' }}>
-              <button className={styles["rab-btn"]} onClick={() => setSyncFromMaster(null)} disabled={syncFromMaster.applying}>
-                {syncFromMaster.summary?.itemsChanged ? 'Batal' : 'Tutup'}
-              </button>
-              {syncFromMaster.summary?.itemsChanged > 0 && (
-                <button
-                  className={[styles["rab-btn"], styles["rab-btn-primary"]].join(" ")}
-                  onClick={applySyncFromMaster}
-                  disabled={syncFromMaster.applying}
-                >
-                  {syncFromMaster.applying ? 'Menerapkan...' : 'Terapkan'}
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+      {syncModalOpen && (
+        <RabSyncMasterModal
+          projectId={projectId}
+          onClose={() => setSyncModalOpen(false)}
+          onApplied={refreshGroups}
+        />
       )}
 
       {/* ================= MODAL BULK SWITCH AHSP ================= */}

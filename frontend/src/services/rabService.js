@@ -66,8 +66,23 @@ export const rabService = {
 
   // Sinkron harga master (bahan/alat/jasa) ke RAB project ini.
   // dryRun=true → hanya preview, tidak menulis.
-  syncMasterPrices: (projectId, dryRun = true) =>
+  // componentIds → hanya komponen yang dipilih yang ikut disinkron.
+  syncMasterPrices: (projectId, dryRun = true, componentIds = null) =>
     fetchAPI(`/projects/${projectId}/rab/sync-master-prices?dryRun=${dryRun ? 'true' : 'false'}`, {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ componentIds: Array.isArray(componentIds) ? componentIds : undefined }),
+    }),
+
+  // Riwayat sinkron harga master (untuk panel undo).
+  syncMasterHistory: (projectId, limit = 5) =>
+    fetchAPI(`/projects/${projectId}/rab/sync-master-prices/history?limit=${limit}`, {
+      headers: authHeaders(),
+    }),
+
+  // Batalkan satu aksi sinkron harga master.
+  undoSyncMaster: (projectId, historyId) =>
+    fetchAPI(`/projects/${projectId}/rab/sync-master-prices/undo/${historyId}`, {
       method: 'POST',
       headers: authHeaders(),
     }),
