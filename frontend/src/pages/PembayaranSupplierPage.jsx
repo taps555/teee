@@ -231,7 +231,8 @@ const PembayaranSupplierPage = () => {
       (pembayarans || []).filter(
         (p) =>
           (p?.purchaseOrder?.kategoriPO === 'JASA' || !!p?.jasaId || !!p?.jasa) &&
-          (p.pengajuan?.status === 'APPROVED' || p.purchaseOrder?.status === 'APPROVED'),
+          (p.pengajuan?.status === 'APPROVED' || p.purchaseOrder?.status === 'APPROVED') &&
+          (Boolean(p?.purchaseOrder?.hasSignedSpk) || hasPaymentAction(p)),
       ),
     [pembayarans],
   );
@@ -269,7 +270,13 @@ const PembayaranSupplierPage = () => {
 
 
   const poOptions = useMemo(
-    () => (pos || []).filter((p) => p?.kategoriPO === 'JASA' || !!p?.jasaId || !!p?.jasa),
+    () =>
+      (pos || []).filter(
+        (p) =>
+          (p?.kategoriPO === 'JASA' || !!p?.jasaId || !!p?.jasa) &&
+          p?.status === 'APPROVED' &&
+          Boolean(p?.hasSignedSpk),
+      ),
     [pos],
   );
 

@@ -281,3 +281,68 @@ test("computePoJasaSubconProgress matches signed SPK DP via poId or snapshot fal
   assert.equal(res.maxPlafonBayar, 10_000_000);
   assert.equal(res.hasSignedSpk, true);
 });
+
+test("attachSubconProgressToPos marks hasSignedSpk only on matching JASA POs", async () => {
+  const mockPrisma = {
+    dailyProgressSubcon: { findMany: async () => [] },
+    spkContract: {
+      findMany: async () => [
+        {
+          id: "spk-signed-1",
+          projectId: "proj-1",
+          spkNumber: "SPK-SUB-001",
+          status: "DITANDATANGANI",
+          snapshot: {
+            workScope: [{ poJasaItemId: "item-signed-1" }],
+          },
+        },
+        {
+          id: "spk-signed-2",
+          projectId: "proj-1",
+          spkNumber: "SPK-SUB-002",
+          status: "SELESAI",
+          snapshot: {
+            workScope: [{ poId: "po-signed-by-id" }],
+          },
+        },
+      ],
+    },
+  };
+
+  const pos = [
+    {
+      id: "po-signed-by-item",
+      projectId: "proj-1",
+      kategoriPO: "JASA",
+      items: [{ id: "item-signed-1", isRejected: false }],
+    },
+    {
+      id: "po-signed-by-id",
+      projectId: "proj-1",
+      kategoriPO: "JASA",
+      items: [{ id: "item-other-1", isRejected: false }],
+    },
+    {
+      id: "po-unsigned",
+      projectId: "proj-1",
+      kategoriPO: "JASA",
+      items: [{ id: "item-unsigned-1", isRejected: false }],
+    },
+    {
+      id: "po-material",
+      projectId: "proj-1",
+      kategoriPO: "MATERIAL",
+      items: [{ id: "item-mat-1" }],
+    },
+  ];
+
+  await attachSubconProgressToPos(mockPrisma, pos);
+
+  assert.equal(pos[0].hasSignedSpk, true);
+  assert.deepEqual(pos[0].signedSpkNumbers, ["SPK-SUB-001"]);
+  assert.equal(pos[1].hasSignedSpk, true);
+  assert.deepEqual(pos[1].signedSpkNumbers, ["SPK-SUB-002"]);
+  assert.equal(pos[2].hasSignedSpk, false);
+  assert.deepEqual(pos[2].signedSpkNumbers, []);
+  assert.equal(pos[3].hasSignedSpk, undefined);
+});

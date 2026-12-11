@@ -2210,6 +2210,11 @@ router.post("/pembayaran-supplier", verifyToken, async (req, res) => {
         totalTagihan,
         totalTerbayar: 0,
       });
+      if (!joData.hasSignedSpk) {
+        return res.status(400).json({
+          error: "Invoice Jasa belum bisa dibuat sebelum SPK Subcon ditandatangani.",
+        });
+      }
       maxByProgress = joData.maxPlafonBayar;
     }
 

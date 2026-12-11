@@ -15,6 +15,13 @@ import {
   validateClientSchedule,
   validateSubconPartyForm,
 } from '../utils/spkPartyForm';
+import {
+  rebalanceOnDpChange,
+  rebalanceOnRemoveTerm,
+  rebalanceOnRetentionChange,
+  rebalanceOnTermPercentChange,
+  rebalanceTermsToTarget,
+} from '../utils/spkPaymentBalance';
 import '../styles/SpkPage.css';
 
 const money = (value) => `Rp ${Number(value || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 })}`;
@@ -46,30 +53,6 @@ const newTerm = (index = 0) => ({
   dueDescription: '',
   milestone: '',
 });
-
-const rebalanceTermsForRetention = (currentTerms, retentionValue, totalValue = 0, dpPercentVal = 0) => {
-  const retention = Math.min(100, Math.max(0, numberValue(retentionValue)));
-  const dpPct = Math.min(100, Math.max(0, numberValue(dpPercentVal)));
-  const targetPercent = Math.max(0, Math.round((100 - retention - dpPct) * 100) / 100);
-  if (!currentTerms.length) return currentTerms;
-
-  const currentPercent = currentTerms.reduce((sum, term) => sum + numberValue(term.percent), 0);
-  if (currentPercent <= 0) {
-    return currentTerms.map((term, index) => {
-      const percent = index === 0 ? targetPercent : 0;
-      return { ...term, percent, amount: Math.round(numberValue(totalValue) * percent / 100) };
-    });
-  }
-
-  let allocated = 0;
-  return currentTerms.map((term, index) => {
-    const percent = index === currentTerms.length - 1
-      ? Math.max(0, Math.round((targetPercent - allocated) * 100) / 100)
-      : Math.round((numberValue(term.percent) * targetPercent / currentPercent) * 100) / 100;
-    allocated += percent;
-    return { ...term, percent, amount: Math.round(numberValue(totalValue) * percent / 100) };
-  });
-};
 
 export default function SpkPage({ initialProjectId = null, type: initialType = 'CLIENT' }) {
   const { projects, loading: projectsLoading } = useProjects();
@@ -279,13 +262,39 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     })));
   }, [contractValue]);
 
+  const syncDpInputFromPercent = (nextDpPct) => {
+    const pct = Math.min(100, Math.max(0, Math.round(numberValue(nextDpPct) * 100) / 100));
+    if (dpMode === 'PERCENT') {
+      setDpInput(pct > 0 ? String(pct) : '');
+    } else {
+      const nom = Math.round((contractValue * pct) / 100);
+      setDpInput(nom > 0 ? String(nom) : '');
+    }
+  };
+
   const updateTerm = (index, field, value) => {
-    setTerms((current) => current.map((term, termIndex) => {
-      if (termIndex !== index) return term;
-      const next = { ...term, [field]: value };
-      if (field === 'percent') next.amount = Math.round(contractValue * numberValue(value) / 100);
-      return next;
-    }));
+    if (field !== 'percent') {
+      setTerms((current) => current.map((term, termIndex) => (
+        termIndex === index ? { ...term, [field]: value } : term
+      )));
+      return;
+    }
+    const res = rebalanceOnTermPercentChange({
+      terms,
+      index,
+      rawValue: value,
+      dpPercent: dpPercentValue,
+      retentionPercent,
+      contractValue,
+      allowDp: type === 'SUBCON',
+    });
+    setTerms(res.terms);
+    if (res.dpChanged && type === 'SUBCON') {
+      syncDpInputFromPercent(res.dpPercent);
+    }
+    if (res.retentionChanged) {
+      setRetentionPercent(res.retentionPercent);
+    }
   };
 
   // Tanggal selesai = tanggal mulai + (durasi - 1) hari kalender.
@@ -342,19 +351,49 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
       const clean = raw.replace(/[^\d.,]/g, '').replace(',', '.');
       const parts = clean.split('.');
       nextInput = parts.length > 1 ? `${parts[0]}.${parts.slice(1).join('').slice(0, 2)}` : clean;
-      nextDpPercent = Math.min(100, Math.max(0, parseFloat(nextInput) || 0));
+      const parsed = parseFloat(nextInput);
+      if (Number.isFinite(parsed) && parsed > 100) {
+        nextInput = '100';
+        nextDpPercent = 100;
+      } else {
+        nextDpPercent = Math.min(100, Math.max(0, parsed || 0));
+      }
     } else {
-      nextInput = raw.replace(/\D/g, '');
-      const nom = Math.min(contractValue, Math.max(0, Math.round(numberValue(nextInput))));
-      nextDpPercent = contractValue > 0 ? Math.round((nom / contractValue) * 10000) / 100 : 0;
+      const digits = raw.replace(/\D/g, '');
+      const rawNom = Math.max(0, Math.round(numberValue(digits)));
+      const clampedNom = contractValue > 0 ? Math.min(contractValue, rawNom) : rawNom;
+      nextInput = digits === '' ? '' : String(clampedNom);
+      nextDpPercent = contractValue > 0 ? Math.round((clampedNom / contractValue) * 10000) / 100 : 0;
     }
+    const res = rebalanceOnDpChange({
+      terms,
+      nextDpPercent,
+      retentionPercent,
+      contractValue,
+    });
     setDpInput(nextInput);
-    setTerms((current) => rebalanceTermsForRetention(current, retentionPercent, contractValue, nextDpPercent));
+    setTerms(res.terms);
+    if (res.retentionChanged) {
+      setRetentionPercent(res.retentionPercent);
+    }
   };
 
   const updateRetention = (value) => {
-    setRetentionPercent(value);
-    setTerms((current) => rebalanceTermsForRetention(current, value, contractValue, dpPercentValue));
+    const isBlank = String(value ?? '').trim() === '';
+    const rawNum = isBlank ? 0 : numberValue(value);
+    const clampedNum = Math.min(100, Math.max(0, rawNum));
+    const res = rebalanceOnRetentionChange({
+      terms,
+      nextRetentionPercent: clampedNum,
+      dpPercent: dpPercentValue,
+      contractValue,
+      allowDp: type === 'SUBCON',
+    });
+    setRetentionPercent(isBlank ? '' : (rawNum > 100 || rawNum < 0 ? res.retentionPercent : value));
+    setTerms(res.terms);
+    if (res.dpChanged && type === 'SUBCON') {
+      syncDpInputFromPercent(res.dpPercent);
+    }
   };
 
   const resetDraftForm = () => {
@@ -404,7 +443,8 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
         milestone: term.milestone || '',
       }))
       : [newTerm(0)];
-    setTerms(rebalanceTermsForRetention(savedTerms, savedRetention, Number(contract.contractValue), savedDpPercent));
+    const savedTarget = Math.max(0, Math.round((100 - savedRetention - (initialType === 'SUBCON' ? savedDpPercent : 0)) * 100) / 100);
+    setTerms(rebalanceTermsToTarget(savedTerms, savedTarget, Number(contract.contractValue)));
     const savedPricing = contract.snapshot?.pricing || null;
     const savedMode = savedPricing?.discountMode === 'PERCENT' ? 'PERCENT' : 'NOMINAL';
     setDiscountMode(savedMode);
@@ -922,7 +962,7 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                         <td><input type="number" min="0" max="100" step="0.01" className="spk-input" value={term.percent} onChange={(event) => updateTerm(index, 'percent', event.target.value)} /></td>
                         <td className="spk-term-money">{money(term.amount)}</td>
                         <td><input className="spk-input" value={term.dueDescription} placeholder="Contoh: setelah progres 50%" onChange={(event) => updateTerm(index, 'dueDescription', event.target.value)} /></td>
-                        <td><button type="button" className="spk-btn icon danger" aria-label={`Hapus ${term.label}`} onClick={() => setTerms((current) => current.filter((_, termIndex) => termIndex !== index))} disabled={terms.length === 1}><Trash2 size={14} /></button></td>
+                        <td><button type="button" className="spk-btn icon danger" aria-label={`Hapus ${term.label}`} onClick={() => setTerms((current) => rebalanceOnRemoveTerm({ terms: current, index, dpPercent: dpPercentValue, retentionPercent, contractValue, allowDp: type === 'SUBCON' }))} disabled={terms.length === 1}><Trash2 size={14} /></button></td>
                       </tr>)}</tbody>
                     </table>
                   </div>
