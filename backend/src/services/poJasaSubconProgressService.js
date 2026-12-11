@@ -12,12 +12,61 @@ function isPoJasa(po) {
   return Boolean(po && (po.kategoriPO === "JASA" || po.jasaId));
 }
 
+function getContractWorkScopes(contract) {
+  if (Array.isArray(contract?.snapshot?.workScope)) {
+    return contract.snapshot.workScope;
+  }
+  if (Array.isArray(contract?.snapshot?.documentSnapshot?.workScope)) {
+    return contract.snapshot.documentSnapshot.workScope;
+  }
+  return [];
+}
+
 /**
- * Sisipkan array `dailyProgressSubcon` (hanya dari SPK Subcon DITANDATANGANI/SELESAI)
- * ke setiap item PO Jasa pada satu atau banyak PurchaseOrder.
+ * Cocokkan daftar SPK Subcon bertanda tangan terhadap sebuah PO Jasa.
+ */
+function matchSignedSpkContractsForPo(
+  signedContracts = [],
+  { poId = null, poItems = [], allowScopeFallbackWhenNoPoItems = false } = {},
+) {
+  const activePoItemIds = new Set(
+    (poItems || []).filter((it) => !it?.isRejected && it?.id).map((it) => it.id),
+  );
+  const activeRabItemIds = new Set(
+    (poItems || []).filter((it) => !it?.isRejected && it?.rabItemId).map((it) => it.rabItemId),
+  );
+  const hasSpecificPoItems = activePoItemIds.size > 0;
+  const matched = [];
+
+  for (const contract of signedContracts) {
+    const scopes = getContractWorkScopes(contract);
+    const matchedScopes = hasSpecificPoItems
+      ? scopes.filter(
+          (s) =>
+            (s?.poJasaItemId && activePoItemIds.has(s.poJasaItemId)) ||
+            (poId && s?.poId && s.poId === poId) ||
+            (!s?.poJasaItemId && s?.rabItemId && activeRabItemIds.has(s.rabItemId)),
+        )
+      : allowScopeFallbackWhenNoPoItems
+        ? scopes
+        : poId
+          ? scopes.filter((s) => s?.poId && s.poId === poId)
+          : [];
+
+    if (matchedScopes.length > 0) {
+      matched.push({ contract, matchedScopes });
+    }
+  }
+
+  return matched;
+}
+
+/**
+ * Sisipkan array `dailyProgressSubcon` serta status SPK Subcon bertanda tangan
+ * (`hasSignedSpk`, `signedSpkNumbers`) ke setiap PO Jasa.
  */
 async function attachSubconProgressToPos(prisma, posOrSingle) {
-  if (!posOrSingle || !prisma?.dailyProgressSubcon?.findMany) {
+  if (!posOrSingle) {
     return posOrSingle;
   }
 
@@ -26,29 +75,60 @@ async function attachSubconProgressToPos(prisma, posOrSingle) {
   if (pos.length === 0) return posOrSingle;
 
   const poItemIds = [];
+  const projectIds = [];
+  let hasAnyJasaPo = false;
+
   for (const po of pos) {
-    if (!isPoJasa(po) || !Array.isArray(po.items)) continue;
-    for (const item of po.items) {
-      if (item?.id) poItemIds.push(item.id);
+    if (!isPoJasa(po)) continue;
+    hasAnyJasaPo = true;
+    const poProjectId = po.projectId || po.project?.id || null;
+    if (poProjectId) projectIds.push(poProjectId);
+    if (Array.isArray(po.items)) {
+      for (const item of po.items) {
+        if (item?.id) poItemIds.push(item.id);
+      }
     }
   }
 
-  if (poItemIds.length === 0) return posOrSingle;
+  if (!hasAnyJasaPo) return posOrSingle;
 
-  const progressRows = await prisma.dailyProgressSubcon.findMany({
-    where: {
-      poJasaItemId: { in: Array.from(new Set(poItemIds)) },
-      spkContract: { status: { in: UNLOCKED_SPK_STATUSES } },
-    },
-    select: {
-      id: true,
-      spkContractId: true,
-      poJasaItemId: true,
-      date: true,
-      progressPercent: true,
-    },
-    orderBy: { date: "asc" },
-  });
+  const uniquePoItemIds = Array.from(new Set(poItemIds));
+  const uniqueProjectIds = Array.from(new Set(projectIds));
+
+  const [progressRows, signedContracts] = await Promise.all([
+    uniquePoItemIds.length > 0 && prisma?.dailyProgressSubcon?.findMany
+      ? prisma.dailyProgressSubcon.findMany({
+          where: {
+            poJasaItemId: { in: uniquePoItemIds },
+            spkContract: { status: { in: UNLOCKED_SPK_STATUSES } },
+          },
+          select: {
+            id: true,
+            spkContractId: true,
+            poJasaItemId: true,
+            date: true,
+            progressPercent: true,
+          },
+          orderBy: { date: "asc" },
+        })
+      : [],
+    uniqueProjectIds.length > 0 && prisma?.spkContract?.findMany
+      ? prisma.spkContract.findMany({
+          where: {
+            projectId: { in: uniqueProjectIds },
+            type: "SUBCON",
+            status: { in: UNLOCKED_SPK_STATUSES },
+          },
+          select: {
+            id: true,
+            projectId: true,
+            spkNumber: true,
+            status: true,
+            snapshot: true,
+          },
+        })
+      : [],
+  ]);
 
   const byPoItemId = new Map();
   for (const row of progressRows) {
@@ -64,22 +144,133 @@ async function attachSubconProgressToPos(prisma, posOrSingle) {
     });
   }
 
+  const signedByProject = new Map();
+  for (const contract of signedContracts) {
+    const pid = contract.projectId;
+    if (!pid) continue;
+    if (!signedByProject.has(pid)) signedByProject.set(pid, []);
+    signedByProject.get(pid).push(contract);
+  }
+
   for (const po of pos) {
-    if (!isPoJasa(po) || !Array.isArray(po.items)) continue;
-    po.items = po.items.map((item) => ({
-      ...item,
-      dailyProgressSubcon: byPoItemId.get(item.id) || [],
-    }));
+    if (!isPoJasa(po)) continue;
+    if (Array.isArray(po.items)) {
+      po.items = po.items.map((item) => ({
+        ...item,
+        dailyProgressSubcon: byPoItemId.get(item.id) || [],
+      }));
+    }
+    const poProjectId = po.projectId || po.project?.id || null;
+    const matched = matchSignedSpkContractsForPo(
+      poProjectId ? signedByProject.get(poProjectId) || [] : [],
+      {
+        poId: po.id || null,
+        poItems: Array.isArray(po.items) ? po.items : [],
+      },
+    );
+    po.hasSignedSpk = matched.length > 0;
+    po.signedSpkNumbers = matched
+      .map((m) => m.contract.spkNumber)
+      .filter(Boolean);
   }
 
   return posOrSingle;
 }
 
 /**
+ * Hitung plafon DP SPK Subcon yang berlaku untuk suatu PO Jasa berdasarkan SPK Subcon
+ * yang sudah berstatus DITANDATANGANI / SELESAI.
+ * Jika 1 SPK mencakup beberapa PO, kuota DP dihitung proporsional terhadap nilai item PO
+ * yang terdaftar dalam workScope SPK tersebut.
+ */
+async function resolveSignedSpkDpPlafon(prisma, { projectId = null, poId = null, poItems = [], safeTotalTagihan = 0 } = {}) {
+  if (!projectId || !prisma?.spkContract?.findMany) {
+    return { dpPlafon: 0, hasSignedSpk: false, signedSpkNumbers: [] };
+  }
+
+  const signedContracts = await prisma.spkContract.findMany({
+    where: {
+      projectId,
+      type: "SUBCON",
+      status: { in: UNLOCKED_SPK_STATUSES },
+    },
+    select: {
+      id: true,
+      spkNumber: true,
+      status: true,
+      contractValue: true,
+      dpMode: true,
+      dpPercent: true,
+      dpAmount: true,
+      snapshot: true,
+    },
+  });
+
+  if (signedContracts.length === 0) {
+    return { dpPlafon: 0, hasSignedSpk: false, signedSpkNumbers: [] };
+  }
+
+  const hasSpecificPoItems = (poItems || []).some((it) => !it?.isRejected && it?.id);
+  const matchedEntries = matchSignedSpkContractsForPo(signedContracts, {
+    poId,
+    poItems,
+    allowScopeFallbackWhenNoPoItems: true,
+  });
+
+  let rawDpPlafon = 0;
+  const signedSpkNumbers = [];
+  const matchedContractCount = matchedEntries.length;
+
+  for (const { contract, matchedScopes } of matchedEntries) {
+    if (contract.spkNumber) signedSpkNumbers.push(contract.spkNumber);
+
+    const contractDp = Math.max(
+      0,
+      Number(
+        contract.dpAmount ||
+          contract.snapshot?.dpAmount ||
+          contract.snapshot?.documentSnapshot?.dpAmount ||
+          0,
+      ),
+    );
+    const contractValue = Math.max(
+      0,
+      Number(
+        contract.contractValue ||
+          contract.snapshot?.contractValue ||
+          contract.snapshot?.documentSnapshot?.contractValue ||
+          0,
+      ),
+    );
+    if (contractDp <= 0 || contractValue <= 0) continue;
+
+    const spkDpRatio = Math.min(1, contractDp / contractValue);
+    if (hasSpecificPoItems) {
+      const matchedScopeValue = matchedScopes.reduce((sum, s) => {
+        const val = Math.max(
+          0,
+          Number(s?.totalPrice ?? Number(s?.volume || 0) * Number(s?.unitPrice || 0)),
+        );
+        return sum + val;
+      }, 0);
+      rawDpPlafon += matchedScopeValue * spkDpRatio;
+    } else {
+      rawDpPlafon += safeTotalTagihan * spkDpRatio;
+    }
+  }
+
+  const dpPlafon = Math.min(safeTotalTagihan, Math.round(rawDpPlafon));
+  return {
+    dpPlafon,
+    hasSignedSpk: matchedContractCount > 0,
+    signedSpkNumbers,
+  };
+}
+
+/**
  * Hitung akumulasi progress Join Opname Subcon & plafon pembayaran untuk suatu PO Jasa.
- * Jika PO punya item, progres dihitung tertimbang per item PO Jasa dari `DailyProgressSubcon`
- * (SPK Subcon berstatus DITANDATANGANI/SELESAI).
- * Jika PO tidak punya item namun punya projectId, fallback ke agregat SPK Subcon proyek tsb.
+ * Rumus Opsi B (saat ada DP dari SPK Subcon yang sudah DITANDATANGANI):
+ *   maxPlafonBayar = dpPlafon + Progress% * (totalTagihan - dpPlafon)
  */
 async function computePoJasaSubconProgress(
   prisma,
@@ -92,14 +283,14 @@ async function computePoJasaSubconProgress(
   const safeTotalTerbayar = Math.max(0, Number(totalTerbayar || 0));
   const resolvedProjectId = po?.projectId || projectId || null;
 
-  const poItems = Array.isArray(po?.items) ? po.items : [];
+  const poItems = (Array.isArray(po?.items) ? po.items : []).filter((it) => !it?.isRejected);
   if (poItems.length > 0 && prisma?.dailyProgressSubcon?.findMany) {
     const poItemIds = Array.from(
       new Set(poItems.map((it) => it?.id).filter(Boolean)),
     );
-    const rows =
+    const [rows, dpInfo] = await Promise.all([
       poItemIds.length > 0
-        ? await prisma.dailyProgressSubcon.findMany({
+        ? prisma.dailyProgressSubcon.findMany({
             where: {
               poJasaItemId: { in: poItemIds },
               spkContract: { status: { in: UNLOCKED_SPK_STATUSES } },
@@ -109,7 +300,14 @@ async function computePoJasaSubconProgress(
               progressPercent: true,
             },
           })
-        : [];
+        : [],
+      resolveSignedSpkDpPlafon(prisma, {
+        projectId: resolvedProjectId,
+        poId: po?.id || null,
+        poItems,
+        safeTotalTagihan,
+      }),
+    ]);
 
     const pctSumByItem = new Map();
     for (const row of rows) {
@@ -139,18 +337,25 @@ async function computePoJasaSubconProgress(
       100,
       Math.max(0, Math.round(ratio * 10000) / 100),
     );
-    const maxPlafonBayar =
+    const dpPlafon = dpInfo.dpPlafon || 0;
+    const remainingPoolAfterDp = Math.max(0, safeTotalTagihan - dpPlafon);
+    const progressPlafon =
       safeTotalTagihan > 0
-        ? Math.min(safeTotalTagihan, Math.round(ratio * safeTotalTagihan))
+        ? Math.round(ratio * remainingPoolAfterDp)
         : Math.round(weightedAchievedValue);
+    const maxPlafonBayar = Math.min(safeTotalTagihan, dpPlafon + progressPlafon);
     const sisaPlafonBayar = Math.max(0, maxPlafonBayar - safeTotalTerbayar);
 
     return {
       progressJoPercent,
       totalTagihan: safeTotalTagihan,
+      dpPlafon,
+      progressPlafon,
       maxPlafonBayar,
       totalTerbayar: safeTotalTerbayar,
       sisaPlafonBayar,
+      hasSignedSpk: dpInfo.hasSignedSpk,
+      signedSpkNumbers: dpInfo.signedSpkNumbers,
     };
   }
 
@@ -159,9 +364,13 @@ async function computePoJasaSubconProgress(
     return {
       progressJoPercent: 100,
       totalTagihan: safeTotalTagihan,
+      dpPlafon: 0,
+      progressPlafon: safeTotalTagihan,
       maxPlafonBayar: safeTotalTagihan,
       totalTerbayar: safeTotalTerbayar,
       sisaPlafonBayar: Math.max(0, safeTotalTagihan - safeTotalTerbayar),
+      hasSignedSpk: false,
+      signedSpkNumbers: [],
     };
   }
 
@@ -172,9 +381,13 @@ async function computePoJasaSubconProgress(
     return {
       progressJoPercent: 0,
       totalTagihan: safeTotalTagihan,
+      dpPlafon: 0,
+      progressPlafon: 0,
       maxPlafonBayar: 0,
       totalTerbayar: safeTotalTerbayar,
       sisaPlafonBayar: 0,
+      hasSignedSpk: false,
+      signedSpkNumbers: [],
     };
   }
 
@@ -184,16 +397,20 @@ async function computePoJasaSubconProgress(
       type: "SUBCON",
       status: { in: UNLOCKED_SPK_STATUSES },
     },
-    select: { id: true, snapshot: true },
+    select: { id: true, spkNumber: true, contractValue: true, dpAmount: true, snapshot: true },
   });
 
   if (signedContracts.length === 0) {
     return {
       progressJoPercent: 0,
       totalTagihan: safeTotalTagihan,
+      dpPlafon: 0,
+      progressPlafon: 0,
       maxPlafonBayar: 0,
       totalTerbayar: safeTotalTerbayar,
       sisaPlafonBayar: 0,
+      hasSignedSpk: false,
+      signedSpkNumbers: [],
     };
   }
 
@@ -215,7 +432,15 @@ async function computePoJasaSubconProgress(
 
   let totalScopeValue = 0;
   let achievedScopeValue = 0;
+  let totalSignedContractValue = 0;
+  let totalSignedDpAmount = 0;
+  const signedSpkNumbers = [];
+
   for (const contract of signedContracts) {
+    if (contract.spkNumber) signedSpkNumbers.push(contract.spkNumber);
+    totalSignedContractValue += Math.max(0, Number(contract.contractValue || 0));
+    totalSignedDpAmount += Math.max(0, Number(contract.dpAmount || 0));
+
     const scopes = Array.isArray(contract.snapshot?.workScope)
       ? contract.snapshot.workScope
       : [];
@@ -240,18 +465,23 @@ async function computePoJasaSubconProgress(
     100,
     Math.max(0, Math.round(ratio * 10000) / 100),
   );
-  const maxPlafonBayar = Math.min(
-    safeTotalTagihan,
-    Math.round(ratio * safeTotalTagihan),
-  );
+  const dpRatio = totalSignedContractValue > 0 ? Math.min(1, totalSignedDpAmount / totalSignedContractValue) : 0;
+  const dpPlafon = Math.min(safeTotalTagihan, Math.round(dpRatio * safeTotalTagihan));
+  const remainingPoolAfterDp = Math.max(0, safeTotalTagihan - dpPlafon);
+  const progressPlafon = Math.round(ratio * remainingPoolAfterDp);
+  const maxPlafonBayar = Math.min(safeTotalTagihan, dpPlafon + progressPlafon);
   const sisaPlafonBayar = Math.max(0, maxPlafonBayar - safeTotalTerbayar);
 
   return {
     progressJoPercent,
     totalTagihan: safeTotalTagihan,
+    dpPlafon,
+    progressPlafon,
     maxPlafonBayar,
     totalTerbayar: safeTotalTerbayar,
     sisaPlafonBayar,
+    hasSignedSpk: true,
+    signedSpkNumbers,
   };
 }
 

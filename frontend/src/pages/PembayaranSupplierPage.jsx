@@ -91,7 +91,7 @@ const normalizePct = (n) => {
 };
 
 const getProgressRecapFromPo = (po) => {
-  const rows = (po?.items || []).map((it) => {
+  const rows = (po?.items || []).filter((it) => !it?.isRejected).map((it) => {
     const poItemTotal = Math.max(
       0,
       Number(it?.total ?? Number(it?.qty || 0) * Number(it?.unitPrice || 0)),
@@ -130,6 +130,7 @@ const PembayaranSupplierPage = () => {
   const [filterProject, setFilterProject] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [joProgressData, setJoProgressData] = useState(null);
+  const [loadingJoProgress, setLoadingJoProgress] = useState(false);
   const [printingId, setPrintingId] = useState(null);
 
   const [voidTarget, setVoidTarget] = useState(null);
@@ -230,7 +231,8 @@ const PembayaranSupplierPage = () => {
       (pembayarans || []).filter(
         (p) =>
           (p?.purchaseOrder?.kategoriPO === 'JASA' || !!p?.jasaId || !!p?.jasa) &&
-          (p.pengajuan?.status === 'APPROVED' || (!p.pengajuan && p.purchaseOrder?.status === 'APPROVED')),
+          (p.pengajuan?.status === 'APPROVED' || p.purchaseOrder?.status === 'APPROVED') &&
+          (Boolean(p?.purchaseOrder?.hasSignedSpk) || hasPaymentAction(p)),
       ),
     [pembayarans],
   );
@@ -268,7 +270,13 @@ const PembayaranSupplierPage = () => {
 
 
   const poOptions = useMemo(
-    () => (pos || []).filter((p) => p?.kategoriPO === 'JASA' || !!p?.jasaId || !!p?.jasa),
+    () =>
+      (pos || []).filter(
+        (p) =>
+          (p?.kategoriPO === 'JASA' || !!p?.jasaId || !!p?.jasa) &&
+          p?.status === 'APPROVED' &&
+          Boolean(p?.hasSignedSpk),
+      ),
     [pos],
   );
 
@@ -378,6 +386,41 @@ const PembayaranSupplierPage = () => {
   };
 
   useEffect(() => {
+    if (!isModalOpen) {
+      setJoProgressData(null);
+      setLoadingJoProgress(false);
+      return;
+    }
+
+    let cancelled = false;
+    const fetchJoProgress = async () => {
+      if (!editId && !formData.poId) {
+        setJoProgressData(null);
+        return;
+      }
+      setLoadingJoProgress(true);
+      try {
+        const data = editId
+          ? await purchasingService.getPembayaranJoProgress(editId)
+          : await purchasingService.getPoJoProgress(formData.poId);
+        if (!cancelled) {
+          setJoProgressData(data || null);
+        }
+      } catch (err) {
+        console.error('Gagal memuat plafon DP & JO Subcon:', err);
+        if (!cancelled) setJoProgressData(null);
+      } finally {
+        if (!cancelled) setLoadingJoProgress(false);
+      }
+    };
+
+    fetchJoProgress();
+    return () => {
+      cancelled = true;
+    };
+  }, [isModalOpen, editId, formData.poId]);
+
+  useEffect(() => {
     if (!selectedPo) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setFormData((prev) => ({
@@ -406,7 +449,7 @@ const PembayaranSupplierPage = () => {
     }
 
     if (jumlahNominal > effectiveMaxBayar) {
-      toast.error(`Nominal bayar melebihi batas progress JO Subcon saat ini (${fmtRp(effectiveMaxBayar)})`);
+      toast.error(`Nominal bayar melebihi plafon DP & JO Subcon saat ini (${fmtRp(effectiveMaxBayar)})`);
       return;
     }
 
@@ -871,7 +914,7 @@ const PembayaranSupplierPage = () => {
                     placeholder="0"
                     className="w-full bg-[#0c0b09] border border-[#2a2a2a] rounded-lg px-3 py-2.5 text-white text-sm focus:border-[#d4af37] outline-none"
                   />
-                  {/* KOTAK INFORMASI JO SUBCON & PLAFON */}
+                  {/* KOTAK INFORMASI JO SUBCON & DP SPK */}
                   <div className="bg-[#14120e] border border-[#2a2a2a] rounded-xl p-3 mb-3 text-xs">
                     <div className="flex items-center justify-between pb-2 border-b border-white/5 mb-2">
                       <span className="text-[#888]">Progress Join Opname Subcon:</span>
@@ -881,7 +924,31 @@ const PembayaranSupplierPage = () => {
                     </div>
                     <div className="grid grid-cols-2 gap-2 text-[11px] text-[#aaa]">
                       <div>Total Tagihan: <b className="text-white font-mono">{fmtRp(formData.totalTagihan)}</b></div>
-                      <div>Plafon JO Subcon Kumulatif: <b className="text-white font-mono">{fmtRp(joProgressData ? joProgressData.maxPlafonBayar : Math.round(progressRecap.progressCap))}</b></div>
+                      <div>
+                        DP SPK Subcon (TTD):{' '}
+                        <b className="text-purple-300 font-mono">{fmtRp(joProgressData?.dpPlafon || 0)}</b>
+                        {joProgressData?.signedSpkNumbers?.length > 0 ? (
+                          <span className="block text-[10px] text-[#888] font-mono">
+                            {joProgressData.signedSpkNumbers.join(', ')}
+                          </span>
+                        ) : (
+                          <span className="block text-[10px] text-[#666]">
+                            {joProgressData?.hasSignedSpk ? 'Tanpa DP di SPK' : 'SPK belum TTD / belum ada DP'}
+                          </span>
+                        )}
+                      </div>
+                      <div>
+                        Plafon Progress (Opsi B):{' '}
+                        <b className="text-cyan-200 font-mono">
+                          {fmtRp(joProgressData?.progressPlafon ?? Math.round(progressRecap.progressCap))}
+                        </b>
+                      </div>
+                      <div>
+                        Plafon Kumulatif (DP + JO):{' '}
+                        <b className="text-white font-mono">
+                          {fmtRp(joProgressData ? joProgressData.maxPlafonBayar : Math.round(progressRecap.progressCap))}
+                        </b>
+                      </div>
                       <div>Sudah Terbayar: <b className="text-amber-300 font-mono">{fmtRp(joProgressData ? joProgressData.totalTerbayar : totalSudahDibayar)}</b></div>
                       <div>Maks Boleh Dibayar: <b className="text-emerald-400 font-mono">{fmtRp(effectiveMaxBayar)}</b></div>
                     </div>
@@ -890,17 +957,23 @@ const PembayaranSupplierPage = () => {
                       <span className="font-bold px-2 py-0.5 rounded text-[10px] bg-blue-500/20 text-blue-300 border border-blue-500/30">
                         {Number(formData.jumlah || 0) + (joProgressData ? joProgressData.totalTerbayar : totalSudahDibayar) >= Number(formData.totalTagihan || 0) && Number(formData.totalTagihan || 0) > 0
                           ? 'LUNAS'
-                          : 'BON (Cicilan JO)'}
+                          : (joProgressData?.progressJoPercent || 0) === 0 && (joProgressData?.dpPlafon || 0) > 0
+                            ? 'DP / BON'
+                            : 'BON (Cicilan JO)'}
                       </span>
                     </div>
                   </div>
-                  {effectiveMaxBayar <= 0 ? (
+                  {loadingJoProgress ? (
+                    <p className="text-xs text-amber-300 mt-1 font-semibold">
+                      Memuat data DP SPK &amp; progress JO Subcon...
+                    </p>
+                  ) : effectiveMaxBayar <= 0 ? (
                     <p className="text-xs text-red-400 mt-1 font-semibold">
-                      Tidak bisa melakukan pembayaran lagi. Harap tunggu progress Join Opname Subcon meningkat.
+                      Tidak bisa melakukan pembayaran lagi. Pastikan SPK Subcon sudah ditandatangani (untuk DP) atau tunggu progress Join Opname Subcon meningkat.
                     </p>
                   ) : Number(formData.jumlah || 0) > effectiveMaxBayar ? (
                     <p className="text-xs text-red-400 mt-1 font-semibold">
-                      Nominal melebihi sisa plafon JO Subcon ({fmtRp(effectiveMaxBayar)})!
+                      Nominal melebihi sisa plafon DP &amp; JO Subcon ({fmtRp(effectiveMaxBayar)})!
                     </p>
                   ) : null}
                 </div>
@@ -927,7 +1000,7 @@ const PembayaranSupplierPage = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting || effectiveMaxBayar <= 0 || Number(formData.jumlah || 0) > effectiveMaxBayar}
+                  disabled={isSubmitting || loadingJoProgress || effectiveMaxBayar <= 0 || Number(formData.jumlah || 0) > effectiveMaxBayar}
                   className="flex items-center gap-2 bg-[#d4af37] text-[#0c0b09] font-semibold px-5 py-2.5 rounded-lg hover:bg-[#e8c874] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Save size={16} /> {isSubmitting ? 'Menyimpan...' : editId ? 'Update' : 'Buat'}

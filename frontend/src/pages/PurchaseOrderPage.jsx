@@ -173,7 +173,18 @@ const PurchaseOrderPage = () => {
 
   // Gunakan data finance MR jika tersedia (lebih kaya, split per toko), fallback ke mrItems
   const displayItemsRaw = financeMrItems.length > 0 ? financeMrItems : mrItems;
-  const displayItems = displayItemsRaw.filter(item => item.category !== 'UPAH');
+  const bundledBoronganCount = useMemo(() => {
+    const ids = new Set();
+    displayItemsRaw.forEach((item) => {
+      if (item.category !== 'UPAH' && item.isBundledInBorongan) {
+        ids.add(item.mrItemId || item.id);
+      }
+    });
+    return ids.size;
+  }, [displayItemsRaw]);
+  const displayItems = displayItemsRaw.filter(
+    (item) => item.category !== 'UPAH' && !item.isBundledInBorongan,
+  );
   const hasFinanceData = financeMrItems.length > 0;
 
   const isMrSearching = mrSearch.trim().length > 0;
@@ -468,6 +479,29 @@ const PurchaseOrderPage = () => {
                 </button>
               </div>
             </div>
+
+            {projectId && bundledBoronganCount > 0 && (
+              <div
+                style={{
+                  marginBottom: '12px',
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  background: 'rgba(168, 85, 247, 0.1)',
+                  border: '1px solid rgba(168, 85, 247, 0.35)',
+                  color: '#e9d5ff',
+                  fontSize: '12.5px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                }}
+              >
+                <Info size={15} style={{ color: '#c084fc', shrink: 0 }} />
+                <span>
+                  <strong>{bundledBoronganCount} item material</strong> tidak ditampilkan di sini karena sudah masuk paket{' '}
+                  <strong>PO Borongan (Kelola Jasa)</strong>. Bila PO Borongan ditolak, item akan muncul kembali otomatis.
+                </span>
+              </div>
+            )}
 
             {!projectId ? (
               <div className={styles.emptyState}>

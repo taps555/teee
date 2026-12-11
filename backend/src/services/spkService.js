@@ -257,6 +257,9 @@ function buildSpkDocumentSnapshot(contract = {}) {
     contractValueWords: String(contract.contractValueWords || ''),
     parties: cloneJson(parties, {}),
     terms: normalizeDocumentTerms(contract.terms || []),
+    dpMode: contract.dpMode || source.dpMode || null,
+    dpPercent: Number(contract.dpPercent ?? source.dpPercent ?? 0),
+    dpAmount: Number(contract.dpAmount ?? source.dpAmount ?? 0),
     retentionPercent: Number(contract.retentionPercent || 0),
     retentionAmount: Number(contract.retentionAmount || 0),
     workDurationDays: Number(contract.workDurationDays),
@@ -267,10 +270,38 @@ function buildSpkDocumentSnapshot(contract = {}) {
   };
 }
 
-function normalizeSpkTerms(terms, totalContractValue, retentionPercent = 0, requireComplete = true) {
-  if (!Array.isArray(terms) || terms.length === 0) {
-    throw new Error('Minimal harus ada satu termin pembayaran.');
+function resolveSpkDp(contractValue, options = {}) {
+  const total = Number(contractValue || 0);
+  const rawPercent = options.dpPercent;
+  const rawAmount = options.dpAmount;
+  const hasMode = options.dpMode === 'PERCENT' || options.dpMode === 'NOMINAL';
+  const dpMode = hasMode
+    ? options.dpMode
+    : rawPercent !== undefined && rawPercent !== null && rawPercent !== '' && Number(rawPercent) > 0
+      ? 'PERCENT'
+      : 'NOMINAL';
+
+  if (dpMode === 'PERCENT') {
+    const dpPercent = Math.round(Number(rawPercent || 0) * 100) / 100;
+    if (!Number.isFinite(dpPercent) || dpPercent < 0 || dpPercent > 100) {
+      throw new Error('DP persen harus antara 0 sampai 100.');
+    }
+    const dpAmount = Math.round((total * dpPercent) / 100);
+    return { dpMode: 'PERCENT', dpPercent, dpAmount };
   }
+
+  const dpAmount = Math.round(Number(rawAmount || 0));
+  if (!Number.isFinite(dpAmount) || dpAmount < 0) {
+    throw new Error('Nominal DP tidak valid.');
+  }
+  if (total > 0 && dpAmount > total) {
+    throw new Error('Nominal DP tidak boleh melebihi nilai kontrak.');
+  }
+  const dpPercent = total > 0 ? Math.round((dpAmount / total) * 10000) / 100 : 0;
+  return { dpMode: 'NOMINAL', dpPercent, dpAmount };
+}
+
+function normalizeSpkTerms(terms, totalContractValue, retentionPercent = 0, requireComplete = true, dpOptions = {}) {
   const total = Number(totalContractValue);
   const retention = Number(retentionPercent);
   if (!Number.isFinite(total) || total <= 0) {
@@ -280,8 +311,15 @@ function normalizeSpkTerms(terms, totalContractValue, retentionPercent = 0, requ
     throw new Error('Retensi harus berupa persentase dari 0 sampai 100.');
   }
 
+  const dp = resolveSpkDp(total, dpOptions);
+  const safeTerms = Array.isArray(terms) ? terms : [];
+  if (safeTerms.length === 0 && dp.dpAmount <= 0) {
+    throw new Error('Minimal harus ada satu termin pembayaran.');
+  }
+
   let allocated = 0;
-  const normalized = terms.map((term, index) => {
+  let allocatedAmount = 0;
+  const normalized = safeTerms.map((term, index) => {
     const percent = Number(term.percent);
     const amount = Number(term.amount);
     if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
@@ -295,6 +333,7 @@ function normalizeSpkTerms(terms, totalContractValue, retentionPercent = 0, requ
       throw new Error(`Nominal termin ${index + 1} tidak sesuai persentasenya.`);
     }
     allocated += percent;
+    allocatedAmount += expectedAmount;
     return {
       label: String(term.label || `Termin ${index + 1}`).trim(),
       percent,
@@ -305,15 +344,28 @@ function normalizeSpkTerms(terms, totalContractValue, retentionPercent = 0, requ
     };
   });
 
-  const totalPercent = Math.round((allocated + retention) * 100) / 100;
-  if (requireComplete && Math.abs(totalPercent - 100) > 0.01) {
+  const retentionAmount = Math.round((total * retention) / 100);
+  const totalPercent = Math.round((dp.dpPercent + allocated + retention) * 100) / 100;
+  const totalNominal = dp.dpAmount + allocatedAmount + retentionAmount;
+  const percentBalanced = Math.abs(totalPercent - 100) <= 0.05;
+  const nominalBalanced = Math.abs(totalNominal - total) <= 10;
+
+  if (requireComplete && !percentBalanced && !nominalBalanced) {
+    if (dp.dpAmount > 0 || dp.dpPercent > 0) {
+      throw new Error(
+        `Total DP, termin, dan retensi harus tepat 100% (DP ${dp.dpPercent}% + termin ${allocated}% + retensi ${retention}% = ${totalPercent}%).`,
+      );
+    }
     throw new Error(`Total persentase termin dan retensi harus tepat 100% (termin ${allocated}% + retensi ${retention}% = ${totalPercent}%).`);
   }
 
   return {
     terms: normalized,
     retentionPercent: retention,
-    retentionAmount: Math.round((total * retention) / 100),
+    retentionAmount,
+    dpMode: dp.dpMode,
+    dpPercent: dp.dpPercent,
+    dpAmount: dp.dpAmount,
   };
 }
 
@@ -423,6 +475,10 @@ function buildSpkSnapshot(project, source, items, type, options = {}) {
       ...(item.poNumber ? { poNumber: item.poNumber } : {}),
       ...(item.jasaId ? { jasaId: item.jasaId } : {}),
       ...(item.contractorName ? { contractorName: item.contractorName } : {}),
+      ...(item.isBorongan ? { isBorongan: true } : {}),
+      ...(item.isLumpSum ? { isLumpSum: true } : {}),
+      ...(item.originalQty !== undefined && item.originalQty !== null ? { originalQty: Number(item.originalQty) } : {}),
+      ...(item.originalUnit ? { originalUnit: item.originalUnit } : {}),
       name: item.name,
       unit: item.paymentUnit,
       volume: Number(item.volume),
@@ -433,7 +489,7 @@ function buildSpkSnapshot(project, source, items, type, options = {}) {
   };
 }
 
-function buildSpkDraftUpdate({ existing, project, items, type, partyName, parties, firstParty, secondParty, terms, retentionPercent, discountAmount, discountPercent, discountMode, contractValueOverride }) {
+function buildSpkDraftUpdate({ existing, project, items, type, partyName, parties, firstParty, secondParty, terms, retentionPercent, dpMode, dpPercent, dpAmount, discountAmount, discountPercent, discountMode, contractValueOverride }) {
   if (!existing || existing.status !== 'DRAFT') {
     throw new Error('Hanya SPK DRAFT yang dapat diubah.');
   }
@@ -451,17 +507,32 @@ function buildSpkDraftUpdate({ existing, project, items, type, partyName, partie
     discountMode,
     contractValueOverride,
   });
-  const termData = normalizeSpkTerms(terms, snapshot.contractValue, retentionPercent || 0, false);
+  const termData = normalizeSpkTerms(terms, snapshot.contractValue, retentionPercent || 0, false, {
+    dpMode,
+    dpPercent,
+    dpAmount,
+  });
   return {
     type,
     contractValue: snapshot.contractValue,
     contractValueWords: null,
-    snapshot: { ...snapshot, party: resolvedParties, parties: resolvedParties, partyData: resolvedParties },
+    snapshot: {
+      ...snapshot,
+      dpMode: termData.dpMode,
+      dpPercent: termData.dpPercent,
+      dpAmount: termData.dpAmount,
+      party: resolvedParties,
+      parties: resolvedParties,
+      partyData: resolvedParties,
+    },
     party: resolvedParties,
     partyData: resolvedParties,
     terms: termData.terms,
     retentionPercent: termData.retentionPercent,
     retentionAmount: termData.retentionAmount,
+    dpMode: termData.dpMode,
+    dpPercent: termData.dpPercent,
+    dpAmount: termData.dpAmount,
   };
 }
 
@@ -480,6 +551,7 @@ module.exports = {
   validateClientSchedule,
   buildSpkDocumentSnapshot,
   getSpkItemTotal,
+  resolveSpkDp,
   normalizeSpkTerms,
   buildSpkSnapshot,
   buildSpkDraftUpdate,

@@ -88,3 +88,21 @@ test("Subcon filename is distinct from Client filename", () => {
     "SPK-Subcon-071-SPK-10-12-DJP-2026-Canopy-Stamford.pdf",
   );
 });
+
+test("renders Subcon PDF with separate DP field in uncompressed stream", async () => {
+  const pdfParse = require("pdf-parse");
+  const withDpContract = {
+    ...subconContract,
+    dpMode: "PERCENT",
+    dpPercent: 25,
+    dpAmount: 9125000,
+    terms: [
+      { label: "Termin 1", percent: 65, amount: 23725000, dueDescription: "Progress 100%", order: 0 },
+    ],
+  };
+  const pdf = await renderSpkSubconPdf(withDpContract);
+  assert.equal(pdf.subarray(0, 4).toString(), "%PDF");
+  const parsed = await pdfParse(pdf);
+  const text = String(parsed.text || "").replace(/\s+/g, " ");
+  assert.match(text, /DP\s*:\s*25%\s*:\s*Rp\.\s*9\.125\.000/);
+});

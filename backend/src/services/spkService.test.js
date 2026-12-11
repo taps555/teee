@@ -9,6 +9,8 @@ const {
   validateClientSchedule,
   buildSpkDocumentSnapshot,
   resolveContractPricing,
+  resolveSpkDp,
+  normalizeSpkTerms,
 } = require('./spkService');
 
 const project = {
@@ -152,4 +154,73 @@ test('resolveContractPricing allows auto-rounded value even when roundToThousand
     () => resolveContractPricing(1500600, { contractValueOverride: 2000000 }),
     /Nilai kontrak tidak boleh melebihi nilai penawaran/,
   );
+});
+
+test('resolveSpkDp and normalizeSpkTerms validate DP (%) and DP (Nominal) against 100% total', () => {
+  const dpPct = resolveSpkDp(100_000_000, { dpMode: 'PERCENT', dpPercent: 20 });
+  assert.deepEqual(dpPct, { dpMode: 'PERCENT', dpPercent: 20, dpAmount: 20_000_000 });
+
+  const dpNom = resolveSpkDp(47_500_000, { dpMode: 'NOMINAL', dpAmount: 15_000_000 });
+  assert.equal(dpNom.dpMode, 'NOMINAL');
+  assert.equal(dpNom.dpAmount, 15_000_000);
+  assert.equal(dpNom.dpPercent, 31.58);
+
+  const balanced = normalizeSpkTerms(
+    [
+      { label: 'Termin 1', percent: 45, amount: 45_000_000 },
+      { label: 'Termin 2', percent: 30, amount: 30_000_000 },
+    ],
+    100_000_000,
+    5,
+    true,
+    { dpMode: 'PERCENT', dpPercent: 20 },
+  );
+  assert.equal(balanced.dpAmount, 20_000_000);
+  assert.equal(balanced.retentionAmount, 5_000_000);
+  assert.equal(balanced.terms.length, 2);
+
+  // Nominal DP with non-terminating decimal percentage passes via nominal tolerance
+  const nominalBalanced = normalizeSpkTerms(
+    [{ label: 'Termin 1', percent: 68.42, amount: 32_499_500 }],
+    47_500_000,
+    0,
+    true,
+    { dpMode: 'NOMINAL', dpAmount: 15_000_000 },
+  );
+  assert.equal(nominalBalanced.dpAmount, 15_000_000);
+
+  assert.throws(
+    () =>
+      normalizeSpkTerms(
+        [{ label: 'Termin 1', percent: 50, amount: 50_000_000 }],
+        100_000_000,
+        5,
+        true,
+        { dpMode: 'PERCENT', dpPercent: 20 },
+      ),
+    /Total DP, termin, dan retensi harus tepat 100%/,
+  );
+});
+
+test('buildSpkDocumentSnapshot preserves DP fields', () => {
+  const snap = buildSpkDocumentSnapshot({
+    type: 'SUBCON',
+    status: 'DRAFT',
+    contractValue: 50_000_000,
+    contractValueWords: 'Lima Puluh Juta Rupiah',
+    workDurationDays: 30,
+    startDate: new Date('2026-10-01'),
+    endDate: new Date('2026-10-31'),
+    dpMode: 'PERCENT',
+    dpPercent: 25,
+    dpAmount: 12_500_000,
+    retentionPercent: 5,
+    retentionAmount: 2_500_000,
+    partyData: { firstParty: { name: 'A' }, secondParty: { name: 'B' } },
+    snapshot: { projectName: 'Proyek X', projectLocation: 'Surabaya', workScope: [] },
+    terms: [{ label: 'Termin 1', percent: 70, amount: 35_000_000, order: 0 }],
+  });
+  assert.equal(snap.dpMode, 'PERCENT');
+  assert.equal(snap.dpPercent, 25);
+  assert.equal(snap.dpAmount, 12_500_000);
 });

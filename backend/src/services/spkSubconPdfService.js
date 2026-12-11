@@ -150,6 +150,9 @@ function getDocumentSource(contract) {
     contractValueWords: contract.contractValueWords,
     parties,
     terms: contract.terms,
+    dpMode: contract.dpMode,
+    dpPercent: contract.dpPercent,
+    dpAmount: contract.dpAmount,
     retentionPercent: contract.retentionPercent,
     retentionAmount: contract.retentionAmount,
     workDurationDays: contract.workDurationDays,
@@ -449,8 +452,15 @@ function termRow(doc, label, value) {
   doc.y += 3;
 }
 
-// Termin dari form + retensi, mengikuti gaya contoh dokumen Subcon.
-function drawTerms(doc, terms, retentionPercent, retentionAmount) {
+// Termin dari form + DP + retensi, mengikuti gaya contoh dokumen Subcon.
+function drawTerms(doc, terms, retentionPercent, retentionAmount, dpPercent = 0, dpAmount = 0) {
+  if (asNumber(dpAmount) > 0 || asNumber(dpPercent) > 0) {
+    termRow(
+      doc,
+      "DP",
+      `${asNumber(dpPercent)}% : ${rp(dpAmount)}`,
+    );
+  }
   const rows = [...(terms || [])].sort(
     (a, b) => asNumber(a.order) - asNumber(b.order),
   );
@@ -649,6 +659,8 @@ function renderSpkSubconPdf(contract) {
         : String(contract.spkNumber || "BELUM BERNOMOR");
     const issueDate = contract.issuedAt || contract.createdAt || new Date();
     const terms = snapshot.terms ?? contract.terms;
+    const dpPercent = snapshot.dpPercent ?? contract.dpPercent ?? 0;
+    const dpAmount = snapshot.dpAmount ?? contract.dpAmount ?? 0;
     const retentionPercent =
       snapshot.retentionPercent ?? contract.retentionPercent;
     const retentionAmount =
@@ -778,7 +790,7 @@ function renderSpkSubconPdf(contract) {
       `Prosedur pembayaran ${C} pada ${V} akan dilakukan secara bertahap sesuai dengan termin progress yang disepakati bersama sebagai berikut :`,
     );
     paragraph(doc, "**1. TERMIN BY PROGRESS**", { align: "left", gap: 4 });
-    drawTerms(doc, terms, retentionPercent, retentionAmount);
+    drawTerms(doc, terms, retentionPercent, retentionAmount, dpPercent, dpAmount);
     paragraph(doc, "**2. TERMIN I DAN SETERUSNYA**", {
       align: "left",
       gap: 4,
