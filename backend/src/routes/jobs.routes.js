@@ -374,8 +374,10 @@ router.put('/price-items/:id', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES),
     }
     const propagation = await propagatePriceToActiveRab(prisma, id);
     await audit(req, 200, { message: 'PRICE_ITEM_UPDATE', data: updated, propagation, typeChanged, realignedComponents });
+    const hspkNote = propagation.touchedJobComponents
+      ? ` ${propagation.touchedJobComponents} komponen HSPK ikut disamakan.` : '';
     res.json({
-      message: `Item master diperbarui. ${propagation.touchedItems} item RAB aktif ikut ter-update${propagation.skippedLocked ? `, ${propagation.skippedLocked} komponen dilewati (project locked)` : ''}.`
+      message: `Item master diperbarui. ${propagation.touchedItems} item RAB aktif ikut ter-update${propagation.skippedLocked ? `, ${propagation.skippedLocked} komponen dilewati (project locked)` : ''}.${hspkNote}`
         + (typeChanged ? ` Tipe diubah ${existing.type} → ${data.type}; ${realignedComponents} komponen ikut disesuaikan.` : ''),
       data: { ...updated, realignedComponents },
       propagation,

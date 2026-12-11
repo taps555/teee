@@ -4,22 +4,42 @@
  * Propagasi perubahan harga master PriceItem ke RAB aktif.
  *
  * Aturan yang disepakati user:
- * - Perubahan harga master menjalar ke JobComponent (live, by priceItemId) dan
- *   ke RabItemComponent yang nge-link (priceItemId terisi), TAPI hanya untuk
- *   project yang rabStatus !== "LOCKED" (RAB yang sudah dikirim Finance aman).
+ * - Perubahan harga master menjalar ke JobComponent (snapshot harga komponen
+ *   HSPK yang sudah tersimpan) dan ke RabItemComponent yang nge-link
+ *   (priceItemId terisi), TAPI hanya untuk project yang rabStatus !== "LOCKED"
+ *   (RAB yang sudah dikirim Finance aman).
  * - Harga komponen RAB = harga master baru; lineTotal dihitung ulang;
  *   rapUnitPrice = Σ lineTotal komponen; RAB dihitung ulang dari breakdown OH
  *   yang tersimpan di item (RAB = RAP × (1 + OH/100), satu kalkulator).
+ * - Komponen HSPK yang harga satuannya di-override manual (unitPrice terisi)
+ *   ikut disamakan dengan master, karena calculateService memakai unitPrice
+ *   sebagai harga final — tanpa ini editor HSPK tetap menampilkan harga lama.
  * - Tidak membuat approval baru; ini bagian dari save master.
  */
 
 const { calculateRabOh, resolveOhBreakdown } = require("./rabOhService");
 
+/**
+ * Samakan snapshot harga komponen HSPK (JobComponent) dengan master.
+ * Hanya baris yang unitPrice-nya sudah terisi (snapshot), karena baris tanpa
+ * snapshot memang sudah live membaca harga master.
+ */
+async function propagatePriceToJobComponents(db, priceItemId, newPrice) {
+  if (!Number.isFinite(newPrice)) return 0;
+  const result = await db.jobComponent.updateMany({
+    where: { priceItemId, unitPrice: { not: null } },
+    data: { unitPrice: newPrice },
+  });
+  return result.count;
+}
+
 async function propagatePriceToActiveRab(db, priceItemId) {
   const priceItem = await db.priceItem.findUnique({ where: { id: priceItemId } });
-  if (!priceItem) return { touchedItems: 0, skippedLocked: 0 };
+  if (!priceItem) return { touchedItems: 0, skippedLocked: 0, touchedJobComponents: 0 };
 
   const newPrice = Number(priceItem.price);
+  const touchedJobComponents = await propagatePriceToJobComponents(db, priceItemId, newPrice);
+
   const components = await db.rabItemComponent.findMany({
     where: { priceItemId },
     include: { rabItem: { select: { id: true, projectId: true, project: { select: { rabStatus: true } } } } },
@@ -74,7 +94,7 @@ async function propagatePriceToActiveRab(db, priceItemId) {
     });
   }
 
-  return { touchedItems, skippedLocked };
+  return { touchedItems, skippedLocked, touchedJobComponents };
 }
 
 /**
