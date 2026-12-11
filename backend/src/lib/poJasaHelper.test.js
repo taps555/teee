@@ -109,3 +109,80 @@ test("findPendingPoJasaConflict blocks pending BELUM_APPROVE / MENUNGGU_ATASAN i
   );
   assert.equal(c3, null);
 });
+
+test("resolvePoJasaItemRap and attachJasaRapFields handle isBorongan with full row RAP and price-free bundledComponents", () => {
+  const rabItem = {
+    id: "rab-bor-1",
+    name: "Pasang Plafon Gypsum",
+    volume: 50,
+    rapUnitPrice: 200000,
+    rapTotalPrice: 10000000,
+    components: [
+      { section: "UPAH", name: "Tukang Plafon", unit: "oh", coefficient: 0.2, unitPrice: 150000 },
+      { section: "BAHAN", name: "Gypsum Board 9mm", unit: "lbr", coefficient: 0.36, unitPrice: 70000 },
+      { section: "ALAT", name: "Scaffolding", unit: "set", coefficient: 0.05, unitPrice: 50000 },
+    ],
+  };
+
+  const rap = resolvePoJasaItemRap(
+    { isBorongan: true, description: "Pasang Plafon Gypsum" },
+    rabItem
+  );
+  assert.deepEqual(rap, { rapQty: 50, rapPrice: 200000, rapTotal: 10000000 });
+
+  const enriched = attachJasaRapFields({
+    id: "po-bor-1",
+    kategoriPO: "JASA",
+    isBorongan: true,
+    items: [
+      {
+        id: "poi-bor-1",
+        isBorongan: true,
+        isLumpSum: true,
+        qty: 1,
+        unit: "LS",
+        unitPrice: 9500000,
+        total: 9500000,
+        rabItem,
+      },
+    ],
+  });
+
+  const item = enriched.items[0];
+  assert.equal(item.rapTotal, 10000000);
+  assert.equal(item.bundledComponents.length, 3);
+  assert.equal(item.bundledComponents[0].section, "BAHAN");
+  assert.equal(item.bundledComponents[0].volume, 18);
+  assert.equal("unitPrice" in item.bundledComponents[0], false);
+});
+
+test("findPendingPoJasaConflict blocks borongan vs non-borongan on same rabItemId and ignores isRejected", () => {
+  const pending = [
+    {
+      rabItemId: "rab-10",
+      isBorongan: true,
+      isRejected: false,
+      description: "Pasang Plafon Gypsum",
+      purchaseOrder: { poNumber: "POJ-010", status: "BELUM_APPROVE", isBorongan: true },
+    },
+    {
+      rabItemId: "rab-11",
+      isBorongan: true,
+      isRejected: true,
+      description: "Pasang Keramik",
+      purchaseOrder: { poNumber: "POJ-011", status: "MENUNGGU_ATASAN", isBorongan: true },
+    },
+  ];
+
+  const c1 = findPendingPoJasaConflict(
+    { rabItemId: "rab-10", isBorongan: false, description: "Tukang Plafon (Pasang Plafon Gypsum)" },
+    pending
+  );
+  assert.equal(c1?.purchaseOrder?.poNumber, "POJ-010");
+
+  const c2 = findPendingPoJasaConflict(
+    { rabItemId: "rab-11", isBorongan: true, description: "Pasang Keramik" },
+    pending
+  );
+  assert.equal(c2, null);
+});

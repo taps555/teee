@@ -400,7 +400,7 @@ const [busyPoId, setBusyPoId] = useState(null);
                               <td style={{ textAlign: 'center' }}>
                                 <span className={`${styles.statusBadge} ${typeClass}`}>
                                   {po.kategoriPO === "HABIS_PAKAI" ? "HABIS PAKAI" :
-                                   po.kategoriPO === "JASA" ? "JASA" : "MATERIAL"}
+                                   po.kategoriPO === "JASA" ? (po.isBorongan ? "JASA • BORONGAN" : "JASA") : "MATERIAL"}
                                 </span>
                               </td>
                               <td className={styles.groupCell}>{po.supplier?.name || po.jasa?.nama || "-"}</td>
@@ -448,51 +448,100 @@ const [busyPoId, setBusyPoId] = useState(null);
                                       </tr>
                                     </thead>
                                     <tbody>
-                                      {(po.items || []).map((it) => (
-                                        <tr key={it.id}>
-                                          <td>{it.description}</td>
-                                          <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtVol(it.qty)}</td>
-                                          <td>{it.unit || '-'}</td>
-                                          <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtRp(it.unitPrice)}</td>
-                                          <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtRp(it.total)}</td>
-                                          <td className={styles.cellRight} style={{ fontSize: 11, color: '#ef4444' }}>
-                                            {po.kategoriPO === 'HABIS_PAKAI'
-                                              ? (po.keteranganVolume || it.keteranganVolume || '-')
-                                              : (() => {
-                                                  const rapData = getRapForJasa(it);
-                                                  const rap =
-                                                    (it.rapQty !== undefined && it.rapQty !== null ? Number(it.rapQty) : 0) ||
-                                                    it.materialRequest?.estimatedVolume ||
-                                                    it.estimatedVolume ||
-                                                    rapData?.volume ||
-                                                    0;
-                                                  if (!rap) return <span style={{ color: '#444' }}>-</span>;
-                                                  const diff = Math.round((Number(it.qty || 0) - Number(rap)) * 100) / 100;
-                                                  if (diff >= 0.01) return <span>Over +{fmtVol(diff)}</span>;
-                                                  if (diff <= -0.01) return <span style={{ color: '#f59e0b' }}>Under {fmtVol(Math.abs(diff))}</span>;
-                                                  return <span style={{ color: '#22c55e' }}>Sesuai</span>;
-                                                })()}
-                                          </td>
-                                          <td className={styles.cellRight} style={{ fontSize: 11, color: '#f97316' }}>
-                                            {po.kategoriPO === 'HABIS_PAKAI'
-                                              ? (po.keteranganHarga || it.keteranganHarga || '-')
-                                              : (() => {
-                                                  const rapData = getRapForJasa(it);
-                                                  const rapP =
-                                                    (it.rapPrice !== undefined && it.rapPrice !== null ? Number(it.rapPrice) : 0) ||
-                                                    it.materialRequest?.pricePerUnit ||
-                                                    it.pricePerUnit ||
-                                                    (Number(rapData?.rapUnitPrice || 0) > 0 ? Number(rapData?.rapUnitPrice) : Number(rapData?.rabUnitPrice || 0)) ||
-                                                    0;
-                                                  if (!rapP) return <span style={{ color: '#444' }}>-</span>;
-                                                  const diff = Math.round(Number(it.unitPrice || 0) - Number(rapP));
-                                                  if (diff > 0) return <span>Over +{fmtRp(diff)}</span>;
-                                                  if (diff < 0) return <span style={{ color: '#f59e0b' }}>Under {fmtRp(Math.abs(diff))}</span>;
-                                                  return <span style={{ color: '#22c55e' }}>Sesuai</span>;
-                                                })()}
-                                          </td>
-                                        </tr>
-                                      ))}
+                                      {(po.items || []).map((it) => {
+                                        const isBor = Boolean(po.isBorongan || it.isBorongan);
+                                        const rapData = getRapForJasa(it);
+                                        const rapVol =
+                                          (it.rapQty !== undefined && it.rapQty !== null ? Number(it.rapQty) : 0) ||
+                                          it.materialRequest?.estimatedVolume ||
+                                          it.estimatedVolume ||
+                                          rapData?.volume ||
+                                          0;
+                                        const rapP =
+                                          (it.rapPrice !== undefined && it.rapPrice !== null ? Number(it.rapPrice) : 0) ||
+                                          it.materialRequest?.pricePerUnit ||
+                                          it.pricePerUnit ||
+                                          (Number(rapData?.rapUnitPrice || 0) > 0 ? Number(rapData?.rapUnitPrice) : Number(rapData?.rabUnitPrice || 0)) ||
+                                          0;
+                                        const rapTotalBaris =
+                                          (it.rapTotal !== undefined && it.rapTotal !== null ? Number(it.rapTotal) : 0) ||
+                                          Number(rapData?.rapTotalPrice || 0) ||
+                                          rapVol * rapP;
+
+                                        return (
+                                          <tr key={it.id}>
+                                            <td>
+                                              <div>{it.description}</div>
+                                              {isBor && Array.isArray(it.bundledComponents) && it.bundledComponents.length > 0 && (
+                                                <div style={{ marginTop: 6, padding: '6px 8px', borderRadius: 6, background: 'rgba(59, 130, 246, 0.08)', border: '1px solid rgba(59, 130, 246, 0.22)' }}>
+                                                  <div style={{ fontSize: 10, fontWeight: 700, color: '#93c5fd', marginBottom: 4 }}>
+                                                    Cakupan Paket Borongan (Material &amp; Upah — Tanpa Harga Satuan):
+                                                  </div>
+                                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                                    {it.bundledComponents.map((comp, cIdx) => (
+                                                      <span
+                                                        key={cIdx}
+                                                        style={{
+                                                          fontSize: 10.5,
+                                                          padding: '1px 6px',
+                                                          borderRadius: 4,
+                                                          background: comp.section === 'UPAH' ? 'rgba(212,175,55,0.12)' : 'rgba(255,255,255,0.06)',
+                                                          color: comp.section === 'UPAH' ? '#fcd34d' : '#cbd5e1',
+                                                        }}
+                                                      >
+                                                        [{comp.section}] {comp.name} ({fmtVol(comp.volume)} {comp.unit})
+                                                      </span>
+                                                    ))}
+                                                  </div>
+                                                </div>
+                                              )}
+                                            </td>
+                                            <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtVol(it.qty)}</td>
+                                            <td>
+                                              <span>{it.unit || '-'}</span>
+                                              {it.isLumpSum && (
+                                                <div style={{ fontSize: 10, color: '#fcd34d', marginTop: 2 }}>
+                                                  (eks {fmtVol(it.originalQty || rapVol)} {it.originalUnit || ''})
+                                                </div>
+                                              )}
+                                            </td>
+                                            <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtRp(it.unitPrice)}</td>
+                                            <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtRp(it.total)}</td>
+                                            <td className={styles.cellRight} style={{ fontSize: 11, color: '#ef4444' }}>
+                                              {po.kategoriPO === 'HABIS_PAKAI'
+                                                ? (po.keteranganVolume || it.keteranganVolume || '-')
+                                                : isBor && it.isLumpSum
+                                                  ? <span style={{ color: '#fcd34d' }}>Lump Sum (eks {fmtVol(it.originalQty || rapVol)} {it.originalUnit || ''})</span>
+                                                  : (() => {
+                                                      if (!rapVol) return <span style={{ color: '#444' }}>-</span>;
+                                                      const diff = Math.round((Number(it.qty || 0) - Number(rapVol)) * 100) / 100;
+                                                      if (diff >= 0.01) return <span>Over +{fmtVol(diff)}</span>;
+                                                      if (diff <= -0.01) return <span style={{ color: '#f59e0b' }}>Under {fmtVol(Math.abs(diff))}</span>;
+                                                      return <span style={{ color: '#22c55e' }}>Sesuai</span>;
+                                                    })()}
+                                            </td>
+                                            <td className={styles.cellRight} style={{ fontSize: 11, color: '#f97316' }}>
+                                              {po.kategoriPO === 'HABIS_PAKAI'
+                                                ? (po.keteranganHarga || it.keteranganHarga || '-')
+                                                : isBor
+                                                  ? (() => {
+                                                      if (!rapTotalBaris) return <span style={{ color: '#444' }}>-</span>;
+                                                      const diffTotal = Math.round(Number(it.total || 0) - Number(rapTotalBaris));
+                                                      if (diffTotal > 0) return <span style={{ color: '#ef4444' }}>Over RAP +{fmtRp(diffTotal)}</span>;
+                                                      if (diffTotal < 0) return <span style={{ color: '#22c55e' }}>Under RAP {fmtRp(Math.abs(diffTotal))}</span>;
+                                                      return <span style={{ color: '#22c55e' }}>Sesuai RAP</span>;
+                                                    })()
+                                                  : (() => {
+                                                      if (!rapP) return <span style={{ color: '#444' }}>-</span>;
+                                                      const diff = Math.round(Number(it.unitPrice || 0) - Number(rapP));
+                                                      if (diff > 0) return <span>Over +{fmtRp(diff)}</span>;
+                                                      if (diff < 0) return <span style={{ color: '#f59e0b' }}>Under {fmtRp(Math.abs(diff))}</span>;
+                                                      return <span style={{ color: '#22c55e' }}>Sesuai</span>;
+                                                    })()}
+                                            </td>
+                                          </tr>
+                                        );
+                                      })}
                                     </tbody>
                                   </table>
                                   {po.status === "BELUM_APPROVE" && (

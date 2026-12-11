@@ -47,9 +47,10 @@ const newTerm = (index = 0) => ({
   milestone: '',
 });
 
-const rebalanceTermsForRetention = (currentTerms, retentionValue, totalValue = 0) => {
+const rebalanceTermsForRetention = (currentTerms, retentionValue, totalValue = 0, dpPercentVal = 0) => {
   const retention = Math.min(100, Math.max(0, numberValue(retentionValue)));
-  const targetPercent = 100 - retention;
+  const dpPct = Math.min(100, Math.max(0, numberValue(dpPercentVal)));
+  const targetPercent = Math.max(0, Math.round((100 - retention - dpPct) * 100) / 100);
   if (!currentTerms.length) return currentTerms;
 
   const currentPercent = currentTerms.reduce((sum, term) => sum + numberValue(term.percent), 0);
@@ -63,7 +64,7 @@ const rebalanceTermsForRetention = (currentTerms, retentionValue, totalValue = 0
   let allocated = 0;
   return currentTerms.map((term, index) => {
     const percent = index === currentTerms.length - 1
-      ? Math.round((targetPercent - allocated) * 100) / 100
+      ? Math.max(0, Math.round((targetPercent - allocated) * 100) / 100)
       : Math.round((numberValue(term.percent) * targetPercent / currentPercent) * 100) / 100;
     allocated += percent;
     return { ...term, percent, amount: Math.round(numberValue(totalValue) * percent / 100) };
@@ -80,6 +81,8 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [subCategoryFilter, setSubCategoryFilter] = useState('ALL');
   const [type, setType] = useState(initialType === 'SUBCON' ? 'SUBCON' : 'CLIENT');
+  const [dpMode, setDpMode] = useState('PERCENT'); // PERCENT | NOMINAL (SUBCON)
+  const [dpInput, setDpInput] = useState('');
   const [retentionPercent, setRetentionPercent] = useState(0);
   const [terms, setTerms] = useState([newTerm(0)]);
   const [subconPartyName, setSubconPartyName] = useState('');
@@ -158,8 +161,26 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     (categoryFilter === 'ALL' || item.categoryLabel === categoryFilter)
     && (subCategoryFilter === 'ALL' || item.subCategoryLabel === subCategoryFilter)),
   [source, categoryFilter, subCategoryFilter]);
+  const dpPercentValue = useMemo(() => {
+    if (type !== 'SUBCON') return 0;
+    if (dpMode === 'PERCENT') {
+      return Math.min(100, Math.max(0, Number(String(dpInput || '0').replace(',', '.')) || 0));
+    }
+    const nom = Math.min(contractValue, Math.max(0, Math.round(numberValue(dpInput))));
+    return contractValue > 0 ? Math.round((nom / contractValue) * 10000) / 100 : 0;
+  }, [type, dpMode, dpInput, contractValue]);
+
+  const dpAmount = useMemo(() => {
+    if (type !== 'SUBCON') return 0;
+    if (dpMode === 'PERCENT') {
+      return Math.max(0, Math.round((contractValue * dpPercentValue) / 100));
+    }
+    return Math.min(contractValue, Math.max(0, Math.round(numberValue(dpInput))));
+  }, [type, dpMode, dpInput, contractValue, dpPercentValue]);
+
   const termsPercent = terms.reduce((sum, term) => sum + numberValue(term.percent), 0);
-  const totalPercent = termsPercent + numberValue(retentionPercent);
+  const termsAmountSum = terms.reduce((sum, term) => sum + Math.round(contractValue * numberValue(term.percent) / 100), 0);
+  const totalPercent = dpPercentValue + termsPercent + numberValue(retentionPercent);
   const retentionAmount = Math.round(contractValue * numberValue(retentionPercent) / 100);
   const selectedItemsCount = selectedItemIds.length;
   const sourceItemsCount = source?.items?.length || 0;
@@ -170,7 +191,9 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     : validateSubconPartyForm(subconParties).length === 0;
   // Jadwal wajib di kedua tipe: Pasal 2 SPK Subcon juga memakai durasi + tanggal.
   const scheduleReady = validateClientSchedule({ workDurationDays, startDate, endDate }).length === 0;
-  const paymentReady = Math.abs(totalPercent - 100) < 0.01;
+  const paymentReady =
+    Math.abs(totalPercent - 100) <= 0.05 ||
+    (contractValue > 0 && Math.abs(dpAmount + termsAmountSum + retentionAmount - contractValue) <= 10);
 
   const handleCategoryFilterChange = (value) => {
     setCategoryFilter(value);
@@ -301,15 +324,45 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     }
   };
 
+  const toggleDpMode = () => {
+    if (dpMode === 'NOMINAL') {
+      const percent = contractValue > 0 ? (dpAmount / contractValue) * 100 : 0;
+      setDpMode('PERCENT');
+      setDpInput(percent > 0 ? String(Math.round(percent * 100) / 100) : '');
+    } else {
+      setDpMode('NOMINAL');
+      setDpInput(dpAmount > 0 ? String(dpAmount) : '');
+    }
+  };
+
+  const handleDpInputChange = (raw) => {
+    let nextInput = '';
+    let nextDpPercent = 0;
+    if (dpMode === 'PERCENT') {
+      const clean = raw.replace(/[^\d.,]/g, '').replace(',', '.');
+      const parts = clean.split('.');
+      nextInput = parts.length > 1 ? `${parts[0]}.${parts.slice(1).join('').slice(0, 2)}` : clean;
+      nextDpPercent = Math.min(100, Math.max(0, parseFloat(nextInput) || 0));
+    } else {
+      nextInput = raw.replace(/\D/g, '');
+      const nom = Math.min(contractValue, Math.max(0, Math.round(numberValue(nextInput))));
+      nextDpPercent = contractValue > 0 ? Math.round((nom / contractValue) * 10000) / 100 : 0;
+    }
+    setDpInput(nextInput);
+    setTerms((current) => rebalanceTermsForRetention(current, retentionPercent, contractValue, nextDpPercent));
+  };
+
   const updateRetention = (value) => {
     setRetentionPercent(value);
-    setTerms((current) => rebalanceTermsForRetention(current, value, contractValue));
+    setTerms((current) => rebalanceTermsForRetention(current, value, contractValue, dpPercentValue));
   };
 
   const resetDraftForm = () => {
     setEditingId(null);
     setDiscountInput('');
     setDiscountMode('NOMINAL');
+    setDpMode('PERCENT');
+    setDpInput('');
     setContractValueInput('');
     setType(initialType === 'SUBCON' ? 'SUBCON' : 'CLIENT');
     setRetentionPercent(0);
@@ -331,9 +384,19 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     setType(initialType === 'SUBCON' ? 'SUBCON' : 'CLIENT');
     const savedRetention = numberValue(contract.retentionPercent);
     setRetentionPercent(savedRetention);
+    const savedDpMode = contract.dpMode === 'NOMINAL' ? 'NOMINAL' : 'PERCENT';
+    const savedDpPercent = numberValue(contract.dpPercent);
+    const savedDpAmount = numberValue(contract.dpAmount);
+    setDpMode(savedDpMode);
+    if (savedDpMode === 'NOMINAL') {
+      setDpInput(savedDpAmount > 0 ? String(Math.round(savedDpAmount)) : '');
+    } else {
+      setDpInput(savedDpPercent > 0 ? String(savedDpPercent) : '');
+    }
     const paymentTermsOnly = (contract.terms || []).filter((t) => t.kind !== 'RETENTION');
     const savedTerms = paymentTermsOnly.length
       ? paymentTermsOnly.map((term, index) => ({
+        id: term.id || `term-edit-${index}-${Date.now()}`,
         label: term.label || `Termin ${index + 1}`,
         percent: numberValue(term.percent),
         amount: numberValue(term.amount),
@@ -341,7 +404,7 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
         milestone: term.milestone || '',
       }))
       : [newTerm(0)];
-    setTerms(rebalanceTermsForRetention(savedTerms, savedRetention, Number(contract.contractValue)));
+    setTerms(rebalanceTermsForRetention(savedTerms, savedRetention, Number(contract.contractValue), savedDpPercent));
     const savedPricing = contract.snapshot?.pricing || null;
     const savedMode = savedPricing?.discountMode === 'PERCENT' ? 'PERCENT' : 'NOMINAL';
     setDiscountMode(savedMode);
@@ -404,6 +467,13 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
         discountMode,
         discountPercent: discountMode === 'PERCENT' ? discountPercentValue : null,
         discountAmount,
+        ...(type === 'SUBCON'
+          ? {
+              dpMode,
+              dpPercent: dpPercentValue,
+              dpAmount,
+            }
+          : {}),
         terms: terms.map((term) => ({ ...term, percent: numberValue(term.percent), amount: Math.round(contractValue * numberValue(term.percent) / 100) })),
         retentionPercent: numberValue(retentionPercent),
         ...partyPayload,
@@ -611,7 +681,23 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                       const locked = Boolean(item.locked);
                       return <label key={item.id} className={`spk-scope-row${checked ? '' : ' is-off'}${locked ? ' is-locked' : ''}`}>
                         <input type="checkbox" checked={checked} disabled={locked} onChange={() => setSelectedItemIds((ids) => checked ? ids.filter((id) => id !== item.id) : [...ids, item.id])} />
-                        <span className="spk-scope-name">{item.name}<small>{item.volume} {item.paymentUnit || ''} · {type === 'SUBCON' ? `${item.poNumber || 'PO Jasa'} · ${item.contractorName || 'Subcon'} · ${item.categoryLabel || 'Tanpa kategori'} / ${item.subCategoryLabel || 'Tanpa subkategori'}` : 'RAB'}</small>{locked && <em className="spk-scope-locked">Sudah dibuatkan SPK Subcon{item.lockedBySpkNumber ? ` ${item.lockedBySpkNumber}` : ''} · {item.lockedByStatus === 'DITANDATANGANI' ? 'ditandatangani' : 'terbit'}</em>}</span>
+                        <span className="spk-scope-name">
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span>{item.name}</span>
+                            {type === 'SUBCON' && item.isBorongan && (
+                              <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: 'rgba(168,85,247,0.2)', color: '#e9d5ff', border: '1px solid rgba(168,85,247,0.45)' }}>
+                                BORONGAN
+                              </span>
+                            )}
+                            {type === 'SUBCON' && item.isLumpSum && (
+                              <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: 'rgba(251,191,36,0.16)', color: '#fcd34d', border: '1px solid rgba(251,191,36,0.45)' }}>
+                                LS (eks {item.originalQty} {item.originalUnit || ''})
+                              </span>
+                            )}
+                          </span>
+                          <small>{item.volume} {item.paymentUnit || ''} · {type === 'SUBCON' ? `${item.poNumber || 'PO Jasa'} · ${item.contractorName || 'Subcon'} · ${item.categoryLabel || 'Tanpa kategori'} / ${item.subCategoryLabel || 'Tanpa subkategori'}` : 'RAB'}</small>
+                          {locked && <em className="spk-scope-locked">Sudah dibuatkan SPK Subcon{item.lockedBySpkNumber ? ` ${item.lockedBySpkNumber}` : ''} · {item.lockedByStatus === 'DITANDATANGANI' ? 'ditandatangani' : 'terbit'}</em>}
+                        </span>
                         <span className="spk-scope-tag">{type === 'SUBCON' ? (item.subCategoryLabel || item.categoryLabel || 'Ruang lingkup') : 'Ruang lingkup'}</span>
                         <strong>{money(itemContractTotal(item))}</strong>
                       </label>;
@@ -777,12 +863,53 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
 
               <section className="spk-panel">
                 <div className="spk-panel-header">
-                  <div className="spk-panel-heading"><span className="spk-step">3</span><div><h2>Jadwal &amp; termin pembayaran</h2><p>Termin dan retensi harus tepat 100% saat SPK diterbitkan.</p></div></div>
+                  <div className="spk-panel-heading">
+                    <span className="spk-step">3</span>
+                    <div>
+                      <h2>Jadwal &amp; termin pembayaran</h2>
+                      <p>
+                        {type === 'SUBCON'
+                          ? 'Total DP + termin + retensi harus tepat 100% saat SPK diterbitkan.'
+                          : 'Termin dan retensi harus tepat 100% saat SPK diterbitkan.'}
+                      </p>
+                    </div>
+                  </div>
                   <div className={`spk-percent-total${paymentReady ? ' is-ready' : ''}`}><span>Total</span><strong>{totalPercent.toFixed(2)}%</strong></div>
                 </div>
                 <div className="spk-panel-body">
                   <div className="spk-payment-fields">
                     <label className="spk-field"><span>Durasi pekerjaan (hari kalender) *</span><input type="number" min="1" required className="spk-input" value={workDurationDays} onChange={(event) => handleDurationChange(event.target.value)} /></label>
+                    {type === 'SUBCON' && (
+                      <label className="spk-field">
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          DP {dpMode === 'PERCENT' ? '(%)' : '(Rp)'}
+                          <button
+                            type="button"
+                            onClick={toggleDpMode}
+                            title="Tukar satuan DP (% / Rp)"
+                            style={{ background: '#1c1a16', border: '1px solid #4a4231', color: '#d4af37', borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 700, cursor: 'pointer', lineHeight: 1.4 }}
+                          >
+                            {dpMode === 'PERCENT' ? 'Rp' : '%'}
+                          </button>
+                        </span>
+                        <input
+                          className="spk-input"
+                          inputMode={dpMode === 'PERCENT' ? 'decimal' : 'numeric'}
+                          placeholder="0"
+                          value={dpMode === 'PERCENT'
+                            ? String(dpInput).replace('.', ',')
+                            : formatRupiahInput(dpInput)}
+                          onChange={(event) => handleDpInputChange(event.target.value)}
+                        />
+                        {dpAmount > 0 && (
+                          <small style={{ fontSize: 11, color: '#d4af37' }}>
+                            {dpMode === 'PERCENT'
+                              ? `= ${money(dpAmount)} dari nilai kontrak`
+                              : `= ${dpPercentValue.toFixed(2)}% dari nilai kontrak`}
+                          </small>
+                        )}
+                      </label>
+                    )}
                     <label className="spk-field"><span>Retensi (%)</span><input type="number" min="0" max="100" step="0.01" className="spk-input" value={retentionPercent} onChange={(event) => updateRetention(event.target.value)} /></label>
                     <div className="spk-field"><span>Nilai retensi</span><div className="spk-input spk-readonly">{money(retentionAmount)}</div></div>
                   </div>
@@ -801,7 +928,12 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                   </div>
                   <div className="spk-term-footer">
                     <button type="button" className="spk-btn" onClick={() => setTerms((current) => [...current, newTerm(current.length)])}><Plus size={15} /> Tambah termin</button>
-                    <span>Termin dibayar <strong>{money(Math.max(0, contractValue - retentionAmount))}</strong></span>
+                    <span>
+                      {type === 'SUBCON' && dpAmount > 0 ? (
+                        <>DP <strong>{money(dpAmount)}</strong> · </>
+                      ) : null}
+                      Termin dibayar <strong>{money(Math.max(0, contractValue - retentionAmount - dpAmount))}</strong>
+                    </span>
                   </div>
 
                   <div className="spk-divider" />
@@ -824,12 +956,12 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                 <div className="spk-summary-label">Ringkasan kontrak</div>
                 <h3>{selectedProjectName}</h3><p>{selectedProjectLocation}</p>
                 <div className="spk-divider" />
-                <dl><div><dt>Tipe</dt><dd>{type === 'CLIENT' ? 'SPK Client' : 'SPK Subcon'}</dd></div><div><dt>Ruang lingkup</dt><dd>{selectedItemsCount} item RAB</dd></div><div><dt>Durasi</dt><dd>{workDurationDays ? `${workDurationDays} hari kalender` : 'Belum diisi'}</dd></div><div><dt>Termin + retensi</dt><dd className={paymentReady ? 'ready' : ''}>{totalPercent.toFixed(2)}%</dd></div></dl>
+                <dl><div><dt>Tipe</dt><dd>{type === 'CLIENT' ? 'SPK Client' : 'SPK Subcon'}</dd></div><div><dt>Ruang lingkup</dt><dd>{selectedItemsCount} item RAB</dd></div><div><dt>Durasi</dt><dd>{workDurationDays ? `${workDurationDays} hari kalender` : 'Belum diisi'}</dd></div>{type === 'SUBCON' && dpAmount > 0 && <div><dt>DP Kontrak</dt><dd>{dpPercentValue.toFixed(2)}% ({money(dpAmount)})</dd></div>}<div><dt>{type === 'SUBCON' ? 'DP + termin + retensi' : 'Termin + retensi'}</dt><dd className={paymentReady ? 'ready' : ''}>{totalPercent.toFixed(2)}%</dd></div></dl>
                 <div className="spk-grand-total"><span>Nilai kontrak</span><strong>{money(contractValue)}</strong></div>
               </div>
               <div className="spk-summary-card">
                 <div className="spk-summary-label">Kesiapan draf</div>
-                <ul className="spk-readiness"><li className={selectedItemsCount ? 'ready' : ''}>Ruang lingkup dipilih</li><li className={partyReady ? 'ready' : ''}>Identitas pihak lengkap</li><li className={scheduleReady ? 'ready' : ''}>Jadwal pekerjaan lengkap</li><li className={paymentReady ? 'ready' : ''}>Termin seimbang 100%</li></ul>
+                <ul className="spk-readiness"><li className={selectedItemsCount ? 'ready' : ''}>Ruang lingkup dipilih</li><li className={partyReady ? 'ready' : ''}>Identitas pihak lengkap</li><li className={scheduleReady ? 'ready' : ''}>Jadwal pekerjaan lengkap</li><li className={paymentReady ? 'ready' : ''}>{type === 'SUBCON' ? 'DP + termin + retensi = 100%' : 'Termin seimbang 100%'}</li></ul>
                 <div className="spk-notice">Nomor resmi baru dibuat saat tombol <strong>Terbitkan</strong> digunakan pada daftar SPK.</div>
               </div>
             </aside>
@@ -868,7 +1000,7 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                   {!contract.spkNumber && contract.releasedSpkNumber && (
                     <small style={{ display: 'block', fontSize: 11, color: '#8a7f63' }}>nomor dibebaskan</small>
                   )}</div>
-                  <div><strong>{partyName}</strong><span>{money(contract.contractValue)} · {contract.snapshot?.workScope?.length || 0} item ruang lingkup</span></div>
+                  <div><strong>{partyName}</strong><span>{money(contract.contractValue)} · {contract.snapshot?.workScope?.length || 0} item ruang lingkup{Number(contract.dpAmount || 0) > 0 ? ` · DP ${Number(contract.dpPercent || 0)}% (${money(contract.dpAmount)})` : ''}</span></div>
                   <span className={`spk-status status-${String(contract.status).toLowerCase()}`}>{contract.status}</span>
                   <div className="spk-record-actions">
                     <button type="button" className="spk-btn" onClick={() => viewPdf(contract)}><Eye size={14} /> {contract.status === 'DRAFT' ? 'Pratinjau PDF' : 'Lihat PDF'}</button>

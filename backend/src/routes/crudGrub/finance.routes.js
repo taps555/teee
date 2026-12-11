@@ -6,7 +6,12 @@ const { getKeteranganVolumeHarga } = require("../../lib/keteranganVolumeHarga.js
 const { attachJasaRapFields, findPendingPoJasaConflict } = require("../../lib/poJasaHelper");
 const { attachSubconProgressToPos } = require("../../services/poJasaSubconProgressService");
 const { buildNoPembayaran } = require("../../lib/paymentNumber");
-const { buildPoJasaRapPlanItems } = require("../../services/rabManualPoService");
+const {
+  buildPoJasaRapPlanItems,
+  buildPoBoronganRapPlanItems,
+  findActiveBoronganRabItemMap,
+  findActiveNonBoronganLocksByRabItem,
+} = require("../../services/rabManualPoService");
 
 /**
  * Hitung ulang status penerimaan satu MaterialRequestItem dari total receivedVolume
@@ -68,27 +73,31 @@ const sanitizeMaterialRequestId = (value) => {
  */
 router.get("/material-requests", async (req, res) => {
   try {
-    const requests = await prisma.materialRequest.findMany({
-      include: {
-        project: { select: { name: true, location: true } },
-        items: {
-          orderBy: { id: "asc" },
-          include: {
-            poItems: {
-              include: {
-                purchaseOrder: { include: { supplier: true } },
+    const [requests, boronganMap] = await Promise.all([
+      prisma.materialRequest.findMany({
+        include: {
+          project: { select: { name: true, location: true } },
+          items: {
+            orderBy: { id: "asc" },
+            include: {
+              poItems: {
+                include: {
+                  purchaseOrder: { include: { supplier: true } },
+                },
               },
             },
           },
         },
-      },
-      orderBy: { createdAt: "desc" },
-    });
+        orderBy: { createdAt: "desc" },
+      }),
+      findActiveBoronganRabItemMap(prisma, null),
+    ]);
 
     const transformedRequests = requests.map((request) => {
       let splitItems = [];
 
       request.items.forEach((item) => {
+        const boronganLock = item.rabItemId ? boronganMap.get(item.rabItemId) || null : null;
         let totalPoQty = 0;
         let totalReceivedQty = 0; // Total barang yg udah sampai dari semua toko
 
@@ -97,7 +106,7 @@ router.get("/material-requests", async (req, res) => {
           item.poItems.forEach((poItem) => {
             const qtyDiToko = poItem.qty || 0;
             const poStatus = poItem.purchaseOrder?.status || null;
-            const isRejectedPo = poStatus === "REJECTED";
+            const isRejectedPo = poStatus === "REJECTED" || Boolean(poItem.isRejected);
             if (!isRejectedPo) {
               totalPoQty += qtyDiToko;
               totalReceivedQty += poItem.receivedVolume || 0;
@@ -114,6 +123,15 @@ router.get("/material-requests", async (req, res) => {
               orderedVolume: isRejectedPo ? 0 : qtyDiToko,
               poQty: qtyDiToko,
               poStatus,
+              isBundledInBorongan: Boolean(boronganLock),
+              ...(boronganLock
+                ? {
+                    boronganPoId: boronganLock.poId,
+                    boronganPoNumber: boronganLock.poNumber,
+                    boronganPoStatus: boronganLock.poStatus,
+                    boronganJasaName: boronganLock.jasaName,
+                  }
+                : {}),
 
               // 👇 AMBIL DATA REAL DARI SURAT JALAN / PO INI
               tanggalOnsite: poItem.tanggalOnsite,
@@ -139,25 +157,50 @@ router.get("/material-requests", async (req, res) => {
         const belumDipesan = item.estimatedVolume - totalPoQty;
 
         if (belumDipesan > 0) {
-          splitItems.push({
-            ...item,
-            id: `${item.id}_sisa`,
-            mrItemId: item.id,
-            poItemId: null, // Baris sisa ga punya PO, ga bisa diupdate lapangan
-            rapVolume: item.estimatedVolume, // 🔥 Volume RAP asli yang tidak berubah
-            estimatedVolume: belumDipesan,
-            orderedVolume: 0,
+          if (boronganLock) {
+            splitItems.push({
+              ...item,
+              id: `${item.id}_borongan`,
+              mrItemId: item.id,
+              poItemId: null,
+              rapVolume: item.estimatedVolume,
+              estimatedVolume: belumDipesan,
+              orderedVolume: belumDipesan,
+              tanggalOnsite: null,
+              receivedVolume: 0,
+              catatanRusak: null,
+              updateLapangan: null,
+              isBundledInBorongan: true,
+              boronganPoId: boronganLock.poId,
+              boronganPoNumber: boronganLock.poNumber,
+              boronganPoStatus: boronganLock.poStatus,
+              boronganJasaName: boronganLock.jasaName,
+              procurementStatus: "BORONGAN_SUBCON",
+              supplierName: `Borongan Subcon (${boronganLock.jasaName})`,
+              poNumber: boronganLock.poNumber,
+            });
+          } else {
+            splitItems.push({
+              ...item,
+              id: `${item.id}_sisa`,
+              mrItemId: item.id,
+              poItemId: null, // Baris sisa ga punya PO, ga bisa diupdate lapangan
+              rapVolume: item.estimatedVolume, // 🔥 Volume RAP asli yang tidak berubah
+              estimatedVolume: belumDipesan,
+              orderedVolume: 0,
+              isBundledInBorongan: false,
 
-            // 👇 OVERRIDE AGAR BARIS SISA SELALU BERSIH (FIX BUG GAMBAR 3)
-            tanggalOnsite: null,
-            receivedVolume: 0,
-            catatanRusak: null,
-            updateLapangan: null,
+              // 👇 OVERRIDE AGAR BARIS SISA SELALU BERSIH (FIX BUG GAMBAR 3)
+              tanggalOnsite: null,
+              receivedVolume: 0,
+              catatanRusak: null,
+              updateLapangan: null,
 
-            procurementStatus: "PENDING",
-            supplierName: "⏳ Belum di-PO",
-            poNumber: "-",
-          });
+              procurementStatus: "PENDING",
+              supplierName: "⏳ Belum di-PO",
+              poNumber: "-",
+            });
+          }
         }
       });
 
@@ -175,43 +218,52 @@ router.get("/projects/:projectId/material-requests", async (req, res) => {
   try {
     const { projectId } = req.params;
 
-    const requests = await prisma.materialRequest.findMany({
-      where: { projectId: projectId },
-      include: {
-        project: { select: { name: true, location: true } },
-        items: {
-          orderBy: { id: "asc" },
-          include: {
-            poItems: {
-              include: { purchaseOrder: { include: { supplier: true } } },
+    const [requests, boronganMap] = await Promise.all([
+      prisma.materialRequest.findMany({
+        where: { projectId: projectId },
+        include: {
+          project: { select: { name: true, location: true } },
+          items: {
+            orderBy: { id: "asc" },
+            include: {
+              poItems: {
+                include: { purchaseOrder: { include: { supplier: true } } },
+              },
             },
           },
         },
-      },
-      orderBy: { createdAt: "desc" },
-    });
+        orderBy: { createdAt: "desc" },
+      }),
+      findActiveBoronganRabItemMap(prisma, projectId),
+    ]);
 
     const transformedRequests = requests.map((request) => {
       let splitItems = [];
 
       request.items.forEach((item) => {
+        const boronganLock = item.rabItemId ? boronganMap.get(item.rabItemId) || null : null;
         // 1. Hitung total qty PO & total qty FISIK DITERIMA (abaikan PO yang sudah REJECTED)
         let totalPoQty = 0;
         let totalReceivedQty = 0;
         if (item.poItems && item.poItems.length > 0) {
           totalPoQty = item.poItems.reduce(
-            (sum, po) => sum + (po.purchaseOrder?.status === "REJECTED" ? 0 : (po.qty || 0)),
+            (sum, po) =>
+              sum + (po.purchaseOrder?.status === "REJECTED" || po.isRejected ? 0 : (po.qty || 0)),
             0,
           );
           totalReceivedQty = item.poItems.reduce(
-            (sum, po) => sum + (po.purchaseOrder?.status === "REJECTED" ? 0 : (po.receivedVolume || 0)),
+            (sum, po) =>
+              sum +
+              (po.purchaseOrder?.status === "REJECTED" || po.isRejected ? 0 : (po.receivedVolume || 0)),
             0,
           );
         }
 
         // 2. Tentukan status Finance Global (Logika Baru)
         let financeStatus = "PENDING";
-        if (item.isCompleted) {
+        if (boronganLock) {
+          financeStatus = "BORONGAN_SUBCON";
+        } else if (item.isCompleted) {
           financeStatus = "COMPLETED"; // Paksa selesai (Tutup Pembelian)
         } else if (
           totalPoQty > 0 &&
@@ -224,14 +276,12 @@ router.get("/projects/:projectId/material-requests", async (req, res) => {
           financeStatus = "PARTIAL"; // Ada PO, tapi fisik kurang/rusak
         }
 
-        // ... (KODE KE BAWAHNYA TETAP SAMA SEPERTI SEBELUMNYA)
-
         // SKENARIO 1: BARANG YANG SUDAH DI-PO
         if (item.poItems && item.poItems.length > 0) {
           item.poItems.forEach((poItem) => {
             const qtyDiToko = poItem.qty || 0;
             const poStatus = poItem.purchaseOrder?.status || null;
-            const isRejectedPo = poStatus === "REJECTED";
+            const isRejectedPo = poStatus === "REJECTED" || Boolean(poItem.isRejected);
             splitItems.push({
               ...item,
               id: `${item.id}_${poItem.id}`,
@@ -242,6 +292,15 @@ router.get("/projects/:projectId/material-requests", async (req, res) => {
               orderedVolume: isRejectedPo ? 0 : qtyDiToko,
               poQty: qtyDiToko,
               poStatus,
+              isBundledInBorongan: Boolean(boronganLock),
+              ...(boronganLock
+                ? {
+                    boronganPoId: boronganLock.poId,
+                    boronganPoNumber: boronganLock.poNumber,
+                    boronganPoStatus: boronganLock.poStatus,
+                    boronganJasaName: boronganLock.jasaName,
+                  }
+                : {}),
               tanggalOnsite: poItem.tanggalOnsite,
               receivedVolume: poItem.receivedVolume,
               catatanRusak: poItem.catatanRusak,
@@ -260,25 +319,51 @@ router.get("/projects/:projectId/material-requests", async (req, res) => {
         let belumDipesan = item.estimatedVolume - totalPoQty;
         belumDipesan = Number(belumDipesan.toFixed(4));
 
-        // 🔥 2. HILANGKAN BARIS SISA JIKA SUDAH DI-FORCE CLOSE
+        // 🔥 2. HILANGKAN BARIS SISA JIKA SUDAH DI-FORCE CLOSE / MASUK BORONGAN
         if (belumDipesan > 0 && !item.isCompleted) {
-          splitItems.push({
-            ...item,
-            id: `${item.id}_sisa`,
-            mrItemId: item.id,
-            poItemId: null,
-            rapVolume: item.estimatedVolume, // 🔥 Volume RAP asli yang tidak berubah
-            estimatedVolume: belumDipesan,
-            orderedVolume: 0,
-            tanggalOnsite: null,
-            receivedVolume: 0,
-            catatanRusak: null,
-            updateLapangan: null,
-            procurementStatus: financeStatus,
-            isForceClosed: item.isCompleted,
-            supplierName: "⏳ Belum di-PO",
-            poNumber: "-",
-          });
+          if (boronganLock) {
+            splitItems.push({
+              ...item,
+              id: `${item.id}_borongan`,
+              mrItemId: item.id,
+              poItemId: null,
+              rapVolume: item.estimatedVolume,
+              estimatedVolume: belumDipesan,
+              orderedVolume: belumDipesan,
+              tanggalOnsite: null,
+              receivedVolume: 0,
+              catatanRusak: null,
+              updateLapangan: null,
+              isBundledInBorongan: true,
+              boronganPoId: boronganLock.poId,
+              boronganPoNumber: boronganLock.poNumber,
+              boronganPoStatus: boronganLock.poStatus,
+              boronganJasaName: boronganLock.jasaName,
+              procurementStatus: "BORONGAN_SUBCON",
+              isForceClosed: true,
+              supplierName: `Borongan Subcon (${boronganLock.jasaName})`,
+              poNumber: boronganLock.poNumber,
+            });
+          } else {
+            splitItems.push({
+              ...item,
+              id: `${item.id}_sisa`,
+              mrItemId: item.id,
+              poItemId: null,
+              rapVolume: item.estimatedVolume, // 🔥 Volume RAP asli yang tidak berubah
+              estimatedVolume: belumDipesan,
+              orderedVolume: 0,
+              isBundledInBorongan: false,
+              tanggalOnsite: null,
+              receivedVolume: 0,
+              catatanRusak: null,
+              updateLapangan: null,
+              procurementStatus: financeStatus,
+              isForceClosed: item.isCompleted,
+              supplierName: "⏳ Belum di-PO",
+              poNumber: "-",
+            });
+          }
         }
       });
 
@@ -388,6 +473,80 @@ router.put("/material-requests/items/:id/receive", async (req, res) => {
 // FASE 2: MODUL PURCHASE ORDER (PO) & MASTER SUPPLIER
 // =====================================================================
 
+const sanitizeRabItemId = (value) => {
+  if (!value || value === "" || value === "null" || value === "undefined") return null;
+  return String(value);
+};
+
+async function validatePoMutualExclusion({ projectId, isBorongan, normalizedItems, excludePoId = null }) {
+  const mrIds = normalizedItems.map((it) => it.materialRequestId).filter(Boolean);
+  const mrRows = mrIds.length
+    ? await prisma.materialRequestItem.findMany({
+        where: { id: { in: mrIds } },
+        select: { id: true, rabItemId: true, itemName: true },
+      })
+    : [];
+  const mrRabMap = new Map(mrRows.map((m) => [m.id, m]));
+
+  if (isBorongan) {
+    const rabIds = normalizedItems.map((it) => sanitizeRabItemId(it.rabItemId)).filter(Boolean);
+    if (rabIds.length !== normalizedItems.length) {
+      return { status: 400, error: "Setiap baris PO Borongan wajib terhubung ke baris pekerjaan RAB." };
+    }
+    const dupRab = rabIds.filter((id, idx) => rabIds.indexOf(id) !== idx);
+    if (dupRab.length > 0) {
+      return { status: 400, error: "Terdapat baris pekerjaan duplikat dalam satu PO Borongan." };
+    }
+
+    const [boronganMap, nonBoronganLocks] = await Promise.all([
+      findActiveBoronganRabItemMap(prisma, projectId, { excludePoId }),
+      findActiveNonBoronganLocksByRabItem(prisma, projectId, rabIds, { excludePoId }),
+    ]);
+
+    for (const item of normalizedItems) {
+      const rabId = sanitizeRabItemId(item.rabItemId);
+      if (boronganMap.has(rabId)) {
+        const lock = boronganMap.get(rabId);
+        return {
+          status: 409,
+          error: `Baris "${item.description}" sudah memiliki PO Borongan aktif (${lock.poNumber}).`,
+        };
+      }
+      if (nonBoronganLocks.has(rabId)) {
+        const locks = nonBoronganLocks.get(rabId);
+        const refs = [...new Set(locks.map((l) => l.poNumber))].join(", ");
+        return {
+          status: 409,
+          error: `Baris "${item.description}" tidak bisa diborongkan karena sebagian material/jasanya sudah masuk PO aktif (${refs}).`,
+        };
+      }
+    }
+    return null;
+  }
+
+  // Non-borongan (PO Material / PO Habis Pakai / PO Upah biasa): tidak boleh menabrak PO Borongan aktif
+  const checkRabIds = [];
+  for (const item of normalizedItems) {
+    const directRabId = sanitizeRabItemId(item.rabItemId);
+    const mrRabId = item.materialRequestId ? mrRabMap.get(item.materialRequestId)?.rabItemId : null;
+    const resolved = directRabId || mrRabId;
+    if (resolved) checkRabIds.push({ resolved, name: item.description || mrRabMap.get(item.materialRequestId)?.itemName || "Item" });
+  }
+  if (checkRabIds.length > 0) {
+    const boronganMap = await findActiveBoronganRabItemMap(prisma, projectId, { excludePoId });
+    for (const entry of checkRabIds) {
+      if (boronganMap.has(entry.resolved)) {
+        const lock = boronganMap.get(entry.resolved);
+        return {
+          status: 409,
+          error: `Item "${entry.name}" sudah masuk paket PO Borongan (${lock.poNumber}) dan tidak dapat dibuatkan PO terpisah.`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * POST /api/finance/po
  * Bikin Surat PO Baru (Dan update volume RAB otomatis)
@@ -400,6 +559,7 @@ router.post("/po", verifyToken, async (req, res) => {
       projectId,
       kategori,
       kategoriPO,
+      isBorongan: isBoronganRaw,
       sumberPo,
       alasanHabisPakai,
       permintaanHabisPakaiId,
@@ -418,7 +578,9 @@ router.post("/po", verifyToken, async (req, res) => {
     } = req.body;
     // poNumber dihapus dari destructure — gak diterima dari frontend lagi
 
-    const isPoJasa = (kategoriPO || "MATERIAL") === "JASA";
+    const isBorongan = Boolean(isBoronganRaw) || (Array.isArray(items) && items.some((it) => Boolean(it?.isBorongan)));
+    const effectiveKategoriPO = isBorongan ? "JASA" : (kategoriPO || "MATERIAL");
+    const isPoJasa = effectiveKategoriPO === "JASA";
     if ((!supplierId && !isPoJasa) || (isPoJasa && !jasaId) || !projectId) {
       return res.status(400).json({ error: "Data wajib kurang lengkap (project + supplier/jasa)." });
     }
@@ -429,6 +591,11 @@ router.post("/po", verifyToken, async (req, res) => {
     const normalizedItems = items.map((item) => ({
       ...item,
       materialRequestId: sanitizeMaterialRequestId(item.materialRequestId),
+      rabItemId: sanitizeRabItemId(item.rabItemId),
+      isBorongan: Boolean(isBorongan || item.isBorongan),
+      isLumpSum: Boolean(item.isLumpSum),
+      originalQty: item.originalQty !== undefined && item.originalQty !== null && item.originalQty !== "" ? Number(item.originalQty) : null,
+      originalUnit: item.originalUnit ? String(item.originalUnit) : null,
       qty: toQty2(item.qty),
     }));
 
@@ -446,9 +613,19 @@ router.post("/po", verifyToken, async (req, res) => {
       });
     }
 
+    const exclusionError = await validatePoMutualExclusion({
+      projectId,
+      isBorongan,
+      normalizedItems,
+    });
+    if (exclusionError) {
+      return res.status(exclusionError.status).json({ error: exclusionError.error });
+    }
+
     if (isPoJasa) {
       const pendingPoItems = await prisma.purchaseOrderItem.findMany({
         where: {
+          isRejected: false,
           purchaseOrder: {
             projectId,
             kategoriPO: "JASA",
@@ -457,8 +634,10 @@ router.post("/po", verifyToken, async (req, res) => {
         },
         select: {
           rabItemId: true,
+          isBorongan: true,
+          isRejected: true,
           description: true,
-          purchaseOrder: { select: { poNumber: true, status: true } },
+          purchaseOrder: { select: { poNumber: true, status: true, isBorongan: true } },
         },
       });
 
@@ -518,7 +697,8 @@ router.post("/po", verifyToken, async (req, res) => {
           jasaId: isPoJasa ? (!jasaId || jasaId === "null" || jasaId === "undefined" || jasaId === "" ? null : jasaId) : null,
           projectId,
           kategori,
-          kategoriPO: kategoriPO || "MATERIAL",
+          kategoriPO: effectiveKategoriPO,
+          isBorongan: Boolean(isBorongan),
           createdById: req.user?.userId || req.user?.id || null,
           sumberPo: sumberPo || null,
           alasanHabisPakai: alasanHabisPakai || null,
@@ -554,6 +734,10 @@ router.post("/po", verifyToken, async (req, res) => {
                 disc2Percent: Number(item.disc2Percent || 0),
                 disc2Nominal: Number(item.disc2Nominal || 0),
                 kategoriItem: item.kategoriItem || null,
+                isBorongan: Boolean(item.isBorongan),
+                isLumpSum: Boolean(item.isLumpSum),
+                originalQty: item.originalQty,
+                originalUnit: item.originalUnit,
                 total: Number(item.total || 0),
               };
             }),
@@ -656,7 +840,7 @@ router.get("/po", verifyToken, async (req, res) => {
             rabItem: {
               include: {
                 dailyProgress: true,
-                components: { where: { section: "UPAH" } },
+                components: true,
               },
             },
           },
@@ -700,14 +884,17 @@ router.get("/po-plan", verifyToken, async (req, res) => {
       return res.status(400).json({ error: "projectId wajib diisi" });
     }
 
-    const mrItems = await prisma.materialRequestItem.findMany({
-      where: {
-        header: { projectId },
-        isCompleted: false,
-      },
-      include: { header: { select: { projectId: true } } },
-      orderBy: { itemName: "asc" },
-    });
+    const [mrItems, boronganMap] = await Promise.all([
+      prisma.materialRequestItem.findMany({
+        where: {
+          header: { projectId },
+          isCompleted: false,
+        },
+        include: { header: { select: { projectId: true } } },
+        orderBy: { itemName: "asc" },
+      }),
+      findActiveBoronganRabItemMap(prisma, projectId),
+    ]);
 
     const mappings = await prisma.ahspItemMapping.findMany({
       include: {
@@ -722,6 +909,7 @@ router.get("/po-plan", verifyToken, async (req, res) => {
     const belumAdaSupplier = [];
 
     for (const it of mrItems) {
+      if (it.rabItemId && boronganMap.has(it.rabItemId)) continue;
       const sisa = Math.max(
         0,
         (it.estimatedVolume || 0) - (it.orderedVolume || 0),
@@ -805,7 +993,7 @@ router.get("/po/inbox-atasan", verifyToken, async (req, res) => {
         verifiedBy: { select: { id: true, name: true, role: true } },
         items: {
           include: {
-            rabItem: { include: { components: { where: { section: "UPAH" } } } },
+            rabItem: { include: { components: true } },
             materialRequest: true,
           },
           orderBy: { id: "asc" },
@@ -838,7 +1026,7 @@ router.get("/po/inbox-finance", verifyToken, async (req, res) => {
         project: { select: { id: true, name: true } },
         items: {
           include: {
-            rabItem: { include: { components: { where: { section: "UPAH" } } } },
+            rabItem: { include: { components: true } },
             materialRequest: true,
           },
           orderBy: { id: "asc" },
@@ -871,12 +1059,13 @@ router.get("/po/:id", verifyToken, async (req, res) => {
           orderBy: { id: "asc" },
           include: {
             materialRequest: { select: { groupName: true, jobName: true } },
+            rabItem: { include: { components: true } },
           },
         },
       },
     });
     if (!po) return res.status(404).json({ error: "PO tidak ditemukan" });
-    res.json(po);
+    res.json(attachJasaRapFields(po));
   } catch (error) {
     res.status(500).json({ error: "Gagal mengambil data PO" });
   }
@@ -1316,6 +1505,7 @@ router.put("/po/:id", verifyToken, async (req, res) => {
       jasaId,
       projectId,
       kategori,
+      isBorongan: isBoronganRaw,
       tanggal,
       deliveryDate,
       perusahaan,
@@ -1334,9 +1524,30 @@ router.put("/po/:id", verifyToken, async (req, res) => {
       return res.status(400).json({ error: "Minimal 1 item PO harus diisi" });
     }
 
+    const existingHeader = await prisma.purchaseOrder.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, projectId: true, isBorongan: true },
+    });
+    if (!existingHeader) {
+      return res.status(404).json({ error: "PO tidak ditemukan" });
+    }
+
+    const isBorongan =
+      isBoronganRaw !== undefined
+        ? Boolean(isBoronganRaw)
+        : existingHeader.isBorongan || items.some((it) => Boolean(it?.isBorongan));
+
     const normalizedItems = items.map((item) => ({
       ...item,
       materialRequestId: sanitizeMaterialRequestId(item.materialRequestId),
+      rabItemId: sanitizeRabItemId(item.rabItemId),
+      isBorongan: Boolean(isBorongan || item.isBorongan),
+      isLumpSum: Boolean(item.isLumpSum),
+      originalQty:
+        item.originalQty !== undefined && item.originalQty !== null && item.originalQty !== ""
+          ? Number(item.originalQty)
+          : null,
+      originalUnit: item.originalUnit ? String(item.originalUnit) : null,
       qty: toQty2(item.qty),
     }));
 
@@ -1352,6 +1563,16 @@ router.put("/po/:id", verifyToken, async (req, res) => {
       return res.status(400).json({
         error: "Terdapat item MR duplikat dalam satu PO. Pilih tiap item MR hanya sekali.",
       });
+    }
+
+    const exclusionError = await validatePoMutualExclusion({
+      projectId: String(projectId || existingHeader.projectId),
+      isBorongan,
+      normalizedItems,
+      excludePoId: req.params.id,
+    });
+    if (exclusionError) {
+      return res.status(exclusionError.status).json({ error: exclusionError.error });
     }
 
     const qtyWarnings = [];
@@ -1418,6 +1639,7 @@ router.put("/po/:id", verifyToken, async (req, res) => {
           jasaId: jasaId ? String(jasaId) : null,
           projectId: String(projectId),
           kategori,
+          isBorongan: Boolean(isBorongan),
           tanggal: tanggal ? new Date(tanggal) : undefined,
           deliveryDate: deliveryDate ? new Date(deliveryDate) : null,
           perusahaan,
@@ -1447,6 +1669,11 @@ router.put("/po/:id", verifyToken, async (req, res) => {
               disc2Percent: Number(item.disc2Percent || 0),
               disc2Nominal: Number(item.disc2Nominal || 0),
               kategoriItem: item.kategoriItem || null,
+              isBorongan: Boolean(item.isBorongan),
+              isLumpSum: Boolean(item.isLumpSum),
+              originalQty: item.originalQty,
+              originalUnit: item.originalUnit,
+              isRejected: false,
               total: Number(item.total),
             })),
           },
@@ -1619,6 +1846,7 @@ router.post("/po-jasa/rap-plan", verifyToken, async (req, res) => {
         rabStatus: project.rabStatus,
         locked: false,
         items: [],
+        boronganItems: [],
       });
     }
 
@@ -1706,9 +1934,81 @@ router.post("/po-jasa/rap-plan", verifyToken, async (req, res) => {
       },
     });
 
-    const result = buildPoJasaRapPlanItems(rabItems, rabItemComps);
+    // 3. Ambil seluruh RabItem leaf beserta semua komponennya untuk mode PO Per Baris (Borongan)
+    const allLeafRabItems = await prisma.rabItem.findMany({
+      where: {
+        projectId,
+        isHeaderOnly: false,
+        isByOwner: false,
+        isStip: false,
+        children: { none: {} },
+      },
+      orderBy: [{ order: "asc" }],
+      include: {
+        components: { orderBy: [{ order: "asc" }, { id: "asc" }] },
+        group: { include: { parent: true } },
+        parent: {
+          include: {
+            parent: true,
+            workCategory: true,
+            workSubCategory: true,
+            bvItem: {
+              include: {
+                workCategory: true,
+                workSubCategory: true,
+              },
+            },
+          },
+        },
+        workCategory: true,
+        workSubCategory: true,
+        bvItem: {
+          include: {
+            workCategory: true,
+            workSubCategory: true,
+          },
+        },
+      },
+    });
 
-    res.json({ projectId, rabStatus: project.rabStatus, locked: true, items: result });
+    const resultRaw = buildPoJasaRapPlanItems(rabItems, rabItemComps);
+    const boronganRaw = buildPoBoronganRapPlanItems(allLeafRabItems);
+    const [boronganMap, nonBoronganLocks] = await Promise.all([
+      findActiveBoronganRabItemMap(prisma, projectId),
+      findActiveNonBoronganLocksByRabItem(
+        prisma,
+        projectId,
+        boronganRaw.map((r) => r.rabItemId),
+      ),
+    ]);
+
+    const result = resultRaw.map((it) => {
+      const borLock = it.rabItemId ? boronganMap.get(it.rabItemId) || null : null;
+      return {
+        ...it,
+        lockedByBoronganPo: borLock ? borLock.poNumber : null,
+        boronganLockDetail: borLock,
+      };
+    });
+
+    const boronganItems = boronganRaw.map((it) => {
+      const nonBorLocks = nonBoronganLocks.get(it.rabItemId) || [];
+      const activeBor = boronganMap.get(it.rabItemId) || null;
+      return {
+        ...it,
+        lockedByNonBoronganPo: [...new Set(nonBorLocks.map((l) => l.poNumber))],
+        nonBoronganLockDetails: nonBorLocks,
+        activeBoronganPo: activeBor,
+      };
+    });
+
+    res.json({
+      projectId,
+      rabStatus: project.rabStatus,
+      locked: true,
+      items: result,
+      boronganItems,
+    });
   } catch (error) {
     console.error("Get PO Jasa RAP Plan Error:", error);
     res.status(500).json({ error: "Gagal mengambil rencana PO Jasa dari RAP" });

@@ -176,3 +176,108 @@ test("computePoJasaSubconProgress falls back to 100% without PO/project and aggr
   assert.equal(projResult.maxPlafonBayar, 10_000_000);
   assert.equal(projResult.sisaPlafonBayar, 10_000_000);
 });
+
+test("computePoJasaSubconProgress supports signed SPK DP at 0% progress and Option B formula as progress grows", async () => {
+  let progressPercentForItem = 0;
+  const mockPrisma = {
+    spkContract: {
+      findMany: async () => [
+        {
+          id: "spk-signed-1",
+          spkNumber: "001/SPK/011/012/DJP/2026",
+          status: "DITANDATANGANI",
+          contractValue: 100_000_000,
+          dpMode: "PERCENT",
+          dpPercent: 30,
+          dpAmount: 30_000_000,
+          snapshot: {
+            workScope: [
+              { poJasaItemId: "item-bor-1", totalPrice: 60_000_000 },
+              { poJasaItemId: "item-bor-2", totalPrice: 40_000_000 },
+            ],
+          },
+        },
+      ],
+    },
+    dailyProgressSubcon: {
+      findMany: async () =>
+        progressPercentForItem > 0
+          ? [{ poJasaItemId: "item-bor-1", progressPercent: progressPercentForItem }]
+          : [],
+    },
+  };
+
+  // Multi-PO single SPK: PO-1 = 60jt dari kontrak 100jt (DP 30%), jadi kuota DP PO-1 = 18jt.
+  const atZero = await computePoJasaSubconProgress(mockPrisma, {
+    po: {
+      id: "po-bor-1",
+      projectId: "proj-1",
+      items: [
+        { id: "item-bor-1", total: 60_000_000, isRejected: false },
+        { id: "item-bor-rejected", total: 20_000_000, isRejected: true },
+      ],
+    },
+    totalTagihan: 60_000_000,
+    totalTerbayar: 0,
+  });
+
+  assert.equal(atZero.progressJoPercent, 0);
+  assert.equal(atZero.dpPlafon, 18_000_000);
+  assert.equal(atZero.progressPlafon, 0);
+  assert.equal(atZero.maxPlafonBayar, 18_000_000);
+  assert.equal(atZero.sisaPlafonBayar, 18_000_000);
+  assert.equal(atZero.hasSignedSpk, true);
+
+  // Progress 50% -> Opsi B: DP 18jt + 50% * (60jt - 18jt) = 18jt + 21jt = 39jt
+  progressPercentForItem = 50;
+  const atHalf = await computePoJasaSubconProgress(mockPrisma, {
+    po: {
+      id: "po-bor-1",
+      projectId: "proj-1",
+      items: [{ id: "item-bor-1", total: 60_000_000, isRejected: false }],
+    },
+    totalTagihan: 60_000_000,
+    totalTerbayar: 18_000_000,
+  });
+
+  assert.equal(atHalf.progressJoPercent, 50);
+  assert.equal(atHalf.dpPlafon, 18_000_000);
+  assert.equal(atHalf.progressPlafon, 21_000_000);
+  assert.equal(atHalf.maxPlafonBayar, 39_000_000);
+  assert.equal(atHalf.sisaPlafonBayar, 21_000_000);
+});
+
+test("computePoJasaSubconProgress matches signed SPK DP via poId or snapshot fallback", async () => {
+  const mockPrisma = {
+    spkContract: {
+      findMany: async () => [
+        {
+          id: "spk-fallback-1",
+          spkNumber: "002/SPK/011/012/DJP/2026",
+          status: "DITANDATANGANI",
+          contractValue: 50_000_000,
+          dpAmount: 0,
+          snapshot: {
+            dpAmount: 10_000_000,
+            workScope: [{ poId: "po-match-1", totalPrice: 50_000_000 }],
+          },
+        },
+      ],
+    },
+    dailyProgressSubcon: { findMany: async () => [] },
+  };
+
+  const res = await computePoJasaSubconProgress(mockPrisma, {
+    po: {
+      id: "po-match-1",
+      projectId: "proj-1",
+      items: [{ id: "poi-new-1", total: 50_000_000, isRejected: false }],
+    },
+    totalTagihan: 50_000_000,
+    totalTerbayar: 0,
+  });
+
+  assert.equal(res.dpPlafon, 10_000_000);
+  assert.equal(res.maxPlafonBayar, 10_000_000);
+  assert.equal(res.hasSignedSpk, true);
+});

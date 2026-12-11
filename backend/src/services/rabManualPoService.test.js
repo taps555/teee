@@ -9,6 +9,9 @@ const {
   resolveItemManualPoTarget,
   buildFinanceSyncItems,
   buildPoJasaRapPlanItems,
+  buildPoBoronganRapPlanItems,
+  findActiveBoronganRabItemMap,
+  findActiveNonBoronganLocksByRabItem,
   assertProjectRabUnlockedForEdit,
   assertRabItemsNotLockedByActivePo,
 } = require("./rabManualPoService");
@@ -280,4 +283,73 @@ test("assertRabItemsNotLockedByActivePo blocks active PO Material/Jasa and SPK S
     () => assertRabItemsNotLockedByActivePo(dbWithSpk, "p1", [{ id: "rab-3", name: "Borongan" }]),
     (err) => err.statusCode === 409 && /SPK-SUB-01/.test(err.message),
   );
+});
+
+test("buildPoBoronganRapPlanItems builds full-row RAP plan items with price-free components", () => {
+  const rows = buildPoBoronganRapPlanItems([
+    {
+      id: "rab-leaf-1",
+      name: "Pasang Plafon",
+      paymentUnit: "m2",
+      volume: 40,
+      rapUnitPrice: 250000,
+      rapTotalPrice: 10000000,
+      isHeaderOnly: false,
+      isByOwner: false,
+      isStip: false,
+      children: [],
+      group: { name: "Interior" },
+      components: [
+        { section: "UPAH", name: "Tukang Plafon", unit: "oh", coefficient: 0.2, unitPrice: 150000 },
+        { section: "BAHAN", name: "Gypsum", unit: "lbr", coefficient: 0.36, unitPrice: 70000 },
+      ],
+    },
+    {
+      id: "rab-header-skip",
+      name: "Header",
+      isHeaderOnly: true,
+      components: [],
+    },
+  ]);
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].uniqueId, "baris_rab-leaf-1");
+  assert.equal(rows[0].isBoronganRow, true);
+  assert.equal(rows[0].rapTotal, 10000000);
+  assert.equal(rows[0].materialCount, 1);
+  assert.equal(rows[0].upahCount, 1);
+  assert.equal(rows[0].bundledComponents[0].section, "BAHAN");
+  assert.equal("unitPrice" in rows[0].bundledComponents[0], false);
+});
+
+test("findActiveBoronganRabItemMap and findActiveNonBoronganLocksByRabItem map locks cleanly", async () => {
+  const mockDb = {
+    purchaseOrderItem: {
+      findMany: async ({ where }) => {
+        if (where.OR?.some((c) => c.isBorongan === true)) {
+          return [
+            {
+              id: "poi-bor-1",
+              rabItemId: "rab-1",
+              purchaseOrder: { id: "po-bor-1", poNumber: "POJ-001", status: "APPROVED", jasa: { nama: "CV Jaya" } },
+            },
+          ];
+        }
+        return [
+          {
+            rabItemId: null,
+            description: "Semen",
+            materialRequest: { rabItemId: "rab-2" },
+            purchaseOrder: { id: "po-mat-1", poNumber: "PO/GLD/001", kategoriPO: "MATERIAL", status: "BELUM_APPROVE" },
+          },
+        ];
+      },
+    },
+  };
+
+  const borMap = await findActiveBoronganRabItemMap(mockDb, "proj-1");
+  assert.equal(borMap.get("rab-1")?.poNumber, "POJ-001");
+
+  const nonBorLocks = await findActiveNonBoronganLocksByRabItem(mockDb, "proj-1", ["rab-2"]);
+  assert.equal(nonBorLocks.get("rab-2")?.[0]?.poNumber, "PO/GLD/001");
 });

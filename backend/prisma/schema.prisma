@@ -976,6 +976,9 @@ model SpkContract {
   notes                 String?                 @db.Text
   retentionPercent      Decimal                 @default(0) @db.Decimal(5, 2)
   retentionAmount       Decimal                 @default(0) @db.Decimal(18, 2)
+  dpMode                String?
+  dpPercent             Decimal                 @default(0) @db.Decimal(5, 2)
+  dpAmount              Decimal                 @default(0) @db.Decimal(18, 2)
   issuedAt              DateTime?
   issuedById            String?
   signedAt              DateTime?
@@ -1423,6 +1426,7 @@ model PurchaseOrder {
 
   // Sumber PO: turunan RAB atau permintaan habis pakai dari Item Tracking
   kategoriPO       KategoriPO @default(MATERIAL)
+  isBorongan       Boolean    @default(false)
   sumberPo         String? // id PO induk kalau ini PO habis pakai
   alasanHabisPakai String?    @db.Text
 
@@ -1482,6 +1486,11 @@ model PurchaseOrderItem {
   disc2Percent Float         @default(0)
   disc2Nominal Float         @default(0)
   kategoriItem KategoriItem?
+  isBorongan   Boolean       @default(false)
+  isLumpSum    Boolean       @default(false)
+  originalQty  Float?
+  originalUnit String?
+  isRejected   Boolean       @default(false)
   total        Float
 
   // ✅ KOLOM LAPANGAN PINDAH KE SINI:

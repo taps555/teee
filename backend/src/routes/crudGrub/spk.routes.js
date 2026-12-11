@@ -61,6 +61,7 @@ async function loadApprovedPoJasaScopeItems({ projectId, poJasaItemIds, excludeC
   const poItems = await prisma.purchaseOrderItem.findMany({
     where: {
       id: { in: poJasaItemIds },
+      isRejected: false,
       purchaseOrder: { projectId, kategoriPO: 'JASA', status: 'APPROVED' },
     },
     select: {
@@ -71,6 +72,10 @@ async function loadApprovedPoJasaScopeItems({ projectId, poJasaItemIds, excludeC
       qty: true,
       unitPrice: true,
       total: true,
+      isBorongan: true,
+      isLumpSum: true,
+      originalQty: true,
+      originalUnit: true,
       rabItem: {
         select: {
           id: true,
@@ -105,6 +110,7 @@ async function loadApprovedPoJasaScopeItems({ projectId, poJasaItemIds, excludeC
           id: true,
           poNumber: true,
           jasaId: true,
+          isBorongan: true,
           attn: true,
           jasa: { select: { id: true, nama: true, code: true } },
         },
@@ -152,6 +158,10 @@ async function loadApprovedPoJasaScopeItems({ projectId, poJasaItemIds, excludeC
       poNumber: item.purchaseOrder?.poNumber || null,
       jasaId: item.purchaseOrder?.jasaId || null,
       contractorName: item.purchaseOrder?.jasa?.nama || item.purchaseOrder?.attn || null,
+      isBorongan: Boolean(item.isBorongan || item.purchaseOrder?.isBorongan),
+      isLumpSum: Boolean(item.isLumpSum),
+      originalQty: item.originalQty ?? null,
+      originalUnit: item.originalUnit || null,
       name: item.description || '-',
       paymentUnit: item.unit || '-',
       volume: Number(item.qty || 0),
@@ -197,6 +207,9 @@ function serializeContract(contract) {
     partyData,
     releasedSpkNumber: contract.snapshot?.releasedSpkNumber || null,
     contractValue: Number(contract.contractValue),
+    dpMode: contract.dpMode || null,
+    dpPercent: Number(contract.dpPercent || 0),
+    dpAmount: Number(contract.dpAmount || 0),
     retentionPercent: Number(contract.retentionPercent),
     retentionAmount: Number(contract.retentionAmount),
     contractValueWords: contract.contractValueWords,
@@ -285,6 +298,8 @@ router.get('/projects/:projectId/spk-contracts/po-jasa-source', async (req, res)
       include: {
         jasa: { select: { id: true, nama: true, code: true } },
         items: {
+          where: { isRejected: false },
+          orderBy: { id: 'asc' },
           include: {
             rabItem: {
               select: {
@@ -315,6 +330,10 @@ router.get('/projects/:projectId/spk-contracts/po-jasa-source', async (req, res)
           poId: order.id,
           poNumber: order.poNumber || null,
           contractorName: order.jasa?.nama || order.attn || null,
+          isBorongan: Boolean(order.isBorongan || item.isBorongan),
+          isLumpSum: Boolean(item.isLumpSum),
+          originalQty: item.originalQty ?? null,
+          originalUnit: item.originalUnit || null,
           name: item.description || '-',
           paymentUnit: item.unit || '-',
           volume: qty,
@@ -405,7 +424,15 @@ router.post('/projects/:projectId/spk-contracts', async (req, res) => {
       throw error;
     }
     const totalContractValue = snapshot.contractValue;
-    const termData = normalizeSpkTerms(req.body.terms, totalContractValue, req.body.retentionPercent || 0, false);
+    const dpOptions =
+      type === 'SUBCON'
+        ? {
+            dpMode: req.body.dpMode,
+            dpPercent: req.body.dpPercent,
+            dpAmount: req.body.dpAmount,
+          }
+        : { dpMode: 'NOMINAL', dpPercent: 0, dpAmount: 0 };
+    const termData = normalizeSpkTerms(req.body.terms, totalContractValue, req.body.retentionPercent || 0, false, dpOptions);
     const contract = await prisma.spkContract.create({
       data: {
         projectId,
@@ -417,13 +444,25 @@ router.post('/projects/:projectId/spk-contracts', async (req, res) => {
         sourceId: sourceType === 'PO_JASA' ? `PO_JASA:${projectId}` : projectId,
         contractValue: totalContractValue,
         contractValueWords: terbilangRupiah(totalContractValue),
-        snapshot: { ...snapshot, sourceType, party: partySnapshot, parties: partySnapshot, partyData: partySnapshot },
+        snapshot: {
+          ...snapshot,
+          sourceType,
+          dpMode: termData.dpMode,
+          dpPercent: termData.dpPercent,
+          dpAmount: termData.dpAmount,
+          party: partySnapshot,
+          parties: partySnapshot,
+          partyData: partySnapshot,
+        },
         partyData: partySnapshot,
         workDurationDays: schedule?.workDurationDays ?? (req.body.workDurationDays ? Number(req.body.workDurationDays) : null),
         startDate: schedule?.startDate ?? (req.body.startDate ? parseDate(req.body.startDate) : null),
         endDate: schedule?.endDate ?? (req.body.endDate ? parseDate(req.body.endDate) : null),
         bankData: req.body.bankData || {},
         notes: req.body.notes || null,
+        dpMode: termData.dpMode,
+        dpPercent: termData.dpPercent,
+        dpAmount: termData.dpAmount,
         retentionPercent: termData.retentionPercent,
         retentionAmount: termData.retentionAmount,
         terms: { create: termData.terms.map((term) => ({ ...term, status: 'PENDING' })) },
@@ -483,6 +522,9 @@ router.patch('/spk-contracts/:id', async (req, res) => {
       secondParty: req.body.secondParty || req.body.partyData?.secondParty,
       terms: req.body.terms || [],
       retentionPercent: req.body.retentionPercent ?? existing.retentionPercent ?? 0,
+      dpMode: type === 'SUBCON' ? (req.body.dpMode ?? existing.dpMode) : 'NOMINAL',
+      dpPercent: type === 'SUBCON' ? (req.body.dpPercent ?? existing.dpPercent ?? 0) : 0,
+      dpAmount: type === 'SUBCON' ? (req.body.dpAmount ?? existing.dpAmount ?? 0) : 0,
       discountMode: req.body.discountMode,
       discountPercent: req.body.discountPercent,
       discountAmount: req.body.discountAmount,
@@ -507,6 +549,9 @@ router.patch('/spk-contracts/:id', async (req, res) => {
           endDate: schedule?.endDate ?? (req.body.endDate !== undefined ? (req.body.endDate ? parseDate(req.body.endDate) : null) : existing.endDate),
           bankData: req.body.bankData !== undefined ? (req.body.bankData || {}) : existing.bankData,
           notes: req.body.notes !== undefined ? (req.body.notes || null) : existing.notes,
+          dpMode: update.dpMode,
+          dpPercent: update.dpPercent,
+          dpAmount: update.dpAmount,
           retentionPercent: update.retentionPercent,
           retentionAmount: update.retentionAmount,
           terms: { create: update.terms.map((term) => ({ ...term, status: 'PENDING' })) },
@@ -605,7 +650,11 @@ router.post('/spk-contracts/:id/issue', async (req, res) => {
       const contract = await tx.spkContract.findUnique({ where: { id: req.params.id }, include: { terms: true } });
       if (!contract) throw new Error('SPK tidak ditemukan.');
       if (contract.status !== 'DRAFT') throw new Error('Hanya SPK DRAFT yang dapat diterbitkan.');
-      normalizeSpkTerms(contract.terms, Number(contract.contractValue), Number(contract.retentionPercent), true);
+      normalizeSpkTerms(contract.terms, Number(contract.contractValue), Number(contract.retentionPercent), true, {
+        dpMode: contract.dpMode,
+        dpPercent: Number(contract.dpPercent || 0),
+        dpAmount: Number(contract.dpAmount || 0),
+      });
 
       const issuedAt = new Date();
       const { year } = jakartaDateParts(issuedAt);
