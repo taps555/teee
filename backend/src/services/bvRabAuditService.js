@@ -40,12 +40,27 @@ function projectAuditSnapshot(value, entityType) {
   return normalizeAuditSnapshot(selected);
 }
 
+function decimalLikeValue(value) {
+  if (!value || typeof value !== "object") return null;
+  const { s, e, d } = value;
+  if (typeof s !== "number" || typeof e !== "number" || !Array.isArray(d)) return null;
+  const digits = d.join("");
+  const numeric = Number(`${s < 0 ? "-" : ""}${digits}e${e - (digits.length - 1)}`);
+  return Number.isFinite(numeric) ? numeric : `${s < 0 ? "-" : ""}${digits}e${e - (digits.length - 1)}`;
+}
+
 function normalizeAuditSnapshot(value) {
   if (value === null || value === undefined) return value;
   if (value instanceof Date) return value.toISOString();
   if (typeof value === "bigint") return value.toString();
+  if (typeof value === "function") return null;
   if (Array.isArray(value)) return value.map(normalizeAuditSnapshot);
   if (typeof value !== "object") return value;
+
+  // Nilai Decimal yang sudah kehilangan prototype (mis. hasil spread) tidak punya
+  // toJSON, jadi diserialisasi manual agar Prisma tidak menolak objeknya.
+  const decimalLike = decimalLikeValue(value);
+  if (decimalLike !== null) return decimalLike;
 
   if (typeof value.toJSON === "function") {
     return normalizeAuditSnapshot(value.toJSON());
@@ -53,7 +68,7 @@ function normalizeAuditSnapshot(value) {
 
   return Object.fromEntries(
     Object.entries(value)
-      .filter(([key]) => !TECHNICAL_FIELDS.has(key))
+      .filter(([key, child]) => !TECHNICAL_FIELDS.has(key) && typeof child !== "function")
       .map(([key, child]) => [key, normalizeAuditSnapshot(child)]),
   );
 }

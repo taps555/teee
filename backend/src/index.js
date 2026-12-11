@@ -228,6 +228,15 @@ async function ensureSchemaColumns() {
   }
 }
 
+// Jaring pengaman: satu request bermasalah (mis. gagal tulis riwayat) tidak boleh
+// mematikan seluruh server. Cukup dicatat, proses tetap jalan.
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled rejection:", reason?.message || reason);
+});
+process.on("uncaughtException", (error) => {
+  console.error("Uncaught exception:", error?.message || error);
+});
+
 ensureSchemaColumns().finally(() => {
   startActivityArchiveScheduler(prisma);
   app.listen(PORT, () => {
