@@ -6,7 +6,7 @@ const { calculateJobPrice } = require('../services/calculateService');
 const { computeNextAhspReference, resolveGroupTitle } = require('../services/hspkCodeService');
 const { verifyToken, authorizeRoles } = require('../middleware/auth');
 const { writeActivityLog } = require('../services/activityLogService');
-const { propagatePriceToActiveRab, findMasterMatch } = require('../services/priceItemPropagationService');
+const { syncMasterToJobComponents, findMasterMatch } = require('../services/priceItemPropagationService');
 
 
 const router = express.Router();
@@ -372,10 +372,14 @@ router.put('/price-items/:id', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES),
       ]);
       realignedComponents = jobRows.count + rabRows.count;
     }
-    const propagation = await propagatePriceToActiveRab(prisma, id);
+    // Master berubah: RAB TIDAK ikut otomatis (menunggu aksi "Sinkron Harga
+    // Master" di halaman RAB). Yang disamakan hanya snapshot harga HSPK.
+    const propagation = await syncMasterToJobComponents(prisma, id);
     await audit(req, 200, { message: 'PRICE_ITEM_UPDATE', data: updated, propagation, typeChanged, realignedComponents });
+    const hspkNote = propagation.touchedJobComponents
+      ? ` ${propagation.touchedJobComponents} komponen HSPK ikut disamakan.` : '';
     res.json({
-      message: `Item master diperbarui. ${propagation.touchedItems} item RAB aktif ikut ter-update${propagation.skippedLocked ? `, ${propagation.skippedLocked} komponen dilewati (project locked)` : ''}.`
+      message: `Item master diperbarui.${hspkNote} Harga RAB belum berubah — pakai "Sinkron Harga Master" di halaman RAB untuk menerapkannya.`
         + (typeChanged ? ` Tipe diubah ${existing.type} → ${data.type}; ${realignedComponents} komponen ikut disesuaikan.` : ''),
       data: { ...updated, realignedComponents },
       propagation,

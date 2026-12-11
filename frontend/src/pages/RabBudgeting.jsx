@@ -26,6 +26,7 @@ import { useRabItems } from "../hooks/useRabItems";
 import { useUndoAction } from "../hooks/useUndoAction";
 import toast from "react-hot-toast";
 import { fetchAPI } from "../services/api";
+import { rabService } from "../services/rabService";
 import { useAccess } from "../contexts/AccessContext";
 import { workCategoryService } from "../services/workCategoryService";
 import { priceItemService } from "../services/priceItemService";
@@ -242,6 +243,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const [ohDetailItem, setOhDetailItem] = useState(null);
   const [ohEditDrafts, setOhEditDrafts] = useState({});
   const [masterSyncModal, setMasterSyncModal] = useState(null);
+  // Sinkron harga master (bahan/alat/jasa) → RAB: preview dulu, baru terapkan.
+  const [syncFromMaster, setSyncFromMaster] = useState(null);
   const [ohDrafts, setOhDrafts] = useState({});
   const [saveAsJobModal, setSaveAsJobModal] = useState(null);
   const [ovhNewComponent, setOvhNewComponent] = useState({ name: "", percent: "" });
@@ -836,6 +839,35 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       setSaveAsJobModal(null);
     } catch (e) {
       setSaveAsJobModal((prev) => ({ ...prev, saving: false, error: e.message || "Gagal menyimpan satuan pekerjaan." }));
+    }
+  };
+
+  // ===== Sinkron harga master (bahan/alat/jasa) → RAB =====
+  // Langkah 1: buka preview (dry-run). Langkah 2: terapkan setelah owner setuju.
+  const openSyncFromMaster = async () => {
+    if (!projectId) return toast.error("Pilih project terlebih dahulu!");
+    if (approvalLocked) return toast.error("BV/RAB sedang dikunci oleh approval.");
+    setSyncFromMaster({ loading: true, summary: null, preview: [] });
+    try {
+      const res = await rabService.syncMasterPrices(projectId, true);
+      setSyncFromMaster({ loading: false, summary: res?.summary || null, preview: res?.preview || [], message: res?.message });
+    } catch (err) {
+      setSyncFromMaster(null);
+      toast.error(err.message || "Gagal memeriksa harga master.");
+    }
+  };
+
+  const applySyncFromMaster = async () => {
+    if (!projectId) return;
+    setSyncFromMaster((prev) => ({ ...prev, applying: true }));
+    try {
+      const res = await rabService.syncMasterPrices(projectId, false);
+      setSyncFromMaster(null);
+      toast.success(res?.message || "Harga RAB disinkronkan dari master.");
+      await refreshGroups();
+    } catch (err) {
+      setSyncFromMaster((prev) => ({ ...prev, applying: false }));
+      toast.error(err.message || "Gagal menyinkronkan harga.");
     }
   };
 
@@ -1595,6 +1627,18 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
               >
                 <History size={14} /> Riwayat &amp; Undo
               </button>
+
+              {canEditRap && (
+                <button
+                  className={[styles["rab-btn"], styles["rab-btn-small"]].join(" ")}
+                  onClick={openSyncFromMaster}
+                  disabled={!projectId || approvalLocked || loadingItems}
+                  title="Samakan harga komponen RAB dengan master bahan/alat/jasa"
+                  type="button"
+                >
+                  <RefreshCw size={14} /> Sinkron Harga Master
+                </button>
+              )}
 
               <span className="spacer" />
 
@@ -2535,6 +2579,87 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
             <div className={styles["rab-modal-actions"]} style={{ marginTop: '24px' }}>
               <button className={styles["rab-btn"]} onClick={() => setBulkPriceModal(null)}>Batal</button>
               <button className={[styles["rab-btn"], styles["rab-btn-primary"]].join(" ")} onClick={handleSaveBulkPrice}>Update Massal</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL SINKRON HARGA MASTER → RAB ================= */}
+      {syncFromMaster && (
+        <div className={styles["rab-modal-overlay"]}>
+          <div className={styles["rab-modal"]} style={{ maxWidth: '720px' }}>
+            <h3>Sinkron Harga Master → RAB</h3>
+            {syncFromMaster.loading ? (
+              <p className={styles["rab-form-hint"]}>Memeriksa harga master bahan/alat/jasa...</p>
+            ) : (
+              <>
+                <p className={styles["rab-form-hint"]}>{syncFromMaster.message}</p>
+                {syncFromMaster.summary && (
+                  <div style={{ marginTop: '12px', padding: '12px', background: '#1a1a1a', border: '1px solid #333', borderRadius: '6px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                      <span>Item diperiksa</span><strong>{syncFromMaster.summary.itemsChecked}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                      <span>Item berubah</span><strong>{syncFromMaster.summary.itemsChanged}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                      <span>Komponen berubah</span><strong>{syncFromMaster.summary.componentsChanged}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginTop: 8 }}>
+                      <span>Total RAB</span>
+                      <strong>
+                        Rp {Number(syncFromMaster.summary.before?.rabTotal || 0).toLocaleString('id-ID')}
+                        {' → '}
+                        Rp {Number(syncFromMaster.summary.after?.rabTotal || 0).toLocaleString('id-ID')}
+                      </strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                      <span>Selisih</span>
+                      <strong style={{ color: Number(syncFromMaster.summary.delta?.rabTotal || 0) < 0 ? '#ff6b6b' : '#4ade80' }}>
+                        Rp {Number(syncFromMaster.summary.delta?.rabTotal || 0).toLocaleString('id-ID')}
+                      </strong>
+                    </div>
+                  </div>
+                )}
+                {syncFromMaster.preview?.length > 0 && (
+                  <div style={{ marginTop: '12px', maxHeight: '260px', overflowY: 'auto' }}>
+                    <table style={{ width: '100%', fontSize: '12px', borderCollapse: 'collapse' }}>
+                      <thead>
+                        <tr style={{ textAlign: 'left', color: '#9ca3af' }}>
+                          <th style={{ padding: '4px 6px' }}>Item</th>
+                          <th style={{ padding: '4px 6px' }}>Komponen</th>
+                          <th style={{ padding: '4px 6px', textAlign: 'right' }}>RAB sebelum</th>
+                          <th style={{ padding: '4px 6px', textAlign: 'right' }}>RAB sesudah</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {syncFromMaster.preview.map((row) => (
+                          <tr key={row.rabItemId} style={{ borderTop: '1px solid #262626' }}>
+                            <td style={{ padding: '4px 6px' }}>{row.name}</td>
+                            <td style={{ padding: '4px 6px' }}>{row.components}</td>
+                            <td style={{ padding: '4px 6px', textAlign: 'right' }}>{Number(row.before?.rabTotalPrice || 0).toLocaleString('id-ID')}</td>
+                            <td style={{ padding: '4px 6px', textAlign: 'right' }}>{Number(row.after?.rabTotalPrice || 0).toLocaleString('id-ID')}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+            <div className={styles["rab-modal-actions"]} style={{ marginTop: '24px' }}>
+              <button className={styles["rab-btn"]} onClick={() => setSyncFromMaster(null)} disabled={syncFromMaster.applying}>
+                {syncFromMaster.summary?.itemsChanged ? 'Batal' : 'Tutup'}
+              </button>
+              {syncFromMaster.summary?.itemsChanged > 0 && (
+                <button
+                  className={[styles["rab-btn"], styles["rab-btn-primary"]].join(" ")}
+                  onClick={applySyncFromMaster}
+                  disabled={syncFromMaster.applying}
+                >
+                  {syncFromMaster.applying ? 'Menerapkan...' : 'Terapkan'}
+                </button>
+              )}
             </div>
           </div>
         </div>
