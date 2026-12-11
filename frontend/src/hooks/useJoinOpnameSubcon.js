@@ -2,6 +2,10 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import toast from "react-hot-toast";
 import { joinOpnameSubconService } from "../services/joinOpnameSubconService";
 import { toInputDate } from "../services/utils";
+import {
+  matchesJoinOpnameSearch,
+  filterBreakdownItemsBySearch,
+} from "../utils/joinOpnameSearch";
 
 function getLocalTodayInputDate() {
   const now = new Date();
@@ -39,6 +43,7 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
   const [unsavedChanges, setUnsavedChanges] = useState(new Set());
   const [savingBatch, setSavingBatch] = useState(false);
   const [scheduleFilter, setScheduleFilter] = useState("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
   const [manualEarlyByDate, setManualEarlyByDate] = useState({});
 
   const requestSeqRef = useRef(0);
@@ -200,6 +205,7 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
     setUnsavedChanges(new Set());
     setManualEarlyByDate({});
     setScheduleFilter("ALL");
+    setSearchQuery("");
     onProjectChange?.(nextProjectId || null);
     return true;
   };
@@ -337,19 +343,23 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
 
     setBusyItems((prev) => ({ ...prev, [item.itemKey]: true }));
     try {
-      await toast.promise(
-        joinOpnameSubconService.deleteProgressPhoto(
-          item.spkContractId,
-          item.poJasaItemId,
-          selectedDate,
-          photoUrl,
-        ),
-        {
-          loading: "Menghapus foto...",
-          success: "Foto berhasil dihapus.",
-          error: (err) => err.message || "Gagal menghapus foto.",
-        },
-      );
+      const deleteReq = item.isNonSubcon
+        ? joinOpnameSubconService.deleteNonSubconProgressPhoto(
+            item.rabItemId,
+            selectedDate,
+            photoUrl,
+          )
+        : joinOpnameSubconService.deleteProgressPhoto(
+            item.spkContractId,
+            item.poJasaItemId,
+            selectedDate,
+            photoUrl,
+          );
+      await toast.promise(deleteReq, {
+        loading: "Menghapus foto...",
+        success: "Foto berhasil dihapus.",
+        error: (err) => err.message || "Gagal menghapus foto.",
+      });
 
       setProgressInputs((prev) => {
         const current = prev[item.itemKey];
@@ -404,21 +414,26 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
     }
 
     setBusyItems((prev) => ({ ...prev, [item.itemKey]: true }));
-    toast
-      .promise(
-        joinOpnameSubconService.updateProgress(
+    const saveReq = item.isNonSubcon
+      ? joinOpnameSubconService.updateNonSubconProgress(
+          item.rabItemId,
+          selectedDate,
+          progress,
+          inputData?.files,
+        )
+      : joinOpnameSubconService.updateProgress(
           item.spkContractId,
           item.poJasaItemId,
           selectedDate,
           progress,
           inputData?.files,
-        ),
-        {
-          loading: "Menyimpan progress...",
-          success: `Progress "${item.name}" berhasil disimpan.`,
-          error: (err) => err.message || "Gagal menyimpan progress.",
-        },
-      )
+        );
+    toast
+      .promise(saveReq, {
+        loading: "Menyimpan progress...",
+        success: `Progress "${item.name}" berhasil disimpan.`,
+        error: (err) => err.message || "Gagal menyimpan progress.",
+      })
       .then(() => {
         setUnsavedChanges((prev) => {
           const next = new Set(prev);
@@ -457,6 +472,14 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
     const promises = itemsToSave.map((item) => {
       const inputData = progressInputs[item.itemKey];
       const progress = Number(inputData?.percent || 0);
+      if (item.isNonSubcon) {
+        return joinOpnameSubconService.updateNonSubconProgress(
+          item.rabItemId,
+          selectedDate,
+          progress,
+          inputData?.files,
+        );
+      }
       return joinOpnameSubconService.updateProgress(
         item.spkContractId,
         item.poJasaItemId,
@@ -490,6 +513,8 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
 
   const items = useMemo(() => data?.items || [], [data]);
   const days = useMemo(() => data?.days || [], [data]);
+  const dailySummary = useMemo(() => data?.dailySummary || [], [data]);
+  const isNonSubconView = Boolean(data?.isNonSubconView);
   const categories = useMemo(() => data?.categories || [], [data]);
   const subcategories = useMemo(() => data?.subcategories || [], [data]);
   const subCategoryCounts = useMemo(() => data?.subCategoryCounts || {}, [data]);
@@ -537,6 +562,7 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
       }
 
       if (!shouldInclude) return;
+      if (!matchesJoinOpnameSearch(item, searchQuery)) return;
 
       counts.ALL += 1;
       if (rowTimingMode === "EARLY") counts.EARLY += 1;
@@ -573,7 +599,12 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
       scheduleFilterCounts: counts,
       earlyCandidates: candidates,
     };
-  }, [items, selectedDate, manualEarlySet, scheduleFilter]);
+  }, [items, selectedDate, manualEarlySet, scheduleFilter, searchQuery]);
+
+  const filteredBreakdownItems = useMemo(
+    () => filterBreakdownItemsBySearch(items, searchQuery),
+    [items, searchQuery],
+  );
 
   const selectedDay = useMemo(
     () => days.find((day) => toInputDate(day.date) === selectedDate),
@@ -676,9 +707,12 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
     handleSaveAllProgress,
     items,
     days,
+    dailySummary,
+    isNonSubconView,
     totalDays,
     startDate,
     groupedItems,
+    filteredBreakdownItems,
     selectedDay,
     summary,
     unsavedChanges,
@@ -686,6 +720,8 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
     scheduleFilter,
     setScheduleFilter,
     scheduleFilterCounts,
+    searchQuery,
+    setSearchQuery,
     earlyCandidates,
     handleAddManualEarlyItems,
     handleRemoveManualEarlyItem,

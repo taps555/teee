@@ -1,4 +1,4 @@
-/** PUT /rab-items/:id/progress — input/update progress harian lapangan */
+/** PUT /rab-items/:id/progress — dikunci (input progress dipindahkan ke Join Opname Subcon) */
 "use strict";
 const express = require("express");
 const prisma = require("../../lib/prisma");
@@ -10,252 +10,23 @@ const {
   computeItemScheduleTiming,
   statusForProgress,
 } = require("../../services/scheduleStatusHelper");
+const {
+  loadEffectiveProgressContext,
+  resolveEffectiveDailyProgress,
+  buildDailySummary,
+} = require("../../services/effectiveProgressService");
 const router = express.Router();
 
-const multer = require("multer");
-const path = require("path");
-const fs = require("fs");
+const READ_ONLY_CLIENT_MESSAGE =
+  "Join Opname Client bersifat read-only. Input progress dan upload foto hanya dapat dilakukan melalui halaman Join Opname Subcon.";
 
-const PROGRESS_UPLOAD_PREFIX = "/uploads/progress/";
-const PROGRESS_UPLOAD_DIR = path.resolve(process.cwd(), "public/uploads/progress");
-
-function resolveSafeProgressPhotoPath(photoUrl) {
-  if (typeof photoUrl !== "string") return null;
-  const trimmed = photoUrl.trim();
-  if (!trimmed.startsWith(PROGRESS_UPLOAD_PREFIX)) return null;
-  const relativeName = trimmed.slice(PROGRESS_UPLOAD_PREFIX.length);
-  if (
-    !relativeName ||
-    relativeName.includes("/") ||
-    relativeName.includes("\\") ||
-    relativeName.includes("..")
-  ) {
-    return null;
-  }
-  const resolved = path.resolve(PROGRESS_UPLOAD_DIR, relativeName);
-  const dirWithSep = PROGRESS_UPLOAD_DIR.endsWith(path.sep)
-    ? PROGRESS_UPLOAD_DIR
-    : PROGRESS_UPLOAD_DIR + path.sep;
-  if (!resolved.startsWith(dirWithSep)) return null;
-  return resolved;
-}
-
-// ==========================================
-// 2. TAMBAHKAN KONFIGURASI STORAGE DI SINI
-// ==========================================
-const storage = multer.diskStorage({
-  destination: function (req, file, cb) {
-    if (!fs.existsSync(PROGRESS_UPLOAD_DIR)) {
-      fs.mkdirSync(PROGRESS_UPLOAD_DIR, { recursive: true });
-    }
-    cb(null, PROGRESS_UPLOAD_DIR);
-  },
-  filename: function (req, file, cb) {
-    const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
-    cb(null, "progress-" + uniqueSuffix + path.extname(file.originalname));
-  },
+router.put("/rab-items/:id/progress", async (req, res) => {
+  return res.status(403).json({ error: READ_ONLY_CLIENT_MESSAGE });
 });
-const upload = multer({ storage: storage });
 
-// ==========================================
-// 3. UBAH BARIS ROUTER.PUT ANDA MENJADI SEPERTI INI
-// (Sisipkan upload.single("foto") di tengahnya)
-// ==========================================
-
-router.put(
-  "/rab-items/:id/progress",
-  upload.array("foto", 50),
-  async (req, res) => {
-    try {
-      const { id } = req.params;
-      const { date, progressPercent } = req.body;
-
-      if (!date || progressPercent == null) {
-        return res
-          .status(400)
-          .json({ error: "Field date dan progressPercent wajib diisi." });
-      }
-
-      let finalProgress = Number(progressPercent);
-      if (finalProgress > 100) finalProgress = 100;
-
-
-      const rabItem = await prisma.rabItem.findUnique({
-        where: { id },
-        include: { timeSchedule: true },
-      });
-      if (!rabItem) {
-        return res.status(404).json({ error: "Item RAB tidak ditemukan." });
-      }
-
-      // Foto baru yang barusan diupload
-      const newPhotoUrls =
-        req.files && req.files.length > 0
-          ? req.files.map((file) => `/uploads/progress/${file.filename}`)
-          : [];
-
-      const normalizedDate = new Date(date);
-      if (Number.isNaN(normalizedDate.getTime())) {
-        return res.status(400).json({ error: "Format tanggal tidak valid." });
-      }
-      normalizedDate.setUTCHours(0, 0, 0, 0);
-      const targetKey = toUtcDateKey(normalizedDate);
-
-      // Ambil semua progress existing untuk item ini
-      const allExisting = await prisma.dailyProgress.findMany({
-        where: { rabItemId: id },
-      });
-
-      let existingSumExcludingToday = 0;
-      let existingProgressForToday = null;
-
-      for (const p of allExisting) {
-        if (p.date.getTime() === normalizedDate.getTime()) {
-          existingProgressForToday = p;
-        } else {
-          existingSumExcludingToday += Number(p.progressPercent);
-        }
-      }
-
-      const tsEndKey = toUtcDateKey(rabItem.timeSchedule?.endDate);
-      if (tsEndKey && targetKey > tsEndKey && !existingProgressForToday) {
-        const sumThroughEnd = allExisting.reduce((sum, p) => {
-          const pKey = toUtcDateKey(p.date);
-          return pKey && pKey <= tsEndKey ? sum + Number(p.progressPercent) : sum;
-        }, 0);
-        if (sumThroughEnd >= 100) {
-          return res.status(400).json({
-            error:
-              "Item sudah mencapai 100% hingga akhir jadwal Time Schedule sehingga tidak dapat diisi sebagai keterlambatan.",
-          });
-        }
-      }
-
-      if (existingSumExcludingToday + finalProgress > 100) {
-        return res.status(400).json({ error: `Total akumulasi progress tidak boleh melebihi 100%. (Progress sebelum hari ini: ${existingSumExcludingToday}%)` });
-      }
-      
-      if (existingSumExcludingToday + finalProgress < 0) {
-        return res.status(400).json({ error: `Total akumulasi progress tidak boleh kurang dari 0%. (Progress sebelum hari ini: ${existingSumExcludingToday}%)` });
-      }
-
-      const existingProgress = existingProgressForToday;
-
-      // Gabung foto lama + foto baru
-      const mergedPhotoUrls = [
-        ...(existingProgress?.photoUrls || []),
-        ...newPhotoUrls,
-      ];
-
-      const updateData = { progressPercent: finalProgress };
-      if (mergedPhotoUrls.length > 0) {
-        updateData.photoUrls = mergedPhotoUrls;
-      }
-
-      const createData = {
-        rabItemId: id,
-        date: normalizedDate,
-        progressPercent: finalProgress,
-      };
-      if (mergedPhotoUrls.length > 0) {
-        createData.photoUrls = mergedPhotoUrls;
-      }
-
-      const progress = await prisma.dailyProgress.upsert({
-        where: {
-          rabItemId_date: { rabItemId: id, date: normalizedDate },
-        },
-        update: updateData,
-        create: createData,
-      });
-
-      res.status(200).json({
-        message: "Progres dan foto-foto berhasil disimpan!",
-        data: progress,
-      });
-    } catch (error) {
-      console.error("Error Set Daily Progress:", error);
-      res
-        .status(500)
-        .json({ error: error.message || "Terjadi kesalahan pada server." });
-    }
-  },
-);
-
-/** DELETE /rab-items/:id/progress/photo — hapus satu foto progress harian */
+/** DELETE /rab-items/:id/progress/photo — dikunci (read-only) */
 router.delete("/rab-items/:id/progress/photo", async (req, res) => {
-  try {
-    const { id } = req.params;
-    const rawDate = req.body?.date ?? req.query?.date;
-    const rawPhotoUrl = req.body?.photoUrl ?? req.query?.photoUrl;
-
-    if (!rawDate || !rawPhotoUrl) {
-      return res
-        .status(400)
-        .json({ error: "Field date dan photoUrl wajib diisi." });
-    }
-
-    const normalizedDate = new Date(rawDate);
-    if (Number.isNaN(normalizedDate.getTime())) {
-      return res.status(400).json({ error: "Format tanggal tidak valid." });
-    }
-    normalizedDate.setUTCHours(0, 0, 0, 0);
-
-    const photoUrl = String(rawPhotoUrl).trim();
-    const safeFilePath = resolveSafeProgressPhotoPath(photoUrl);
-    if (!safeFilePath) {
-      return res.status(400).json({ error: "URL foto tidak valid." });
-    }
-
-    const existingProgress = await prisma.dailyProgress.findUnique({
-      where: {
-        rabItemId_date: { rabItemId: id, date: normalizedDate },
-      },
-    });
-
-    if (!existingProgress) {
-      return res.status(404).json({
-        error: "Data progress pada tanggal tersebut tidak ditemukan.",
-      });
-    }
-
-    const currentPhotos = Array.isArray(existingProgress.photoUrls)
-      ? existingProgress.photoUrls
-      : [];
-
-    if (!currentPhotos.includes(photoUrl)) {
-      return res.status(404).json({
-        error: "Foto tidak ditemukan pada progress tanggal tersebut.",
-      });
-    }
-
-    const updatedPhotoUrls = currentPhotos.filter((u) => u !== photoUrl);
-
-    const updated = await prisma.dailyProgress.update({
-      where: { id: existingProgress.id },
-      data: { photoUrls: updatedPhotoUrls },
-    });
-
-    fs.unlink(safeFilePath, (err) => {
-      if (err && err.code !== "ENOENT") {
-        console.error(
-          "Gagal menghapus file foto progress:",
-          safeFilePath,
-          err.message,
-        );
-      }
-    });
-
-    return res.status(200).json({
-      message: "Foto berhasil dihapus.",
-      data: updated,
-    });
-  } catch (error) {
-    console.error("Error Delete Progress Photo:", error);
-    return res
-      .status(500)
-      .json({ error: error.message || "Terjadi kesalahan pada server." });
-  }
+  return res.status(403).json({ error: READ_ONLY_CLIENT_MESSAGE });
 });
 
 /** GET /projects/:projectId/join-opname — breakdown progress harian per item */
@@ -379,6 +150,19 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
       ...ungroupedItems.map((it) => ({ ...it, groupName: "Tanpa Group" })),
     );
 
+    const effectiveCtx = await loadEffectiveProgressContext(prisma, [projectId]);
+    for (const it of allRabItems) {
+      const eff = resolveEffectiveDailyProgress(
+        effectiveCtx,
+        projectId,
+        it.id,
+        it.dailyProgress,
+      );
+      it.dailyProgress = eff.entries;
+      it.progressSource = eff.source;
+      it.isSubconMapped = eff.isSubconMapped;
+    }
+
     let rabItems = allRabItems;
     if (workSubCategoryId) {
       // Pilihan B: Ambil item anak yang cocok DITAMBAH item parent-nya
@@ -411,7 +195,7 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
 
     const totalContract = rabItems.reduce((sum, it) => {
       if (isParentWithChildren(it)) return sum;
-      return sum + Number(it.rabTotalPrice ?? 0);
+      return sum + Number(it.rapTotalPrice ?? 0);
     }, 0);
 
     const todayKey = getJakartaTodayKey();
@@ -512,15 +296,15 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
         referenceDateKey: todayKey,
       });
       
-      const actualRabTotal = hasChildren ? null : Number(it.rabTotalPrice ?? 0);
+      const actualRapTotal = hasChildren ? null : Number(it.rapTotalPrice ?? 0);
       const weight = hasChildren
         ? null
-        : (totalContract > 0 ? (actualRabTotal / totalContract) * 100 : 0);
+        : (totalContract > 0 ? (actualRapTotal / totalContract) * 100 : 0);
 
       return {
         it,
         hasChildren,
-        actualRabTotal,
+        actualRapTotal,
         weight,
         progressByDate,
         progressEntries,
@@ -530,14 +314,16 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
     });
 
     const items = itemsData.map((data) => {
-      const { it, hasChildren, actualRabTotal, weight, progressByDate, progressEntries, timing } = data;
+      const { it, hasChildren, actualRapTotal, weight, progressByDate, progressEntries, timing } = data;
 
       const rekapProgress = hasChildren ? null : timing.rekapProgress;
       const tsStartKey = timing.tsStartKey;
       const tsEndKey = timing.tsEndKey;
       const hasSchedule = timing.hasSchedule;
 
-      const dailyBreakdown = days.map((day) => {
+      const dailyBreakdown = [];
+      let runningItemProgress = 0;
+      for (const day of days) {
         const key = toUtcDateKey(day.date);
 
         const pData = hasChildren ? null : progressByDate.get(key);
@@ -545,6 +331,13 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
         const progress = pData ? pData.percent : 0;
         const photoUrls = pData ? pData.photoUrls : [];
         const hasActualWork = !!(pData && (pData.percent > 0 || (pData.photoUrls || []).length > 0));
+
+        if (!hasChildren) {
+          runningItemProgress += progress;
+        }
+        const clampedCum = hasChildren
+          ? null
+          : Math.min(100, Math.max(0, runningItemProgress));
 
         const inSchedule = hasSchedule
           ? key >= tsStartKey && key <= tsEndKey
@@ -559,18 +352,20 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
           }
         }
 
-        return {
+        dailyBreakdown.push({
           dayNumber: day.dayNumber,
           date: day.date,
           progress,
           photoUrls,
           bobot: hasChildren ? null : weight * (progress / 100),
           volume: hasChildren ? null : (progress / 100) * Number(it.volume),
+          cumulativeProgress: hasChildren ? null : Math.round(clampedCum * 100) / 100,
+          cumulativeBobot: hasChildren ? null : weight * (clampedCum / 100),
           inSchedule,
           hasProgress: !!pData,
           timingTag,
-        };
-      });
+        });
+      }
 
       const isChild = !!(it.bvItem?.parentBvItemId || it.parentId);
       const parentRabItemId =
@@ -585,8 +380,8 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
         name: it.name,
         paymentUnit: hasChildren ? null : it.paymentUnit,
         volume: hasChildren ? null : it.volume,
-        rabTotalPrice: actualRabTotal,
-        satuanHarga: hasChildren ? null : it.rabUnitPrice,
+        rapTotalPrice: actualRapTotal,
+        satuanHarga: hasChildren ? null : it.rapUnitPrice,
         weight,
         groupId: it.groupId,
         groupName: it.groupName,
@@ -618,17 +413,23 @@ router.get("/projects/:projectId/join-opname", async (req, res) => {
         } : null,
         dailyBreakdown,
         rekapProgress,
+        progressSource: hasChildren ? null : it.progressSource || "NON_SUBCON",
+        isSubconMapped: hasChildren ? false : Boolean(it.isSubconMapped),
         status: hasChildren ? null : statusFor(rekapProgress, timing),
         isByOwner: it.isByOwner,
         isStip: it.isStip,
       };
     });
 
+    const dailySummary = buildDailySummary(days, items);
+
     res.json({
       projectId,
       startDate: project.startDate,
+      readOnly: true,
       totalDays,
       days,
+      dailySummary,
       items,
     });
   } catch (error) {

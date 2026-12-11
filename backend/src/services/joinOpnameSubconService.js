@@ -9,10 +9,12 @@ const {
   computeItemScheduleTiming,
   statusForProgress,
 } = require("./scheduleStatusHelper");
+const { buildDailySummary } = require("./effectiveProgressService");
 
 const UNLOCKED_SPK_STATUSES = ["DITANDATANGANI", "SELESAI"];
 const LOCKED_CATEGORY_MESSAGE = "SPK Subcon kategori ini belum di tandatangani";
 const UNCATEGORIZED_ID = "__UNCATEGORIZED__";
+const NON_SUBCON_CATEGORY_ID = "__NON_SUBCON__";
 
 const SUBCON_UPLOAD_PREFIX = "/uploads/progress-subcon/";
 const SUBCON_UPLOAD_DIR = path.resolve(
@@ -20,11 +22,17 @@ const SUBCON_UPLOAD_DIR = path.resolve(
   "public/uploads/progress-subcon",
 );
 
-function resolveSafeSubconPhotoPath(photoUrl) {
+const PROGRESS_UPLOAD_PREFIX = "/uploads/progress/";
+const PROGRESS_UPLOAD_DIR = path.resolve(
+  process.cwd(),
+  "public/uploads/progress",
+);
+
+function resolveSafeUploadPath(photoUrl, prefix, baseDir) {
   if (typeof photoUrl !== "string") return null;
   const trimmed = photoUrl.trim();
-  if (!trimmed.startsWith(SUBCON_UPLOAD_PREFIX)) return null;
-  const relativeName = trimmed.slice(SUBCON_UPLOAD_PREFIX.length);
+  if (!trimmed.startsWith(prefix)) return null;
+  const relativeName = trimmed.slice(prefix.length);
   if (
     !relativeName ||
     relativeName.includes("/") ||
@@ -33,28 +41,48 @@ function resolveSafeSubconPhotoPath(photoUrl) {
   ) {
     return null;
   }
-  const resolved = path.resolve(SUBCON_UPLOAD_DIR, relativeName);
-  const dirWithSep = SUBCON_UPLOAD_DIR.endsWith(path.sep)
-    ? SUBCON_UPLOAD_DIR
-    : SUBCON_UPLOAD_DIR + path.sep;
+  const resolved = path.resolve(baseDir, relativeName);
+  const dirWithSep = baseDir.endsWith(path.sep)
+    ? baseDir
+    : baseDir + path.sep;
   if (!resolved.startsWith(dirWithSep)) return null;
   return resolved;
 }
 
-function unlinkSubconPhotoFiles(photoUrls = []) {
+function resolveSafeSubconPhotoPath(photoUrl) {
+  return resolveSafeUploadPath(photoUrl, SUBCON_UPLOAD_PREFIX, SUBCON_UPLOAD_DIR);
+}
+
+function resolveSafeProgressPhotoPath(photoUrl) {
+  return resolveSafeUploadPath(photoUrl, PROGRESS_UPLOAD_PREFIX, PROGRESS_UPLOAD_DIR);
+}
+
+function unlinkUploadFiles(photoUrls = [], resolver, logLabel) {
   for (const url of photoUrls || []) {
-    const safeFilePath = resolveSafeSubconPhotoPath(url);
+    const safeFilePath = resolver(url);
     if (!safeFilePath) continue;
     fs.unlink(safeFilePath, (err) => {
       if (err && err.code !== "ENOENT") {
-        console.error(
-          "Gagal menghapus file foto progress subcon:",
-          safeFilePath,
-          err.message,
-        );
+        console.error(logLabel, safeFilePath, err.message);
       }
     });
   }
+}
+
+function unlinkSubconPhotoFiles(photoUrls = []) {
+  unlinkUploadFiles(
+    photoUrls,
+    resolveSafeSubconPhotoPath,
+    "Gagal menghapus file foto progress subcon:",
+  );
+}
+
+function unlinkProgressPhotoFiles(photoUrls = []) {
+  unlinkUploadFiles(
+    photoUrls,
+    resolveSafeProgressPhotoPath,
+    "Gagal menghapus file foto progress non-subcon:",
+  );
 }
 
 function extractSubconPartyName(contract = {}, poItem = null, scope = {}) {
@@ -181,12 +209,10 @@ async function loadSubconProjectContext(prisma, projectId) {
   }
 
   const rabItemMap = new Map();
-  if (candidateRabItemIds.size > 0 && prisma.rabItem?.findMany) {
+  let allProjectRabItems = [];
+  if (prisma.rabItem?.findMany) {
     const rabItems = await prisma.rabItem.findMany({
-      where: {
-        projectId,
-        id: { in: Array.from(candidateRabItemIds) },
-      },
+      where: { projectId },
       include: {
         group: { include: { parent: true } },
         parent: {
@@ -208,9 +234,14 @@ async function loadSubconProjectContext(prisma, projectId) {
         workCategory: true,
         workSubCategory: true,
         timeSchedule: true,
+        dailyProgress: {
+          orderBy: { date: "asc" },
+        },
       },
+      orderBy: { order: "asc" },
     });
-    for (const rab of rabItems) {
+    allProjectRabItems = rabItems || [];
+    for (const rab of allProjectRabItems) {
       rabItemMap.set(rab.id, rab);
     }
   }
@@ -335,6 +366,7 @@ async function loadSubconProjectContext(prisma, projectId) {
 
       rawItems.push({
         itemKey,
+        isNonSubcon: false,
         spkContractId: contract.id,
         spkNumber: contract.spkNumber || "-",
         spkStatus: contract.status,
@@ -353,6 +385,7 @@ async function loadSubconProjectContext(prisma, projectId) {
         workCategoryId,
         workCategoryCode,
         workCategoryName,
+        originalWorkCategoryCode: resolvedCategory?.code || null,
         workSubCategoryId,
         workSubCategoryCode,
         workSubCategoryName,
@@ -390,6 +423,93 @@ async function loadSubconProjectContext(prisma, projectId) {
       a.scopeIndex - b.scopeIndex,
   );
 
+  // Bangun daftar item Non-Subcon (leaf RabItem yang belum terikat di SPK Subcon aktif).
+  const subconRabItemIds = new Set(
+    rawItems.map((it) => it.rabItemId).filter(Boolean),
+  );
+  const parentBvItemIds = new Set(
+    allProjectRabItems.map((it) => it.bvItem?.parentBvItemId).filter(Boolean),
+  );
+  const parentRabItemIds = new Set(
+    allProjectRabItems.map((it) => it.parentId).filter(Boolean),
+  );
+
+  const nonSubconItems = [];
+  allProjectRabItems.forEach((rab, idx) => {
+    const isParentWithChildren =
+      parentBvItemIds.has(rab.bvItem?.id) || parentRabItemIds.has(rab.id);
+    if (rab.isHeaderOnly || isParentWithChildren || subconRabItemIds.has(rab.id)) {
+      return;
+    }
+
+    const groupMeta = resolveGroupMeta(rab);
+    const origCategory =
+      rab.workCategory ||
+      rab.bvItem?.workCategory ||
+      rab.parent?.workCategory ||
+      rab.parent?.bvItem?.workCategory ||
+      null;
+    const origSubCategory = rab.workSubCategory || rab.bvItem?.workSubCategory || null;
+    const volume = Number(rab.volume || 0);
+    const satuanHarga = Number(rab.rapUnitPrice ?? rab.rabUnitPrice ?? 0);
+    const dealTotalPrice = Number(rab.rapTotalPrice ?? rab.rabTotalPrice ?? 0);
+
+    nonSubconItems.push({
+      itemKey: `non-subcon::${rab.id}`,
+      isNonSubcon: true,
+      spkContractId: null,
+      spkNumber: null,
+      spkStatus: null,
+      spkSignedAt: null,
+      spkContractValue: 0,
+      poId: null,
+      poNumber: null,
+      poJasaItemId: null,
+      rabItemId: rab.id,
+      contractorName: "Non-Subcon / Internal",
+      name: rab.name || "-",
+      paymentUnit: rab.paymentUnit || "-",
+      volume,
+      satuanHarga,
+      dealTotalPrice,
+      workCategoryId: NON_SUBCON_CATEGORY_ID,
+      workCategoryCode: "NON-SUBCON",
+      workCategoryName: "Non-Subcon / Internal",
+      originalWorkCategoryCode: origCategory?.code || rab.discipline || null,
+      workSubCategoryId: origSubCategory?.id || rab.workSubCategoryId || null,
+      workSubCategoryCode: origSubCategory?.code || null,
+      workSubCategoryName: origSubCategory?.name || null,
+      workSubCategory: origSubCategory
+        ? {
+            id: origSubCategory.id,
+            code: origSubCategory.code,
+            name: origSubCategory.name,
+          }
+        : null,
+      groupId: groupMeta.groupId,
+      groupName: groupMeta.groupName,
+      groupTopOrder: groupMeta.topOrder,
+      groupSubOrder: groupMeta.subOrder,
+      rabOrder: Number(rab.order ?? idx),
+      contractIndex: Number.MAX_SAFE_INTEGER,
+      scopeIndex: idx,
+      isChild: Boolean(rab.parentId || rab.bvItem?.parentBvItemId),
+      hasChildren: false,
+      isByOwner: Boolean(rab.isByOwner),
+      isStip: Boolean(rab.isStip),
+      timeSchedule: rab.timeSchedule || null,
+      dailyProgress: Array.isArray(rab.dailyProgress) ? rab.dailyProgress : [],
+    });
+  });
+
+  nonSubconItems.sort(
+    (a, b) =>
+      a.groupTopOrder - b.groupTopOrder ||
+      a.groupSubOrder - b.groupSubOrder ||
+      a.rabOrder - b.rabOrder ||
+      a.scopeIndex - b.scopeIndex,
+  );
+
   // Susun daftar kategori (aktif di project + kategori ekstra dari SPK yang ada jika belum terdaftar).
   const categoriesMap = new Map();
   for (const cat of activeProjectCategories) {
@@ -398,6 +518,7 @@ async function loadSubconProjectContext(prisma, projectId) {
       code: cat.code,
       name: cat.name,
       subCategories: cat.subCategories || [],
+      isNonSubcon: false,
       unlocked: false,
       spkCount: 0,
       itemCount: 0,
@@ -412,6 +533,7 @@ async function loadSubconProjectContext(prisma, projectId) {
         code: item.workCategoryCode,
         name: item.workCategoryName,
         subCategories: [],
+        isNonSubcon: false,
         unlocked: false,
         spkCount: 0,
         itemCount: 0,
@@ -433,11 +555,27 @@ async function loadSubconProjectContext(prisma, projectId) {
     bucket.spkCount = bucket.spksMap.size;
   }
 
+  if (nonSubconItems.length > 0) {
+    categoriesMap.set(NON_SUBCON_CATEGORY_ID, {
+      workCategoryId: NON_SUBCON_CATEGORY_ID,
+      code: "NON-SUBCON",
+      name: "Non-Subcon / Internal",
+      subCategories: [],
+      isNonSubcon: true,
+      unlocked: true,
+      spkCount: 0,
+      itemCount: nonSubconItems.length,
+      spksMap: new Map(),
+    });
+    rawItems.push(...nonSubconItems);
+  }
+
   const categories = Array.from(categoriesMap.values()).map((bucket) => ({
     workCategoryId: bucket.workCategoryId,
     code: bucket.code,
     name: bucket.name,
     subCategories: bucket.subCategories,
+    isNonSubcon: Boolean(bucket.isNonSubcon),
     unlocked: bucket.unlocked,
     spkCount: bucket.spkCount,
     itemCount: bucket.itemCount,
@@ -474,9 +612,13 @@ function buildJoinOpnameSubconPayload(
           c.workCategoryId === discipline,
       ) || null;
   } else {
-    selectedCategory = categories.find((c) => c.unlocked) || null;
+    selectedCategory =
+      categories.find((c) => !c.isNonSubcon && c.unlocked) ||
+      categories.find((c) => c.unlocked) ||
+      null;
   }
 
+  const isNonSubconView = Boolean(selectedCategory?.isNonSubcon);
   const sanitizedCategories = categories.map(
     ({ subCategories: _subs, ...rest }) => rest,
   );
@@ -488,6 +630,7 @@ function buildJoinOpnameSubconPayload(
       startDate: project.startDate,
       locked: true,
       lockMessage: LOCKED_CATEGORY_MESSAGE,
+      isNonSubconView,
       activeWorkCategoryId: selectedCategory?.workCategoryId || null,
       activeWorkCategoryCode: selectedCategory?.code || null,
       activeWorkCategoryName: selectedCategory?.name || null,
@@ -498,6 +641,7 @@ function buildJoinOpnameSubconPayload(
       totalContract: 0,
       totalDays: 0,
       days: [],
+      dailySummary: [],
       items: [],
     };
   }
@@ -603,7 +747,7 @@ function buildJoinOpnameSubconPayload(
 
   const unlockedSpkMap = new Map();
   const items = visibleItems.map((it) => {
-    if (!unlockedSpkMap.has(it.spkContractId)) {
+    if (!it.isNonSubcon && it.spkContractId && !unlockedSpkMap.has(it.spkContractId)) {
       unlockedSpkMap.set(it.spkContractId, {
         id: it.spkContractId,
         spkNumber: it.spkNumber,
@@ -638,7 +782,9 @@ function buildJoinOpnameSubconPayload(
     const tsEndKey = timing.tsEndKey;
     const hasSchedule = timing.hasSchedule;
 
-    const dailyBreakdown = days.map((day) => {
+    const dailyBreakdown = [];
+    let runningItemProgress = 0;
+    for (const day of days) {
       const key = toUtcDateKey(day.date);
       const pData = progressByDate.get(key);
       const progress = pData ? pData.percent : 0;
@@ -646,6 +792,9 @@ function buildJoinOpnameSubconPayload(
       const hasActualWork = Boolean(
         pData && (pData.percent > 0 || (pData.photoUrls || []).length > 0),
       );
+      runningItemProgress += progress;
+      const clampedCum = Math.min(100, Math.max(0, runningItemProgress));
+
       const inSchedule = hasSchedule
         ? key >= tsStartKey && key <= tsEndKey
         : true;
@@ -662,21 +811,24 @@ function buildJoinOpnameSubconPayload(
         }
       }
 
-      return {
+      dailyBreakdown.push({
         dayNumber: day.dayNumber,
         date: day.date,
         progress,
         photoUrls,
         bobot: weight * (progress / 100),
         volume: (progress / 100) * Number(it.volume || 0),
+        cumulativeProgress: Math.round(clampedCum * 100) / 100,
+        cumulativeBobot: weight * (clampedCum / 100),
         inSchedule,
         hasProgress: Boolean(pData),
         timingTag,
-      };
-    });
+      });
+    }
 
     return {
       itemKey: it.itemKey,
+      isNonSubcon: Boolean(it.isNonSubcon),
       spkContractId: it.spkContractId,
       spkNumber: it.spkNumber,
       contractorName: it.contractorName,
@@ -709,6 +861,7 @@ function buildJoinOpnameSubconPayload(
       workCategoryId: it.workCategoryId,
       workCategoryCode: it.workCategoryCode,
       workCategoryName: it.workCategoryName,
+      originalWorkCategoryCode: it.originalWorkCategoryCode || null,
       workSubCategoryId: it.workSubCategoryId,
       workSubCategoryCode: it.workSubCategoryCode,
       workSubCategoryName: it.workSubCategoryName,
@@ -721,12 +874,15 @@ function buildJoinOpnameSubconPayload(
     };
   });
 
+  const dailySummary = buildDailySummary(days, items);
+
   return {
     projectId: project.id,
     projectName: project.name,
     startDate: project.startDate,
     locked: false,
     lockMessage: null,
+    isNonSubconView,
     activeWorkCategoryId: selectedCategory.workCategoryId,
     activeWorkCategoryCode: selectedCategory.code,
     activeWorkCategoryName: selectedCategory.name,
@@ -737,6 +893,7 @@ function buildJoinOpnameSubconPayload(
     totalContract,
     totalDays,
     days,
+    dailySummary,
     items,
   };
 }
@@ -744,10 +901,15 @@ function buildJoinOpnameSubconPayload(
 module.exports = {
   UNLOCKED_SPK_STATUSES,
   LOCKED_CATEGORY_MESSAGE,
+  NON_SUBCON_CATEGORY_ID,
   SUBCON_UPLOAD_PREFIX,
   SUBCON_UPLOAD_DIR,
+  PROGRESS_UPLOAD_PREFIX,
+  PROGRESS_UPLOAD_DIR,
   resolveSafeSubconPhotoPath,
+  resolveSafeProgressPhotoPath,
   unlinkSubconPhotoFiles,
+  unlinkProgressPhotoFiles,
   loadSubconProjectContext,
   buildJoinOpnameSubconPayload,
 };

@@ -11,7 +11,7 @@ const bcrypt = require('bcrypt');
 const prisma = require('../../lib/prisma');
 const { verifyToken } = require('../../middleware/auth');
 const { normalizeProfileUpdate, validatePasswordChange, publicUser, groupUsersByRole } = require('../../services/securityService');
-const { sanitizeActivityData } = require('../../services/activityLogService');
+const { sanitizeActivityData, resolveActor } = require('../../services/activityLogService');
 const { loadTemplate, saveTemplate, seedPermissions, MODULES, ROLE_ORDER, canManageRole, assertRole, getUserAccess } = require('../../services/permissionService');
 
 const router = express.Router();
@@ -58,7 +58,8 @@ function actor(req) {
 async function logSecurity(req, data, { statusCode = 200 } = {}) {
   const succeeded = Number(statusCode) < 400;
   try {
-    await prisma.activityLog.create({ data: { ...actor(req), status: succeeded ? 'SUCCESS' : 'FAILED', requestMethod: req.method, requestPath: req.originalUrl.split('?')[0], statusCode, ipAddress: req.ip || null, userAgent: req.headers['user-agent'] || null, changes: {}, ...data } });
+    const actor = await resolveActor(prisma, req);
+    await prisma.activityLog.create({ data: { ...actor, status: succeeded ? 'SUCCESS' : 'FAILED', requestMethod: req.method, requestPath: req.originalUrl.split('?')[0], statusCode, ipAddress: req.ip || null, userAgent: req.headers['user-agent'] || null, changes: {}, ...data } });
   } catch (error) {
     console.error('Security audit error:', error.message);
   }
@@ -195,22 +196,56 @@ router.delete('/users/:id', verifyToken, async (req, res) => {
   } catch (error) { res.status(500).json({ error: error.message || 'Gagal menghapus user.' }); }
 });
 
+// Filter dipakai bersama oleh daftar & ekspor log.
+function buildActivityWhere(query = {}) {
+  const where = {};
+  if (query.module) where.module = query.module;
+  if (query.action) where.action = query.action;
+  if (query.status) where.status = query.status;
+  if (query.role) where.role = query.role;
+  if (query.userId) where.userId = query.userId;
+  if (query.projectId) where.projectId = query.projectId;
+  if (query.entityType) where.entityType = query.entityType;
+  const search = String(query.search || '').trim();
+  if (search) {
+    where.OR = [
+      { summary: { contains: search, mode: 'insensitive' } },
+      { entityName: { contains: search, mode: 'insensitive' } },
+      { userName: { contains: search, mode: 'insensitive' } },
+      { projectName: { contains: search, mode: 'insensitive' } },
+    ];
+  }
+  if (query.from || query.to) {
+    where.createdAt = {};
+    if (query.from) where.createdAt.gte = new Date(`${query.from}T00:00:00.000Z`);
+    if (query.to) where.createdAt.lte = new Date(`${query.to}T23:59:59.999Z`);
+  }
+  return where;
+}
+
+// Format tanggal Indonesia: 10/12/2026 19:34
+function excelDate(value) {
+  if (!value) return '';
+  const d = value instanceof Date ? value : new Date(value);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// Ringkas diff: "name: w → w (uji log); keterangan: — → catatan"
+function diffText(changes) {
+  const diffs = changes && Array.isArray(changes.diff) ? changes.diff : [];
+  if (!diffs.length) return '';
+  return diffs.map((entry) => Object.entries(entry.fields || {})
+    .map(([field, pair]) => `${field}: ${pair?.before ?? '—'} → ${pair?.after ?? '—'}`)
+    .join('; '))
+    .join(' | ');
+}
+
 router.get('/activity-logs', async (req, res) => {
   try {
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
-    const where = {};
-    if (req.query.module) where.module = req.query.module;
-    if (req.query.action) where.action = req.query.action;
-    if (req.query.status) where.status = req.query.status;
-    if (req.query.role) where.role = req.query.role;
-    if (req.query.userId) where.userId = req.query.userId;
-    if (req.query.projectId) where.projectId = req.query.projectId;
-    if (req.query.from || req.query.to) {
-      where.createdAt = {};
-      if (req.query.from) where.createdAt.gte = new Date(`${req.query.from}T00:00:00.000Z`);
-      if (req.query.to) where.createdAt.lte = new Date(`${req.query.to}T23:59:59.999Z`);
-    }
+    const where = buildActivityWhere(req.query);
     const [data, total] = await Promise.all([
       prisma.activityLog.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (page - 1) * limit, take: limit }),
       prisma.activityLog.count({ where }),
@@ -222,21 +257,100 @@ router.get('/activity-logs', async (req, res) => {
 router.get('/activity-logs/export', async (req, res) => {
   try {
     const format = String(req.query.format || 'txt').toLowerCase();
-    const since = new Date(); since.setMonth(since.getMonth() - 3);
-    const logs = await prisma.activityLog.findMany({ where: { createdAt: { gte: since } }, orderBy: { createdAt: 'asc' } });
+    const where = buildActivityWhere(req.query);
+    const hasFilter = Boolean(
+      req.query.module || req.query.action || req.query.status || req.query.role
+      || req.query.userId || req.query.projectId || req.query.entityType
+      || req.query.search || req.query.from || req.query.to,
+    );
+    // Tanpa filter: batasi 3 bulan terakhir. Dengan filter: ikut filter user,
+    // dibatasi maksimal 20.000 baris agar file tetap wajar.
+    if (!hasFilter) {
+      const since = new Date(); since.setMonth(since.getMonth() - 3);
+      where.createdAt = { gte: since };
+    }
+    const logs = await prisma.activityLog.findMany({ where, orderBy: { createdAt: 'asc' }, take: 20000 });
     if (format === 'xlsx') {
-      const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Activity Log');
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet('Activity Log');
       ws.columns = [
-        { header: 'Waktu', key: 'createdAt', width: 22 }, { header: 'User', key: 'userName', width: 24 }, { header: 'Role', key: 'role', width: 20 },
-        { header: 'Modul', key: 'module', width: 18 }, { header: 'Aksi', key: 'action', width: 20 }, { header: 'Status', key: 'status', width: 12 },
-        { header: 'Project', key: 'projectName', width: 26 }, { header: 'Ringkasan', key: 'summary', width: 60 },
+        { header: 'Waktu', key: 'createdAt', width: 18 },
+        { header: 'Nama', key: 'userName', width: 20 },
+        { header: 'Username', key: 'username', width: 16 },
+        { header: 'Role', key: 'role', width: 12 },
+        { header: 'Modul', key: 'module', width: 15 },
+        { header: 'Aksi', key: 'action', width: 14 },
+        { header: 'Entitas', key: 'entityName', width: 30 },
+        { header: 'Tipe Entitas', key: 'entityType', width: 18 },
+        { header: 'Entity ID', key: 'entityId', width: 26 },
+        { header: 'Project', key: 'projectName', width: 28 },
+        { header: 'Ringkasan', key: 'summary', width: 52 },
+        { header: 'Status', key: 'status', width: 10 },
+        { header: 'HTTP', key: 'statusCode', width: 8 },
+        { header: 'IP', key: 'ipAddress', width: 18 },
+        { header: 'Path', key: 'requestPath', width: 46 },
+        { header: 'Perubahan', key: 'diffText', width: 60 },
       ];
-      logs.forEach((log) => ws.addRow({ ...log, createdAt: log.createdAt.toISOString() }));
+      ws.getRow(1).font = { bold: true };
+      ws.views = [{ state: 'frozen', ySplit: 1 }];
+      ws.autoFilter = { from: 'A1', to: 'P1' };
+      logs.forEach((log) => ws.addRow({
+        ...log,
+        createdAt: excelDate(log.createdAt),
+        statusCode: log.statusCode || '',
+        diffText: diffText(log.changes),
+      }));
+      ws.getColumn(11).alignment = { wrapText: true, vertical: 'top' }; // Ringkasan
+      ws.getColumn(16).alignment = { wrapText: true, vertical: 'top' }; // Perubahan
+      ws.getColumn(15).alignment = { wrapText: true, vertical: 'top' }; // Path
+
+      // Sheet kedua: satu baris per field yang berubah (jawaban "dari apa ke apa").
+      const detail = wb.addWorksheet('Detail Perubahan');
+      detail.columns = [
+        { header: 'Waktu', key: 'createdAt', width: 18 },
+        { header: 'Nama', key: 'userName', width: 20 },
+        { header: 'Modul', key: 'module', width: 15 },
+        { header: 'Aksi', key: 'action', width: 14 },
+        { header: 'Entitas', key: 'entityName', width: 28 },
+        { header: 'Model', key: 'model', width: 20 },
+        { header: 'Record ID', key: 'recordId', width: 26 },
+        { header: 'Operasi', key: 'operation', width: 12 },
+        { header: 'Field', key: 'field', width: 22 },
+        { header: 'Sebelum', key: 'before', width: 34 },
+        { header: 'Sesudah', key: 'after', width: 34 },
+      ];
+      detail.getRow(1).font = { bold: true };
+      detail.views = [{ state: 'frozen', ySplit: 1 }];
+      logs.forEach((log) => {
+        const diffs = log.changes && Array.isArray(log.changes.diff) ? log.changes.diff : [];
+        diffs.forEach((entry) => {
+          Object.entries(entry.fields || {}).forEach(([field, pair]) => {
+            detail.addRow({
+              createdAt: excelDate(log.createdAt),
+              userName: log.userName || log.username || 'Sistem',
+              module: log.module,
+              action: log.action,
+              entityName: log.entityName || '',
+              model: entry.model || '',
+              recordId: entry.recordId || '',
+              operation: entry.operation || '',
+              field,
+              before: pair?.before !== null && typeof pair?.before === 'object' ? JSON.stringify(pair.before) : (pair?.before ?? ''),
+              after: pair?.after !== null && typeof pair?.after === 'object' ? JSON.stringify(pair.after) : (pair?.after ?? ''),
+            });
+          });
+        });
+      });
       const buffer = await wb.xlsx.writeBuffer();
       res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': 'attachment; filename="activity-log.xlsx"' });
       return res.send(Buffer.from(buffer));
     }
-    const text = logs.map((log) => `${log.createdAt.toISOString()} | ${log.userName || '-'} | ${log.role || '-'} | ${log.module} | ${log.action} | ${log.status} | ${log.projectName || '-'} | ${log.summary}`).join('\n');
+    const text = logs.map((log) => [
+      excelDate(log.createdAt), log.userName || log.username || '-', log.role || '-',
+      log.module, log.action, log.entityType || '-', log.entityName || '-',
+      log.projectName || '-', log.status, log.statusCode || '-', log.ipAddress || '-',
+      log.summary, diffText(log.changes) || '-',
+    ].join(' | ')).join('\n');
     res.set({ 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': 'attachment; filename="activity-log.txt"' });
     res.send(text);
   } catch { res.status(500).json({ error: 'Gagal mengekspor log aktivitas.' }); }

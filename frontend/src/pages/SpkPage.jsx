@@ -619,11 +619,10 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                     {!filteredSourceItems.length && <div className="spk-inline-empty">{type === 'SUBCON' ? 'Belum ada item PO Jasa APPROVED yang cocok dengan filter.' : 'Belum ada item RAB pada project ini.'}</div>}
                   </div>
 
-                  {/* Diskon + revisi nilai kontrak (khusus SPK Client) */}
-                  {type === 'CLIENT' && (
-                    <div className="spk-payment-fields" style={{ marginTop: 14 }}>
+                  {/* Diskon + revisi nilai kontrak (Client & Subcon) */}
+                  <div className="spk-payment-fields" style={{ marginTop: 14 }}>
                       <div className="spk-field">
-                        <span>Harga penawaran (RAB)</span>
+                        <span>{type === 'SUBCON' ? 'Harga penawaran (PO Jasa)' : 'Harga penawaran (RAB)'}</span>
                         <div className="spk-input spk-readonly">{money(selectedValue)}</div>
                       </div>
                       <label className="spk-field">
@@ -688,9 +687,8 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                         <span>Setelah pembulatan</span>
                         <div className="spk-input spk-readonly">{money(roundedContractValue)}</div>
                       </div>
-                    </div>
-                  )}
-                  {type === 'CLIENT' && contractValueInput !== '' && contractValue !== roundedContractValue && (
+                  </div>
+                  {contractValueInput !== '' && contractValue !== roundedContractValue && (
                     <div className="spk-notice" style={{ marginTop: 10 }}>
                       Nilai kontrak direvisi manual: {money(roundedContractValue)} → <strong>{money(contractValue)}</strong>
                     </div>

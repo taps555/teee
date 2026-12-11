@@ -63,3 +63,50 @@ export async function openAuthenticatedDocument(url, { download = false, filenam
     setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
   }
 }
+
+export async function previewAuthenticatedPdf(url) {
+  const previewWindow = window.open('', '_blank');
+  if (!previewWindow) {
+    throw new Error('Popup diblokir browser. Izinkan popup untuk membuka preview PDF.');
+  }
+
+  previewWindow.document.open();
+  previewWindow.document.write(
+    '<!doctype html><html><head><title>Memuat Preview PDF...</title></head><body style="margin:0;background:#0c0b09;color:#e5e7eb;font-family:Arial,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;"><div style="text-align:center"><div style="color:#d4af37;font-weight:700;font-size:16px;margin-bottom:6px;">Memuat Preview PDF...</div><div style="font-size:13px;color:#9ca3af;">Mohon tunggu sebentar</div></div></body></html>',
+  );
+  previewWindow.document.close();
+
+  try {
+    const token = localStorage.getItem('token');
+    const ticketUrl = `${url}${String(url).includes('?') ? '&' : '?'}previewTicket=1`;
+    const response = await fetch(ticketUrl, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!response.ok) {
+      const error = await response.json().catch(() => null);
+      throw new Error(error?.error || error?.message || `Gagal memuat dokumen (${response.status}).`);
+    }
+
+    const contentType = response.headers?.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const data = await response.json();
+      if (!data?.previewUrl) {
+        throw new Error('URL preview PDF tidak tersedia.');
+      }
+      const originMatch = String(url).match(/^(https?:\/\/[^/]+)\/api\//i);
+      const resolvedUrl = originMatch ? `${originMatch[1]}${data.previewUrl}` : data.previewUrl;
+      previewWindow.location.replace(resolvedUrl);
+      return;
+    }
+
+    const blob = new Blob([await response.arrayBuffer()], { type: 'application/pdf' });
+    const objectUrl = URL.createObjectURL(blob);
+    previewWindow.location.replace(objectUrl);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 5 * 60 * 1000);
+  } catch (err) {
+    try {
+      previewWindow.close();
+    } catch {
+      // ignore close errors
+    }
+    throw err;
+  }
+}

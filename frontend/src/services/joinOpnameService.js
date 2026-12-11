@@ -1,5 +1,5 @@
 import { buildApiUrl, parseJsonSafe, sanitizeFilePart, formatFilenameDate } from "./utils";
-import { openAuthenticatedDocument } from './authenticatedDocumentService';
+import { openAuthenticatedDocument, previewAuthenticatedPdf } from './authenticatedDocumentService';
 
 const rawApi = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '').replace(/\/$/, '');
 const API_BASE_URL = rawApi ? `${rawApi}/api` : '/api';
@@ -114,7 +114,7 @@ export const joinOpnameService = {
       type,
       ext: "pdf",
     });
-    return openAuthenticatedDocument(url, { download: true, filename });
+    return previewAuthenticatedPdf(url, { filename });
   },
 
   exportExcel: (projectId, filterValue, date, type = "daily", workSubCategoryId = null, monthStr = null, meta = {}) => {

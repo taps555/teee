@@ -64,13 +64,18 @@ export const rabService = {
     return switched;
   },
 
-  // Bulk price update — OH selalu tiga komponen.
-  bulkPrice: async (ids, rapUnitPrice, ohBreakdown) => {
+  // Bulk price update — OH selalu tiga komponen + opsional target PO manual.
+  bulkPrice: async (ids, rapUnitPrice, ohBreakdown, manualPoTarget) => {
+    const body = {
+      ...(rapUnitPrice !== undefined ? { rapUnitPrice } : {}),
+      ...(ohBreakdown || {}),
+      ...(manualPoTarget !== undefined ? { manualPoTarget } : {}),
+    };
     const promises = ids.map(id =>
       fetchAPI(`/rab-items/${id}`, {
         method: 'PUT',
         headers: authHeaders(),
-        body: JSON.stringify({ rapUnitPrice, ...ohBreakdown }),
+        body: JSON.stringify(body),
       })
     );
     return Promise.all(promises);

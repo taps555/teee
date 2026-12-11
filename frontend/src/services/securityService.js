@@ -47,7 +47,11 @@ export const securityService = {
   },
   getArchives: () => fetchAPI('/security/archives'),
   getIntegrationStatus: () => fetchAPI('/security/integration-status'),
-  downloadLogs: (format) => download(`/activity-logs/export?format=${format}`, `activity-log.${format === 'xlsx' ? 'xlsx' : 'txt'}`),
+  downloadLogs: (format, params = {}) => {
+    const query = new URLSearchParams(Object.entries({ ...params, format })
+      .filter(([key, value]) => value !== '' && value != null && key !== 'page' && key !== 'limit'));
+    return download(`/activity-logs/export?${query}`, `activity-log.${format === 'xlsx' ? 'xlsx' : 'txt'}`);
+  },
   downloadArchive: (month, format) => download(`/archives/${month}/download?format=${format}`, `activity-${month}.${format === 'xlsx' ? 'xlsx' : 'txt'}`),
   photoUrl: (path) => path ? `${FILE_BASE_URL}${path.startsWith('/') ? '' : '/'}${path}` : '',
 };

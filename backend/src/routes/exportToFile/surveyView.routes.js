@@ -693,17 +693,48 @@ function drawMetaInfo(doc, survey, y) {
   const LABEL_X = PAGE_MARGIN;
   const COLON_X = PAGE_MARGIN + 110; // atur sesuai lebar label terpanjang
   const VALUE_X = COLON_X + 12;
+  const LABEL_WIDTH = COLON_X - LABEL_X - 4;
+  const VALUE_WIDTH = PAGE_MARGIN + CONTENT_WIDTH - VALUE_X;
   const LINE_HEIGHT = 12;
+  const ROW_GAP = 1.5;
 
-  doc.fontSize(8.5);
-  rows.forEach(([label, value], i) => {
-    const rowY = y + i * LINE_HEIGHT;
-    doc.font("Helvetica-Bold").text(label, LABEL_X, rowY);
-    doc.font("Helvetica-Bold").text(":", COLON_X, rowY);
-    doc.font("Helvetica").text(String(value), VALUE_X, rowY);
+  let currentY = y;
+  rows.forEach(([label, rawValue]) => {
+    const value = String(rawValue ?? "-").trim() || "-";
+
+    doc.font("Helvetica-Bold").fontSize(8.5);
+    const labelH = doc.heightOfString(label, { width: LABEL_WIDTH });
+
+    doc.font("Helvetica").fontSize(8.5);
+    const valueH = doc.heightOfString(value, { width: VALUE_WIDTH });
+
+    const rowH = Math.max(
+      LINE_HEIGHT,
+      Math.ceil(Math.max(labelH, valueH) + ROW_GAP),
+    );
+
+    if (rowH <= PAGE_HEIGHT - PAGE_MARGIN * 2) {
+      currentY = ensureSpace(doc, currentY, rowH, (d, ny) => ny);
+    }
+
+    const originalBottomMargin = doc.page.margins.bottom;
+    doc.page.margins.bottom = -9999;
+
+    doc
+      .font("Helvetica-Bold")
+      .fontSize(8.5)
+      .text(label, LABEL_X, currentY, { width: LABEL_WIDTH });
+    doc.font("Helvetica-Bold").fontSize(8.5).text(":", COLON_X, currentY);
+    doc
+      .font("Helvetica")
+      .fontSize(8.5)
+      .text(value, VALUE_X, currentY, { width: VALUE_WIDTH });
+
+    doc.page.margins.bottom = originalBottomMargin;
+    currentY += rowH;
   });
 
-  return y + rows.length * LINE_HEIGHT;
+  return currentY;
 }
 
 /**
@@ -722,9 +753,6 @@ function streamSurveyPdf(survey, outStream) {
 
   let y = PAGE_MARGIN;
 
-  // --- Area logo: DIKOSONGIN DULU, tinggal isi doc.image(path, x, y, {width}) di sini nanti ---
-  y += 55;
-
   doc.rect(PAGE_MARGIN, y, CONTENT_WIDTH, 22).fill(PINK);
   doc
     .fillColor("#fff")
@@ -738,6 +766,7 @@ function streamSurveyPdf(survey, outStream) {
   y += 22 + 10;
 
   y = drawMetaInfo(doc, survey, y);
+  y = ensureSpace(doc, y, tableHeaderHeight(), (d, ny) => ny);
   y = drawTableHeader(doc, y);
 
   (survey.areas || []).forEach((area, i) => {

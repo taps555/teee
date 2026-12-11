@@ -379,3 +379,226 @@ test("DELETE /join-opname-subcon/:spkContractId/:poJasaItemId/progress/photo val
     loaded.restore();
   }
 });
+
+test("GET /projects/:projectId/join-opname-subcon exposes NON-SUBCON tab when uncovered leaf RabItems exist, plus dailySummary and cumulativeProgress", async () => {
+  const startDate = new Date("2026-11-01T00:00:00.000Z");
+  const mockPrisma = {
+    project: {
+      findUnique: async () => ({
+        id: "proj-ns",
+        name: "Proyek Non Subcon",
+        startDate,
+        workCategories: [],
+      }),
+    },
+    spkContract: {
+      findMany: async () => [
+        {
+          id: "spk-1",
+          projectId: "proj-ns",
+          type: "SUBCON",
+          status: "DITANDATANGANI",
+          spkNumber: "001/SPK",
+          contractValue: 1000000,
+          partyData: { secondParty: { name: "CV. A" } },
+          snapshot: {
+            workScope: [
+              { poJasaItemId: "poj-1", rabItemId: "rab-sub", name: "Item Subcon", unit: "m2", volume: 10, unitPrice: 100000, totalPrice: 1000000 },
+            ],
+          },
+        },
+      ],
+    },
+    purchaseOrderItem: { findMany: async () => [] },
+    rabItem: {
+      findMany: async () => [
+        {
+          id: "rab-sub",
+          name: "Item Subcon",
+          order: 1,
+          volume: 10,
+          rapTotalPrice: 1000000,
+          rapUnitPrice: 100000,
+          group: { id: "g1", name: "UTAMA", order: 1, parent: null },
+          bvItem: { id: "bv1", parentBvItemId: null },
+          timeSchedule: { startDate, endDate: new Date("2026-11-02T00:00:00.000Z") },
+          dailyProgress: [],
+        },
+        {
+          id: "rab-parent",
+          name: "Header Parent",
+          order: 2,
+          isHeaderOnly: false,
+          volume: 1,
+          rapTotalPrice: 0,
+          group: { id: "g1", name: "UTAMA", order: 1, parent: null },
+          bvItem: { id: "bv-p", parentBvItemId: null },
+          dailyProgress: [],
+        },
+        {
+          id: "rab-internal",
+          name: "Pekerjaan Internal Harian",
+          order: 3,
+          paymentUnit: "ls",
+          volume: 1,
+          rapTotalPrice: 500000,
+          rapUnitPrice: 500000,
+          parentId: "rab-parent",
+          group: { id: "g1", name: "UTAMA", order: 1, parent: null },
+          bvItem: { id: "bv2", parentBvItemId: "bv-p" },
+          timeSchedule: { startDate, endDate: new Date("2026-11-02T00:00:00.000Z") },
+          dailyProgress: [
+            { date: new Date("2026-11-01T00:00:00.000Z"), progressPercent: 60, photoUrls: ["/uploads/progress/ns-1.jpg"] },
+          ],
+        },
+      ],
+    },
+    dailyProgressSubcon: { findMany: async () => [] },
+  };
+
+  const loaded = loadJoinOpnameSubconRouterWithPrisma(mockPrisma);
+  try {
+    const resList = await invokeRouter(loaded.router, {
+      method: "GET",
+      url: "/projects/proj-ns/join-opname-subcon",
+    });
+    assert.equal(resList.status, 200);
+    const nonSubCat = resList.body.categories.find((c) => c.workCategoryId === "__NON_SUBCON__");
+    assert.ok(nonSubCat, "NON-SUBCON category should be present");
+    assert.equal(nonSubCat.isNonSubcon, true);
+    assert.equal(nonSubCat.unlocked, true);
+    assert.equal(nonSubCat.itemCount, 1);
+
+    const resNonSub = await invokeRouter(loaded.router, {
+      method: "GET",
+      url: "/projects/proj-ns/join-opname-subcon",
+      query: { workCategoryId: "__NON_SUBCON__" },
+    });
+    assert.equal(resNonSub.status, 200);
+    assert.equal(resNonSub.body.isNonSubconView, true);
+    assert.equal(resNonSub.body.items.length, 1);
+    assert.equal(resNonSub.body.items[0].rabItemId, "rab-internal");
+    assert.equal(resNonSub.body.items[0].isNonSubcon, true);
+    assert.equal(resNonSub.body.items[0].rekapProgress, 60);
+    assert.equal(resNonSub.body.items[0].dailyBreakdown[0].cumulativeProgress, 60);
+    assert.equal(resNonSub.body.dailySummary.length, resNonSub.body.days.length);
+    assert.ok(resNonSub.body.dailySummary.length >= 2);
+    assert.equal(resNonSub.body.dailySummary[0].dailyWeight, 60);
+    assert.equal(resNonSub.body.dailySummary[0].cumulativeWeight, 60);
+    assert.equal(resNonSub.body.dailySummary[0].photoCount, 1);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test("PUT and DELETE /join-opname-subcon/non-subcon/:rabItemId/progress manage DailyProgress and reject SPK-covered items", async () => {
+  const uploadDir = path.resolve(process.cwd(), "public/uploads/progress");
+  fs.mkdirSync(uploadDir, { recursive: true });
+  const filename = `progress-ns-test-${Date.now()}.jpg`;
+  const filePath = path.join(uploadDir, filename);
+  fs.writeFileSync(filePath, "dummy-ns");
+  const photoUrl = `/uploads/progress/${filename}`;
+
+  let isCovered = true;
+  let storedPhotoUrls = [photoUrl];
+
+  const mockPrisma = {
+    rabItem: {
+      findUnique: async ({ where }) => ({
+        id: where.id,
+        projectId: "proj-1",
+        isHeaderOnly: false,
+        timeSchedule: {
+          startDate: new Date("2026-11-10T00:00:00.000Z"),
+          endDate: new Date("2026-11-12T00:00:00.000Z"),
+        },
+      }),
+    },
+    spkContract: {
+      findMany: async () =>
+        isCovered
+          ? [
+              {
+                id: "spk-1",
+                projectId: "proj-1",
+                spkNumber: "001/SPK",
+                status: "DITANDATANGANI",
+                snapshot: {
+                  workScope: [{ poJasaItemId: "poj-1", rabItemId: "rab-1" }],
+                },
+              },
+            ]
+          : [],
+    },
+    purchaseOrderItem: { findMany: async () => [] },
+    dailyProgressSubcon: { findMany: async () => [] },
+    dailyProgress: {
+      findMany: async () => [
+        { date: new Date("2026-11-10T00:00:00.000Z"), progressPercent: 70, photoUrls: [] },
+      ],
+      upsert: async ({ create }) => ({ id: "dp-new", ...create }),
+      findUnique: async () => ({
+        id: "dp-1",
+        rabItemId: "rab-1",
+        date: new Date("2026-11-11T00:00:00.000Z"),
+        photoUrls: storedPhotoUrls,
+      }),
+      update: async ({ data }) => {
+        storedPhotoUrls = data.photoUrls;
+        return { id: "dp-1", photoUrls: data.photoUrls };
+      },
+    },
+  };
+
+  const loaded = loadJoinOpnameSubconRouterWithPrisma(mockPrisma);
+  try {
+    // 1. Ditolak 403 jika item sudah terikat SPK Subcon aktif
+    const resCovered = await invokeRouter(loaded.router, {
+      method: "PUT",
+      url: "/join-opname-subcon/non-subcon/rab-1/progress",
+      body: { date: "2026-11-11", progressPercent: 20 },
+    });
+    assert.equal(resCovered.status, 403);
+
+    // 2. Ditolak 400 jika total melebihi 100%
+    isCovered = false;
+    const resOver = await invokeRouter(loaded.router, {
+      method: "PUT",
+      url: "/join-opname-subcon/non-subcon/rab-1/progress",
+      body: { date: "2026-11-11", progressPercent: 40 },
+    });
+    assert.equal(resOver.status, 400);
+    assert.match(resOver.body.error, /100%/);
+
+    // 3. Sukses simpan progress valid
+    const resOk = await invokeRouter(loaded.router, {
+      method: "PUT",
+      url: "/join-opname-subcon/non-subcon/rab-1/progress",
+      body: { date: "2026-11-11", progressPercent: 30 },
+    });
+    assert.equal(resOk.status, 200);
+    assert.equal(resOk.body.data.progressPercent, 30);
+
+    // 4. Delete photo menolak path traversal & sukses menghapus foto valid
+    const resBadPath = await invokeRouter(loaded.router, {
+      method: "DELETE",
+      url: "/join-opname-subcon/non-subcon/rab-1/progress/photo",
+      body: { date: "2026-11-11", photoUrl: "/uploads/progress/../../secret.txt" },
+    });
+    assert.equal(resBadPath.status, 400);
+
+    const resDelOk = await invokeRouter(loaded.router, {
+      method: "DELETE",
+      url: "/join-opname-subcon/non-subcon/rab-1/progress/photo",
+      body: { date: "2026-11-11", photoUrl },
+    });
+    assert.equal(resDelOk.status, 200);
+    assert.deepEqual(resDelOk.body.data.photoUrls, []);
+
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(fs.existsSync(filePath), false);
+  } finally {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    loaded.restore();
+  }
+});

@@ -6,6 +6,11 @@ const { redactSellingFields, validateJobTypeForProject, buildWorkCategoryItemWhe
 const { assertProjectEditable } = require("../../services/bvRabApprovalService");
 const { normalizeOhDefinitions } = require("../../services/rabOhService");
 const { recordDelete, collectBvSubtreeIds } = require("../../services/bvRabAuditService");
+const {
+  assertProjectRabUnlockedForEdit,
+  findActivePoLocksForRabItems,
+  assertRabItemsNotLockedByActivePo,
+} = require("../../services/rabManualPoService");
 const router = express.Router();
 
 const redactSellingResponse = (req, res, next) => {
@@ -142,15 +147,23 @@ router.get("/projects/:projectId/rab-groups", async (req, res) => {
       },
       orderBy: [{ order: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     });
+    const allItemIds = groups.flatMap((g) => (g.items || []).map((item) => item.id));
+    const activePoLocks = await findActivePoLocksForRabItems(prisma, projectId, allItemIds);
     const byId = new Map(groups.map((g) => [g.id, {
       ...g,
       bvCount: g._count?.bvItems || 0,
-      items: (g.items || []).map((item) => ({
-        ...item,
-        ohDefinitions,
-        componentCount: item._count?.components || 0,
-        _count: undefined,
-      })),
+      items: (g.items || []).map((item) => {
+        const lock = activePoLocks.get(item.id) || null;
+        return {
+          ...item,
+          ohDefinitions,
+          componentCount: item._count?.components || 0,
+          hasActivePo: Boolean(lock),
+          activePoNumbers: lock?.poNumbers || [],
+          activeSpkNumbers: lock?.spkNumbers || [],
+          _count: undefined,
+        };
+      }),
       children: [],
     }]));
     const roots = [];
@@ -283,11 +296,13 @@ router.delete("/rab-groups/:id", protectRapWrite, async (req, res) => {
     // Aturan: Hanya hapus item RAB dan lepas tautan (unlink) item BV ke RAB.
     // JANGAN hapus BvItem dan JANGAN hapus RabGroup jika masih terdapat BV item di dalamnya!
     if (moduleParam === "RAB") {
+      await assertProjectRabUnlockedForEdit(prisma, group.projectId);
       const fullRabItems = await prisma.rabItem.findMany({
         where: { groupId: { in: allGroupIds } },
         include: { components: true, bvItem: { select: { id: true } } },
         orderBy: [{ order: "asc" }, { createdAt: "asc" }],
       });
+      await assertRabItemsNotLockedByActivePo(prisma, group.projectId, fullRabItems);
       const rabItemsWithBv = fullRabItems.map((it) => ({
         ...it,
         linkedBvItemId: it.bvItem?.id || null,

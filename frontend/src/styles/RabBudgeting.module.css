@@ -707,6 +707,49 @@
 .rab-src.owner { background: rgba(150, 100, 200, 0.08); color: #b48be0; border: 1px solid rgba(150, 100, 200, 0.3); }
 .rab-src.stip { background: rgba(193, 72, 60, 0.08); color: #d98a80; border: 1px solid rgba(193, 72, 60, 0.3); }
 
+.rab-po-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+.rab-po-badge.material {
+  background: rgba(59, 130, 246, 0.12);
+  color: #93c5fd;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+.rab-po-badge.jasa {
+  background: rgba(16, 185, 129, 0.12);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+.rab-po-badge.legacy {
+  background: rgba(245, 158, 11, 0.1);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.rab-po-badge.active-po {
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.rab-finance-lock-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+  font-size: 13px;
+}
+
 .rab-dash { color: #5a4f3a; text-align: center; }
 
 /* CHECKBOX */
@@ -967,6 +1010,56 @@
   border: 1px solid var(--rab-border);
   border-radius: 8px;
   padding: 14px;
+}
+
+.rab-po-target-group {
+  margin-top: 14px;
+}
+.rab-po-target-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--rab-text);
+  margin-bottom: 8px;
+}
+.rab-po-target-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.rab-po-target-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 4px;
+  padding: 11px 13px;
+  border-radius: 7px;
+  border: 1px solid var(--rab-border);
+  background: #100e0c;
+  color: var(--rab-text);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+.rab-po-target-card:hover {
+  border-color: var(--rab-gold-dim);
+}
+.rab-po-target-card.active-material {
+  border-color: #60a5fa;
+  background: rgba(59, 130, 246, 0.12);
+}
+.rab-po-target-card.active-jasa {
+  border-color: #34d399;
+  background: rgba(16, 185, 129, 0.12);
+}
+.rab-po-target-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+.rab-po-target-desc {
+  font-size: 11px;
+  color: var(--rab-muted);
+  line-height: 1.4;
 }
 
 .rab-ahsp-result {

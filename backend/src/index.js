@@ -90,7 +90,7 @@ const {
   moduleAccessGuard,
   attachProjectScope,
 } = require("./middleware/moduleAccess");
-const PUBLIC_API_PREFIXES = ["/api/auth", "/api/health"];
+const PUBLIC_API_PREFIXES = ["/api/auth", "/api/health", "/api/pdf-preview"];
 app.use("/api", (req, res, next) => {
   const publicPath = PUBLIC_API_PREFIXES.some((prefix) =>
     (req.originalUrl || req.url || "").startsWith(prefix),
@@ -163,6 +163,7 @@ app.use("/api", require("./routes/exportToFile/timeScheduleExport.routes"));
 // material request pdf export
 app.use("/api", require("./routes/exportToFile/materialRequestExport.routes"));
 
+app.use("/api", require("./routes/exportToFile/pdfPreview.routes"));
 app.use("/api/projects", require("./routes/exportToFile/joinOpnamePdf.routes"));
 app.use(
   "/api/projects",

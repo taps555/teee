@@ -5,6 +5,10 @@ const prisma = require("../../lib/prisma");
 const { verifyToken, authorizeRoles } = require("../../middleware/auth");
 const { assertProjectEditable, lockApprovalProject } = require("../../services/bvRabApprovalService");
 const {
+  assertProjectRabUnlockedForEdit,
+  assertRabItemsNotLockedByActivePo,
+} = require("../../services/rabManualPoService");
+const {
   assertUndoable,
   assertUndoActor,
   fetchEntitySnapshot,
@@ -63,6 +67,9 @@ router.post(
       const result = await prisma.$transaction(async (tx) => {
         await lockApprovalProject(tx, history.projectId);
         await assertProjectEditable(tx, history.projectId);
+        if (history.entityType === "RAB_ITEM") {
+          await assertProjectRabUnlockedForEdit(tx, history.projectId);
+        }
         await tx.$queryRawUnsafe(
           'SELECT pg_advisory_xact_lock(hashtext($1))::text AS locked',
           `${history.entityType}:${history.entityId}`,
@@ -140,6 +147,9 @@ router.post(
           const error = new Error("Item sudah tidak tersedia untuk dibatalkan.");
           error.statusCode = 409;
           throw error;
+        }
+        if (history.entityType === "RAB_ITEM") {
+          await assertRabItemsNotLockedByActivePo(tx, history.projectId, current);
         }
         if (!snapshotsEqual(projectAuditSnapshot(current, history.entityType), history.afterData)) {
           const error = new Error("Data item sudah berubah setelah riwayat ini dibuat. Muat ulang riwayat sebelum membatalkan.");

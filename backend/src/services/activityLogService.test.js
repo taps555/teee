@@ -62,3 +62,30 @@ test('ordinary GET is ignored while exports and mutations are tracked', () => {
   assert.equal(shouldTrackRequest('GET', '/api/spk-contracts/s1/pdf/download'), true);
   assert.equal(shouldTrackRequest('GET', '/api/spk-contracts/s1/pdf/view'), true);
 });
+
+test('diff before/after becomes readable field changes', () => {
+  const { changesFromDiffs } = require('./activityLogService');
+  const changes = changesFromDiffs([
+    {
+      model: 'BvItem',
+      operation: 'update',
+      id: 'bv1',
+      before: { id: 'bv1', name: 'Lama', volume: 1, updatedAt: new Date('2026-12-01') },
+      after: { id: 'bv1', name: 'Baru', volume: 1, updatedAt: new Date('2026-12-02') },
+    },
+  ]);
+  assert.equal(changes.diff.length, 1);
+  assert.deepEqual(changes.diff[0].fields.name, { before: 'Lama', after: 'Baru' });
+  assert.equal(changes.diff[0].fields.volume, undefined);
+  assert.equal(changes.diff[0].fields.updatedAt, undefined);
+});
+
+test('module and entity inference cover HSPK, purchasing, subcon', () => {
+  const { inferModule, inferEntityType } = require('./activityLogService');
+  assert.equal(inferModule('/api/price-items/abc'), 'HSPK');
+  assert.equal(inferModule('/api/jobs'), 'HSPK');
+  assert.equal(inferModule('/api/purchase-orders/1'), 'PURCHASING');
+  assert.equal(inferModule('/api/spk-contracts/1', { type: 'SUBCON' }), 'SPK_SUBCON');
+  assert.equal(inferEntityType('/api/price-items/abc'), 'PRICE_ITEM');
+  assert.equal(inferEntityType('/api/purchase-orders/1'), 'PURCHASE_ORDER');
+});

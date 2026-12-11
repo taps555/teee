@@ -6,6 +6,10 @@ const {
   getJakartaTodayKey,
   computeItemScheduleTiming,
 } = require("../../services/scheduleStatusHelper");
+const {
+  loadEffectiveProgressContext,
+  resolveEffectiveDailyProgress,
+} = require("../../services/effectiveProgressService");
 const router = express.Router();
 
 /** GET /global-schedule — get all projects with start and end dates */
@@ -466,6 +470,7 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
     }
 
     const todayKey = getJakartaTodayKey();
+    const effectiveCtx = await loadEffectiveProgressContext(prisma, [projectId]);
 
     const items = rabItems.map((it) => {
       const isChild = !!(it.bvItem?.parentBvItemId || it.parentId);
@@ -480,9 +485,18 @@ router.get("/projects/:projectId/rap-time-schedule", async (req, res) => {
           ? (actualRapTotal / totalContract) * 100
           : 0;
 
+      const eff = hasChildren
+        ? { entries: [] }
+        : resolveEffectiveDailyProgress(
+            effectiveCtx,
+            projectId,
+            it.id,
+            it.dailyProgress,
+          );
+
       const timing = computeItemScheduleTiming({
         timeSchedule: it.timeSchedule,
-        dailyProgress: it.dailyProgress,
+        dailyProgress: eff.entries,
         hasChildren,
         referenceDateKey: todayKey,
       });

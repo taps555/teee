@@ -9,6 +9,7 @@ import {
   toInputDate,
 } from "../services/utils";
 import JoinOpnameTable from "../components/JoinOpnameTable";
+import JoinOpnameDailyAccumulation from "../components/JoinOpnameDailyAccumulation";
 import ProjectSelector from "../components/ProjectSelector";
 import Header from "../components/Header";
 import DateInputDDMMYYYY, { formatDateDisplay } from "../components/DateInputDDMMYYYY";
@@ -19,6 +20,7 @@ import toast from "react-hot-toast";
 
 function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
   const dailyTableWrapperRef = React.useRef(null);
+  const rekapCardRef = React.useRef(null);
 
   const {
     projectId,
@@ -49,9 +51,12 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
     handleSaveAllProgress,
     items,
     days,
+    dailySummary,
+    isNonSubconView,
     totalDays,
     startDate,
     groupedItems,
+    filteredBreakdownItems,
     selectedDay,
     summary,
     unsavedChanges,
@@ -59,6 +64,8 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
     scheduleFilter,
     setScheduleFilter,
     scheduleFilterCounts,
+    searchQuery,
+    setSearchQuery,
     earlyCandidates,
     handleAddManualEarlyItems,
     handleRemoveManualEarlyItem,
@@ -123,6 +130,12 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
       }
     }
   }, [selectedDate, days]);
+
+  const dailySummaryMap = React.useMemo(() => {
+    const map = new Map();
+    (dailySummary || []).forEach((s) => map.set(s.dayNumber, s));
+    return map;
+  }, [dailySummary]);
 
   const isLockedView = Boolean(data?.locked);
   const activeProject = projectList.find((p) => p.id === projectId);
@@ -313,6 +326,7 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                       Kategori Pekerjaan (Berdasarkan SPK Subcon Ditandatangani)
                     </h2>
                     <div
+                      className="jo-chip-scroll-row"
                       style={{
                         display: "flex",
                         gap: "8px",
@@ -328,22 +342,29 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                         categories.map((cat) => {
                           const isActive =
                             cat.unlocked && workCategoryId === cat.workCategoryId;
+                          const isNonSubcon = Boolean(cat.isNonSubcon);
                           return (
                             <button
                               type="button"
                               key={cat.workCategoryId}
                               aria-disabled={!cat.unlocked}
-                              className={`tsp-btn ${isActive ? "tsp-btn-primary" : ""} ${!cat.unlocked ? "jo-cat-locked" : ""}`}
+                              className={`tsp-btn ${isActive ? "tsp-btn-primary" : ""} ${!cat.unlocked ? "jo-cat-locked" : ""} ${isNonSubcon ? "jo-cat-non-subcon" : ""}`}
                               style={{ minWidth: "100px", cursor: cat.unlocked ? "pointer" : "not-allowed" }}
                               title={
-                                cat.unlocked
-                                  ? `${cat.name} (${cat.spkCount} SPK Subcon · ${cat.itemCount} item)`
-                                  : "SPK Subcon kategori ini belum di tandatangani"
+                                isNonSubcon
+                                  ? `Item RAB di luar SPK Subcon aktif (${cat.itemCount} item)`
+                                  : cat.unlocked
+                                    ? `${cat.name} (${cat.spkCount} SPK Subcon · ${cat.itemCount} item)`
+                                    : "SPK Subcon kategori ini belum di tandatangani"
                               }
                               onClick={() => handleSelectCategory(cat)}
                             >
                               {!cat.unlocked && <Lock size={13} />}
-                              <span>{String(cat.code || cat.name).toUpperCase()}</span>
+                              <span>
+                                {isNonSubcon
+                                  ? `NON-SUBCON (${cat.itemCount})`
+                                  : String(cat.code || cat.name).toUpperCase()}
+                              </span>
                             </button>
                           );
                         })
@@ -380,6 +401,7 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                           </span>
                         </div>
                         <div
+                          className="jo-chip-scroll-row"
                           style={{
                             display: "flex",
                             gap: "8px",
@@ -421,7 +443,28 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                         </div>
                       </div>
 
-                      {unlockedSpks.length > 0 && (
+                      {isNonSubconView ? (
+                        <div className="jo-spk-summary-bar">
+                          <span style={{ fontWeight: 600, color: "#38bdf8" }}>
+                            Mode Non-Subcon / Internal:
+                          </span>
+                          <span>
+                            Menampilkan item pekerjaan RAB yang belum/tidak masuk SPK Subcon aktif. Progress tersimpan dan langsung terefleksi di Join Opname Client &amp; Dashboard.
+                          </span>
+                          <span
+                            style={{
+                              marginLeft: "auto",
+                              color: "#e5e7eb",
+                              fontWeight: 600,
+                            }}
+                          >
+                            Total Nilai RAP:{" "}
+                            <span style={{ color: "#d4af37" }}>
+                              {formatCurrency(data.totalContract || 0)}
+                            </span>
+                          </span>
+                        </div>
+                      ) : unlockedSpks.length > 0 && (
                         <div className="jo-spk-summary-bar">
                           <span style={{ fontWeight: 600, color: "#d4af37" }}>
                             SPK Subcon Aktif:
@@ -469,16 +512,38 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                   </div>
                 ) : (
                   <>
-                    <div className="jo-card jo-table-card">
+                    {days.length > 0 && (
+                      <JoinOpnameDailyAccumulation
+                        dailySummary={dailySummary}
+                        days={days}
+                        items={items}
+                        selectedDate={selectedDate}
+                        onSelectDate={(dateKey) =>
+                          handleDateChange({ target: { value: dateKey } })
+                        }
+                        title={
+                          isNonSubconView
+                            ? "Akumulasi Progress Harian (Non-Subcon)"
+                            : "Akumulasi Progress Harian Subcon"
+                        }
+                      />
+                    )}
+                    <div className="jo-card jo-table-card" ref={rekapCardRef}>
                       <div className="jo-table-header">
                         <div>
-                          <h2>Rekap Progress Subcon</h2>
+                          <h2>
+                            {isNonSubconView
+                              ? "Rekap Progress Non-Subcon"
+                              : "Rekap Progress Subcon"}
+                          </h2>
                           <p>
-                            Input progress dan upload foto subcon pada tanggal
-                            yang dipilih, lalu simpan.
+                            {isNonSubconView
+                              ? "Input progress dan upload foto item non-SPK pada tanggal yang dipilih, lalu simpan."
+                              : "Input progress dan upload foto subcon pada tanggal yang dipilih, lalu simpan."}
                           </p>
                         </div>
                         <div
+                          className="jo-table-actions"
                           style={{
                             display: "flex",
                             gap: "10px",
@@ -535,6 +600,7 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                                   e.target.value,
                                   null,
                                   exportMeta,
+                                  isNonSubconView ? workCategoryId : null,
                                 );
                                 e.target.value = "";
                               }
@@ -554,14 +620,16 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                             value=""
                             onChange={(e) => {
                               if (e.target.value) {
-                                joinOpnameSubconService.exportPdf(
-                                  projectId,
-                                  workCategoryId,
-                                  selectedDate,
-                                  e.target.value,
-                                  activeSubCategoryId,
-                                  exportMeta,
-                                );
+                                joinOpnameSubconService
+                                  .exportPdf(
+                                    projectId,
+                                    workCategoryId,
+                                    selectedDate,
+                                    e.target.value,
+                                    activeSubCategoryId,
+                                    exportMeta,
+                                  )
+                                  .catch((err) => toast.error(err?.message || "Gagal membuka preview PDF."));
                                 e.target.value = "";
                               }
                             }}
@@ -575,6 +643,39 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                             <option value="overall">Keseluruhan</option>
                           </select>
                         </div>
+                      </div>
+
+                      <div className="jo-search-row">
+                        <div className="jo-search-bar">
+                          <Search size={15} />
+                          <input
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder={
+                              isNonSubconView
+                                ? "Cari nama pekerjaan, group, atau sub label..."
+                                : "Cari nama pekerjaan, group, subcon, atau no. SPK..."
+                            }
+                            aria-label="Cari item pekerjaan"
+                          />
+                          {searchQuery && (
+                            <button
+                              type="button"
+                              className="jo-search-clear"
+                              onClick={() => setSearchQuery("")}
+                              aria-label="Hapus pencarian"
+                              title="Hapus pencarian"
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
+                        </div>
+                        {searchQuery.trim() && (
+                          <span className="jo-search-meta">
+                            Menampilkan {scheduleFilterCounts.ALL} pekerjaan
+                          </span>
+                        )}
                       </div>
 
                       <div className="jo-schedule-filter-bar">
@@ -619,10 +720,11 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                         handleDeletePhoto={handleDeletePhoto}
                         handleRemoveManualEarlyItem={handleRemoveManualEarlyItem}
                         handleSaveProgress={handleSaveProgress}
-                        priceLabel="Nilai Deal SPK"
+                        priceLabel={isNonSubconView ? "Nilai RAP" : "Nilai Deal SPK"}
                         getRowId={(item) => item.itemKey}
                         getRowPrice={(item) => item.dealTotalPrice}
-                        showSubconMeta={true}
+                        showSubconMeta={!isNonSubconView}
+                        searchQuery={searchQuery}
                       />
                     </div>
 
@@ -636,6 +738,9 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                               hari berdasarkan nilai deal SPK Subcon.
                             </p>
                           </div>
+                        </div>
+                        <div className="jo-mobile-scroll-hint">
+                          ← Geser tabel ke samping untuk melihat detail per tanggal →
                         </div>
                         <div
                           className="jo-table-wrapper"
@@ -697,7 +802,20 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                               </tr>
                             </thead>
                             <tbody>
-                              {items.map((item) => (
+                              {filteredBreakdownItems.length === 0 ? (
+                                <tr>
+                                  <td
+                                    colSpan={days.length + 3}
+                                    style={{
+                                      textAlign: "center",
+                                      padding: "20px",
+                                      color: "#9ca3af",
+                                    }}
+                                  >
+                                    Tidak ada item pekerjaan yang cocok dengan pencarian.
+                                  </td>
+                                </tr>
+                              ) : filteredBreakdownItems.map((item) => (
                                 <tr key={item.itemKey}>
                                   <td className="jo-name-cell jo-daily-sticky-name">
                                     <div
@@ -731,13 +849,28 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                                       )}
                                     </div>
                                     <div className="jo-subcon-meta-row">
-                                      <span className="jo-subcon-badge">
-                                        {item.contractorName || "-"}
-                                      </span>
-                                      {item.spkNumber && (
-                                        <span className="jo-spk-badge">
-                                          {item.spkNumber}
-                                        </span>
+                                      {item.isNonSubcon ? (
+                                        <>
+                                          <span className="jo-tag jo-tag-source-nonsubcon">
+                                            Non-Subcon
+                                          </span>
+                                          {item.originalWorkCategoryCode && (
+                                            <span className="jo-spk-badge">
+                                              {item.originalWorkCategoryCode}
+                                            </span>
+                                          )}
+                                        </>
+                                      ) : (
+                                        <>
+                                          <span className="jo-subcon-badge">
+                                            {item.contractorName || "-"}
+                                          </span>
+                                          {item.spkNumber && (
+                                            <span className="jo-spk-badge">
+                                              {item.spkNumber}
+                                            </span>
+                                          )}
+                                        </>
                                       )}
                                     </div>
                                   </td>
@@ -816,6 +949,16 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                                                 breakdown?.volume || 0,
                                               )}
                                             </small>
+                                            {(breakdown?.hasProgress ||
+                                              (breakdown?.progress || 0) > 0) && (
+                                              <small className="jo-day-cum">
+                                                Akum:{" "}
+                                                {formatPercent(
+                                                  breakdown?.cumulativeProgress || 0,
+                                                )}
+                                                %
+                                              </small>
+                                            )}
                                             {breakdown?.photoUrls &&
                                               breakdown.photoUrls.length > 0 && (
                                                 <button
@@ -828,10 +971,17 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                                                         ),
                                                       },
                                                     });
-                                                    window.scrollTo({
-                                                      top: 0,
-                                                      behavior: "smooth",
-                                                    });
+                                                    if (rekapCardRef.current) {
+                                                      rekapCardRef.current.scrollIntoView({
+                                                        behavior: "smooth",
+                                                        block: "start",
+                                                      });
+                                                    } else {
+                                                      window.scrollTo({
+                                                        top: 0,
+                                                        behavior: "smooth",
+                                                      });
+                                                    }
                                                   }}
                                                   className="jo-btn jo-btn-secondary"
                                                   style={{
@@ -918,8 +1068,94 @@ function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
                                 </tr>
                               ))}
                             </tbody>
+                            <tfoot>
+                              <tr className="jo-daily-footer-row">
+                                <td className="jo-daily-sticky-name">
+                                  Total Progress Harian
+                                </td>
+                                <td className="jo-daily-sticky-weight">-</td>
+                                {days.map((day) => {
+                                  const daySum = dailySummaryMap.get(day.dayNumber);
+                                  const w = Number(daySum?.dailyWeight || 0);
+                                  return (
+                                    <td
+                                      key={`subcon-daily-sum-${day.dayNumber}`}
+                                      className={
+                                        selectedDate === toInputDate(day.date)
+                                          ? "jo-current-day-cell"
+                                          : ""
+                                      }
+                                    >
+                                      <span
+                                        className={
+                                          w > 0
+                                            ? "jo-footer-val is-positive"
+                                            : "jo-footer-val"
+                                        }
+                                      >
+                                        {w > 0 ? `+${formatPercent(w)}%` : "0.00%"}
+                                      </span>
+                                    </td>
+                                  );
+                                })}
+                                <td className="jo-daily-sticky-right">-</td>
+                              </tr>
+                              <tr className="jo-daily-footer-row jo-daily-footer-accum">
+                                <td className="jo-daily-sticky-name">
+                                  Akumulasi Progress s/d Hari
+                                </td>
+                                <td className="jo-daily-sticky-weight">
+                                  100.00%
+                                </td>
+                                {days.map((day) => {
+                                  const daySum = dailySummaryMap.get(day.dayNumber);
+                                  const cum = Number(daySum?.cumulativeWeight || 0);
+                                  return (
+                                    <td
+                                      key={`subcon-cum-sum-${day.dayNumber}`}
+                                      className={
+                                        selectedDate === toInputDate(day.date)
+                                          ? "jo-current-day-cell"
+                                          : ""
+                                      }
+                                    >
+                                      <strong className="jo-footer-cum">
+                                        {formatPercent(cum)}%
+                                      </strong>
+                                    </td>
+                                  );
+                                })}
+                                <td className="jo-daily-sticky-right">
+                                  <strong>
+                                    {formatPercent(summary.accumulatedWeight)}%
+                                  </strong>
+                                </td>
+                              </tr>
+                            </tfoot>
                           </table>
                         </div>
+                      </div>
+                    )}
+
+                    {!isLockedView && unsavedChanges?.size > 0 && (
+                      <div className="jo-mobile-sticky-save-bar">
+                        <div className="jo-mobile-sticky-save-info">
+                          <strong>{unsavedChanges.size} pekerjaan</strong> belum disimpan
+                        </div>
+                        <button
+                          type="button"
+                          className="jo-btn jo-btn-save"
+                          onClick={handleSaveAllProgress}
+                          disabled={savingBatch}
+                          style={{
+                            backgroundColor: "#10b981",
+                            borderColor: "#10b981",
+                          }}
+                        >
+                          {savingBatch
+                            ? "Menyimpan..."
+                            : `Simpan Semua (${unsavedChanges.size})`}
+                        </button>
                       </div>
                     )}
                   </>

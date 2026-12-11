@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Camera, Download, KeyRound, Lock, RefreshCw, Save, ShieldCheck, SlidersHorizontal, Trash2, UserRound, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { securityService } from '../services/securityService';
@@ -14,9 +14,25 @@ const tabs = [
   { id: 'archive', label: 'Archive', icon: Archive },
 ];
 const roleOrder = ['OWNER', 'ADMIN', 'PERENCANA', 'PELAKSANA', 'FINANCE', 'PURCHASING'];
-const modules = ['APPROVAL', 'PROJECT', 'SURVEY', 'SURVEY_3D', 'DESIGN_QUOTATION', 'BV', 'RAB', 'SPK', 'PROFILE', 'AUTH'];
+const modules = ['APPROVAL', 'PROJECT', 'HSPK', 'BV', 'RAB', 'SPK', 'SPK_SUBCON', 'PURCHASING', 'FINANCE', 'SURVEY', 'SURVEY_3D', 'DESIGN_QUOTATION', 'TASK', 'CLIENT', 'BAST', 'MATERIAL', 'SETTING', 'AUTH', 'PROFILE', 'SYSTEM'];
 const dateText = (value) => value ? new Date(value).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : '-';
 const initials = (name = '') => name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || '?';
+
+const shortValue = (value) => {
+  if (value === null || value === undefined) return '—';
+  if (typeof value === 'object') return JSON.stringify(value);
+  const text = String(value);
+  return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+};
+
+const logDiffs = (changes) => (changes && Array.isArray(changes.diff) ? changes.diff : []);
+
+const logPayload = (changes) => {
+  if (!changes || typeof changes !== 'object') return null;
+  const rest = { ...changes };
+  delete rest.diff;
+  return Object.keys(rest).length ? rest : null;
+};
 
 export default function SettingsPage({ currentUser, onUserUpdated }) {
   const [active, setActive] = useState('profile');
@@ -41,7 +57,9 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
   const [overrideUserQuery, setOverrideUserQuery] = useState('');
   const [archives, setArchives] = useState([]);
   const [integration, setIntegration] = useState(null);
-  const [filters, setFilters] = useState({ module: 'APPROVAL', role: '', userId: '', status: '', from: '', to: '', limit: 50 });
+  const [filters, setFilters] = useState({ module: 'APPROVAL', role: '', userId: '', status: '', from: '', to: '', search: '', page: 1, limit: 50 });
+  const [logPagination, setLogPagination] = useState({ page: 1, limit: 50, total: 0, pages: 1 });
+  const [openLogId, setOpenLogId] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const photoInput = useRef(null);
@@ -132,7 +150,7 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
     setMemberProjectId(projectId);
     setMemberDraft(new Set(membershipMapRef.current?.get(projectId) || []));
   };
-  const loadLogs = async () => { const response = await securityService.getLogs(filters); setLogs(response.data || []); };
+  const loadLogs = async () => { const response = await securityService.getLogs(filters); setLogs(response.data || []); if (response.pagination) setLogPagination(response.pagination); };
   const loadArchive = async () => {
     const [archiveResponse, integrationResponse] = await Promise.all([securityService.getArchives(), securityService.getIntegrationStatus()]);
     setArchives(archiveResponse.data || []); setIntegration(integrationResponse);
@@ -400,11 +418,72 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
       </section>
     ),
     logs: (
-      <section className="setting-card"><div className="setting-section-title"><div><span>AUDIT ANTI-KECURANGAN</span><h2>Log Aktivitas</h2><p>Approval menjadi filter awal. Ditampilkan sebagai aksi bisnis, bukan raw HTTP.</p></div><button className="setting-btn" onClick={loadLogs}><RefreshCw size={15} /> Muat Ulang</button></div>
-        <div className="setting-log-tabs">{['APPROVAL', ...modules.filter((item) => item !== 'APPROVAL'), ''].map((module) => <button key={module || 'ALL'} className={filters.module === module ? 'active' : ''} onClick={() => setFilters({ ...filters, module })}>{module || 'SEMUA'}</button>)}</div>
-        <div className="setting-filters"><select value={filters.role} onChange={(event) => setFilters({ ...filters, role: event.target.value })}><option value="">Semua peran</option>{roleOrder.map((role) => <option key={role}>{role}</option>)}</select><select value={filters.userId} onChange={(event) => setFilters({ ...filters, userId: event.target.value })}><option value="">Semua pengguna</option>{users.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select><select value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value })}><option value="">Semua status</option><option>SUCCESS</option><option>FAILED</option></select><input type="date" value={filters.from} onChange={(event) => setFilters({ ...filters, from: event.target.value })} /></div>
-        <div className="setting-log-list">{logs.map((log) => <article key={log.id} className={`setting-log ${log.status === 'FAILED' ? 'failed' : ''}`}><i /><time>{dateText(log.createdAt)}</time><div><strong>{log.userName || 'Sistem'}</strong><small>{log.role || '-'}</small></div><div><strong>{log.summary}</strong><small>{log.projectName || log.entityName || log.module}</small>{log.changes && Object.keys(log.changes).length > 0 && <code>{JSON.stringify(log.changes)}</code>}</div><span className={`setting-status ${log.status === 'FAILED' ? 'failed' : 'success'}`}>{log.status}</span></article>)}{!logs.length && <div className="setting-empty">Belum ada log yang cocok dengan filter.</div>}</div>
-        <div className="setting-save"><span>{logs.length} aktivitas ditampilkan</span><div className="setting-inline"><button className="setting-btn" onClick={() => securityService.downloadLogs('txt')}><Download size={15} /> TXT</button><button className="setting-btn" onClick={() => securityService.downloadLogs('xlsx')}><Download size={15} /> Excel</button></div></div>
+      <section className="setting-card">
+        <div className="setting-section-title"><div><span>AUDIT ANTI-KECURANGAN</span><h2>Log Aktivitas</h2><p>Siapa mengubah apa, kapan, dan berubah dari nilai apa ke apa.</p></div><button className="setting-btn" onClick={loadLogs}><RefreshCw size={15} /> Muat Ulang</button></div>
+        <div className="setting-log-tabs">{['APPROVAL', ...modules.filter((item) => item !== 'APPROVAL'), ''].map((module) => <button key={module || 'ALL'} className={filters.module === module ? 'active' : ''} onClick={() => setFilters({ ...filters, module, page: 1 })}>{module || 'SEMUA'}</button>)}</div>
+        <div className="setting-filters setting-filters-log">
+          <input type="search" placeholder="Cari ringkasan / entitas / nama user" value={filters.search} onChange={(event) => setFilters({ ...filters, search: event.target.value, page: 1 })} />
+          <select value={filters.userId} onChange={(event) => setFilters({ ...filters, userId: event.target.value, page: 1 })}><option value="">Semua pengguna</option>{users.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
+          <select value={filters.role} onChange={(event) => setFilters({ ...filters, role: event.target.value, page: 1 })}><option value="">Semua peran</option>{roleOrder.map((role) => <option key={role}>{role}</option>)}</select>
+          <select value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value, page: 1 })}><option value="">Semua status</option><option>SUCCESS</option><option>FAILED</option></select>
+          <input type="date" value={filters.from} onChange={(event) => setFilters({ ...filters, from: event.target.value, page: 1 })} />
+          <input type="date" value={filters.to} onChange={(event) => setFilters({ ...filters, to: event.target.value, page: 1 })} />
+        </div>
+        <div className="setting-table-wrap setting-log-tablewrap">
+          <table className="setting-log-table">
+            <thead><tr><th>Waktu</th><th>Siapa</th><th>Modul · Aksi</th><th>Entitas &amp; Project</th><th>Ringkasan</th><th>Status</th></tr></thead>
+            <tbody>
+              {logs.map((log) => {
+                const diffs = logDiffs(log.changes);
+                const payload = logPayload(log.changes);
+                const open = openLogId === log.id;
+                return (
+                  <Fragment key={log.id}>
+                    <tr className={`${log.status === 'FAILED' ? 'failed' : ''} ${open ? 'open' : ''}`} onClick={() => setOpenLogId(open ? '' : log.id)}>
+                      <td className="setting-log-time">{dateText(log.createdAt)}</td>
+                      <td><strong>{log.userName || log.username || 'Sistem'}</strong><small>{log.role || '-'}</small></td>
+                      <td><span className="setting-log-chip">{log.module}</span> <span className="setting-log-chip action">{log.action}</span></td>
+                      <td>
+                        <strong>{log.entityName || '-'}</strong>
+                        <small>{log.entityType || '-'}{log.entityId ? ` · ${String(log.entityId).slice(0, 10)}` : ''}</small>
+                        <small className="setting-log-project" title={log.projectName || ''}>{log.projectName || 'Tanpa project'}</small>
+                      </td>
+                      <td>{log.summary}</td>
+                      <td><span className={`setting-status ${log.status === 'FAILED' ? 'failed' : 'success'}`}>{log.status}</span></td>
+                    </tr>
+                    {open && (
+                      <tr className="setting-log-detail"><td colSpan={6}>
+                        <div className="setting-log-detail-head">
+                          <span>Detail perubahan</span>
+                          <small>{log.requestMethod} {log.requestPath} · {log.statusCode} · {log.ipAddress || '-'}</small>
+                        </div>
+                        {diffs.length ? diffs.map((entry, index) => (
+                          <div className="setting-log-diff" key={`${log.id}-${index}`}>
+                            <div className="setting-log-diff-head">{entry.model} · {entry.operation}{entry.recordId ? ` · ${entry.recordId}` : ''}</div>
+                            <table><thead><tr><th>Field</th><th>Sebelum</th><th>Sesudah</th></tr></thead><tbody>
+                              {Object.entries(entry.fields || {}).map(([field, pair]) => <tr key={field}><td>{field}</td><td className="before">{shortValue(pair?.before)}</td><td className="after">{shortValue(pair?.after)}</td></tr>)}
+                            </tbody></table>
+                          </div>
+                        )) : <div className="setting-log-detail-empty">Tidak ada diff field (aksi tanpa perubahan nilai atau log lama sebelum pembaruan).</div>}
+                        {payload && <pre className="setting-log-payload">{JSON.stringify(payload, null, 2)}</pre>}
+                      </td></tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+          {!logs.length && <div className="setting-empty">Belum ada log yang cocok dengan filter.</div>}
+        </div>
+        <div className="setting-save">
+          <span>{logPagination.total || logs.length} aktivitas · halaman {logPagination.page || 1} dari {logPagination.pages || 1}</span>
+          <div className="setting-inline">
+            <button className="setting-btn" disabled={(logPagination.page || 1) <= 1} onClick={() => setFilters({ ...filters, page: Math.max(1, (filters.page || 1) - 1) })}>‹ Sebelumnya</button>
+            <button className="setting-btn" disabled={(logPagination.page || 1) >= (logPagination.pages || 1)} onClick={() => setFilters({ ...filters, page: (filters.page || 1) + 1 })}>Berikutnya ›</button>
+            <button className="setting-btn" onClick={() => securityService.downloadLogs('txt', filters)}><Download size={15} /> TXT</button>
+            <button className="setting-btn" onClick={() => securityService.downloadLogs('xlsx', filters)}><Download size={15} /> Excel</button>
+          </div>
+        </div>
       </section>
     ),
     archive: (
