@@ -222,18 +222,20 @@ router.delete("/retur/:id", verifyToken, async (req, res) => {
 // =====================================================================
 
 const { getKeteranganVolumeHarga } = require("../../lib/keteranganVolumeHarga.js");
+const { attachJasaRapFields } = require("../../lib/poJasaHelper");
 
-// Enrich pengajuan dengan keterangan volume/harga dari PO
+// Enrich pengajuan dengan keterangan volume/harga dari PO + RAP Jasa/Borongan
 const enrichPengajuanWithKeterangan = async (pengajuan) => {
   if (!pengajuan?.purchaseOrder) return pengajuan;
   const ket = await getKeteranganVolumeHarga(pengajuan.purchaseOrder).catch((e) => {
     console.error("getKeteranganVolumeHarga error:", e);
     return { ketVolume: "-", ketHarga: "-" };
   });
+  const poWithRap = attachJasaRapFields(pengajuan.purchaseOrder);
   return {
     ...pengajuan,
     purchaseOrder: {
-      ...pengajuan.purchaseOrder,
+      ...poWithRap,
       keteranganVolume: ket.ketVolume,
       keteranganHarga: ket.ketHarga,
     },
@@ -252,23 +254,71 @@ router.get("/pengajuan-bayar/budget-monitoring", async (req, res) => {
       return res.status(400).json({ error: "projectId wajib diisi" });
     }
 
-    // 1. Ambil data RAP Proyek (RabItem + Components)
-    const rabItems = await prisma.rabItem.findMany({
-      where: { projectId },
-      include: { components: true, workCategory: true },
-    });
+    // 1. Ambil data RAP Proyek (RabItem + Components) dan PO Aktif (APPROVED, MENUNGGU_ATASAN, BELUM_APPROVE)
+    const [rabItems, pos] = await Promise.all([
+      prisma.rabItem.findMany({
+        where: { projectId },
+        include: { components: true, workCategory: true },
+      }),
+      prisma.purchaseOrder.findMany({
+        where: {
+          projectId,
+          status: { in: ["APPROVED", "MENUNGGU_ATASAN", "BELUM_APPROVE"] },
+        },
+        include: {
+          items: {
+            include: {
+              materialRequest: {
+                select: {
+                  pricePerUnit: true,
+                  estimatedVolume: true,
+                  itemName: true,
+                },
+              },
+              rabItem: {
+                select: {
+                  rapUnitPrice: true,
+                  rapTotalPrice: true,
+                  rabUnitPrice: true,
+                  volume: true,
+                  name: true,
+                },
+              },
+            },
+          },
+          supplier: { select: { id: true, name: true } },
+          jasa: { select: { id: true, nama: true } },
+        },
+      }),
+    ]);
+
+    // Identifikasi RabItem yang sedang diborongkan aktif (material + upah ikut PO Jasa Borongan)
+    const boronganRabItemIds = new Set();
+    for (const po of pos) {
+      for (const it of po.items || []) {
+        if ((po.isBorongan || it.isBorongan) && !it.isRejected && it.rabItemId) {
+          boronganRabItemIds.add(it.rabItemId);
+        }
+      }
+    }
 
     let rapMaterial = 0;
     let rapJasa = 0;
+    let reclassifiedBoronganRap = 0;
 
     for (const it of rabItems) {
       if (it.isHeaderOnly || it.isByOwner || it.isStip) continue;
       const vol = Number(it.volume || 0);
+      const isItemBorongan = boronganRabItemIds.has(it.id);
+
       if (it.components && it.components.length > 0) {
         for (const comp of it.components) {
           const compLineTotal =
             Number(comp.coefficient || 0) * Number(comp.unitPrice || 0) * vol;
-          if (comp.section === "UPAH") {
+          if (isItemBorongan) {
+            rapJasa += compLineTotal;
+            if (comp.section !== "UPAH") reclassifiedBoronganRap += compLineTotal;
+          } else if (comp.section === "UPAH") {
             rapJasa += compLineTotal;
           } else {
             // BAHAN dan ALAT dijadikan satu ke Material sesuai permintaan
@@ -282,7 +332,10 @@ router.get("/pengajuan-bayar/budget-monitoring", async (req, res) => {
         const isManualJasa =
           it.manualPoTarget === "JASA" ||
           (it.manualPoTarget !== "MATERIAL" && it.category && /upah|jasa/i.test(it.category));
-        if (isManualJasa) {
+        if (isItemBorongan) {
+          rapJasa += itemTotal;
+          if (!isManualJasa) reclassifiedBoronganRap += itemTotal;
+        } else if (isManualJasa) {
           rapJasa += itemTotal;
         } else {
           rapMaterial += itemTotal;
@@ -291,32 +344,6 @@ router.get("/pengajuan-bayar/budget-monitoring", async (req, res) => {
     }
 
     const totalRap = rapMaterial + rapJasa;
-
-    // 2. Ambil PO Aktif (APPROVED, MENUNGGU_ATASAN, BELUM_APPROVE)
-    const pos = await prisma.purchaseOrder.findMany({
-      where: {
-        projectId,
-        status: { in: ["APPROVED", "MENUNGGU_ATASAN", "BELUM_APPROVE"] },
-      },
-      include: {
-        items: {
-          include: {
-            materialRequest: {
-              select: {
-                pricePerUnit: true,
-                estimatedVolume: true,
-                itemName: true,
-              },
-            },
-            rabItem: {
-              select: { rapUnitPrice: true, volume: true, name: true },
-            },
-          },
-        },
-        supplier: { select: { id: true, name: true } },
-        jasa: { select: { id: true, nama: true } },
-      },
-    });
 
     let orderedMaterial = 0;
     let orderedJasa = 0;
@@ -344,6 +371,49 @@ router.get("/pengajuan-bayar/budget-monitoring", async (req, res) => {
 
       // Deteksi over budget pada level item
       for (const it of po.items) {
+        if (it.isRejected) continue;
+
+        if (po.isBorongan || it.isBorongan) {
+          const rapVol = Number(it.rabItem?.volume || 0);
+          const rapUnitPrice = Number(it.rabItem?.rapUnitPrice || 0) || Number(it.rabItem?.rabUnitPrice || 0);
+          const rapRowTotal =
+            Number(it.rabItem?.rapTotalPrice || 0) > 0
+              ? Number(it.rabItem.rapTotalPrice)
+              : rapVol * rapUnitPrice;
+          const poItemTotal = Number(it.total || 0);
+          const poQty = Number(it.qty || 0);
+
+          const isOverHarga = rapRowTotal > 0 && poItemTotal > rapRowTotal;
+          const isOverVol = !it.isLumpSum && rapVol > 0 && poQty > rapVol;
+
+          if (isOverHarga || isOverVol) {
+            overPoIdSet.add(po.id);
+            const nominalOver = Math.max(0, poItemTotal - rapRowTotal);
+            overItems.push({
+              poId: po.id,
+              poNumber: po.poNumber || `PO-${po.id.slice(0, 8)}`,
+              kategoriPO: po.kategoriPO,
+              isBorongan: true,
+              isLumpSum: Boolean(it.isLumpSum),
+              supplierOrJasa: po.jasa?.nama || "-",
+              description: it.description,
+              qty: poQty,
+              unit: it.unit,
+              unitPrice: Number(it.unitPrice || 0),
+              total: poItemTotal,
+              rapUnitPrice,
+              rapRowTotal,
+              rapVol,
+              diffHarga: isOverHarga ? nominalOver : 0,
+              diffVol: isOverVol ? poQty - rapVol : 0,
+              nominalOver,
+              isOverHarga,
+              isOverVol,
+            });
+          }
+          continue;
+        }
+
         const rapPrice = Number(
           it.materialRequest?.pricePerUnit || it.rabItem?.rapUnitPrice || 0,
         );
@@ -401,6 +471,7 @@ router.get("/pengajuan-bayar/budget-monitoring", async (req, res) => {
         material: rapMaterial,
         jasa: rapJasa,
         total: totalRap,
+        reclassifiedBoronganRap,
       },
       ordered: {
         material: orderedMaterial,
@@ -516,6 +587,7 @@ router.get("/pengajuan-bayar", async (req, res) => {
               orderBy: { id: "asc" },
               include: {
                 materialRequest: { select: { estimatedVolume: true, pricePerUnit: true, itemName: true } },
+                rabItem: { include: { components: true } },
               },
             },
           },
@@ -562,6 +634,7 @@ router.get("/pengajuan-bayar/inbox-atasan", async (req, res) => {
               orderBy: { id: "asc" },
               include: {
                 materialRequest: { select: { estimatedVolume: true, pricePerUnit: true, itemName: true } },
+                rabItem: { include: { components: true } },
               },
             },
           },
@@ -598,7 +671,13 @@ router.get("/pengajuan-bayar/inbox-finance", async (req, res) => {
             supplier: { select: { id: true, name: true } },
             jasa: { select: { id: true, nama: true } },
             project: { select: { id: true, name: true } },
-            items: { orderBy: { id: "asc" } },
+            items: {
+              orderBy: { id: "asc" },
+              include: {
+                materialRequest: { select: { estimatedVolume: true, pricePerUnit: true, itemName: true } },
+                rabItem: { include: { components: true } },
+              },
+            },
           },
         },
         pembayaran: true,
@@ -767,7 +846,13 @@ router.get("/pengajuan-bayar/:id", async (req, res) => {
             supplier: true,
             jasa: true,
             project: { select: { id: true, name: true } },
-            items: { orderBy: { id: "asc" } },
+            items: {
+              orderBy: { id: "asc" },
+              include: {
+                materialRequest: { select: { estimatedVolume: true, pricePerUnit: true, itemName: true } },
+                rabItem: { include: { components: true } },
+              },
+            },
           },
         },
         approvedBy: { select: { name: true, id: true } },
@@ -779,7 +864,8 @@ router.get("/pengajuan-bayar/:id", async (req, res) => {
       return res
         .status(404)
         .json({ error: "Pengajuan pembayaran tidak ditemukan" });
-    res.json(pengajuan);
+    const enriched = await enrichPengajuanWithKeterangan(pengajuan);
+    res.json(enriched);
   } catch (error) {
     console.error("Get Pengajuan Bayar Detail Error:", error);
     res.status(500).json({ error: "Gagal mengambil detail pengajuan bayar" });
@@ -1380,14 +1466,40 @@ router.put(
         });
 
         if (existing.poId) {
-          await prisma.purchaseOrder.update({
-            where: { id: existing.poId },
-            data: {
-              status: "REJECTED",
-              rejectedById: req.user?.userId || null,
-              rejectedAt: new Date(),
-              rejectReason: reason,
-            },
+          await prisma.$transaction(async (tx) => {
+            await tx.purchaseOrder.update({
+              where: { id: existing.poId },
+              data: {
+                status: "REJECTED",
+                rejectedById: req.user?.userId || null,
+                rejectedAt: new Date(),
+                rejectReason: reason,
+              },
+            });
+            for (const rej of rejectedItems) {
+              await tx.purchaseOrderItem.update({
+                where: { id: rej.id },
+                data: {
+                  isRejected: true,
+                  keteranganHarga: rej.rejectReason
+                    ? `[Ditolak: ${rej.rejectReason}]`
+                    : "[Ditolak Atasan]",
+                },
+              });
+            }
+            for (const it of poItems) {
+              if (!it.materialRequestId) continue;
+              const mrItem = await tx.materialRequestItem.findUnique({
+                where: { id: it.materialRequestId },
+                select: { id: true, orderedVolume: true },
+              });
+              if (!mrItem) continue;
+              const rolledBack = Math.max(0, Number(mrItem.orderedVolume || 0) - Number(it.qty || 0));
+              await tx.materialRequestItem.update({
+                where: { id: mrItem.id },
+                data: { orderedVolume: rolledBack },
+              });
+            }
           });
         }
 
@@ -1421,33 +1533,60 @@ router.put(
         },
       });
 
-      // Update PO
+      // Update PO + tandai item approved/rejected + rollback MR bila ada item ditolak
       if (existing.poId) {
-        await prisma.purchaseOrder.update({
-          where: { id: existing.poId },
-          data: {
-            status: "APPROVED",
-            approvedById: req.user?.userId || null,
-            approvedAt: new Date(),
-            subTotal: approvedTotal,
-            grandTotal: approvedTotal,
-            rejectReason: null,
-            rejectedAt: null,
-            rejectedById: null,
-          },
-        });
-
-        // Catat alasan reject pada baris PurchaseOrderItem yang ditolak
-        for (const rej of rejectedItems) {
-          await prisma.purchaseOrderItem.update({
-            where: { id: rej.id },
+        await prisma.$transaction(async (tx) => {
+          await tx.purchaseOrder.update({
+            where: { id: existing.poId },
             data: {
-              keteranganHarga: rej.rejectReason
-                ? `[Ditolak: ${rej.rejectReason}]`
-                : "[Ditolak Atasan]",
+              status: "APPROVED",
+              approvedById: req.user?.userId || null,
+              approvedAt: new Date(),
+              subTotal: approvedTotal,
+              grandTotal: approvedTotal,
+              rejectReason: null,
+              rejectedAt: null,
+              rejectedById: null,
             },
           });
-        }
+
+          for (const app of approvedItems) {
+            await tx.purchaseOrderItem.update({
+              where: { id: app.id },
+              data: { isRejected: false },
+            });
+          }
+
+          for (const rej of rejectedItems) {
+            await tx.purchaseOrderItem.update({
+              where: { id: rej.id },
+              data: {
+                isRejected: true,
+                keteranganHarga: rej.rejectReason
+                  ? `[Ditolak: ${rej.rejectReason}]`
+                  : "[Ditolak Atasan]",
+              },
+            });
+
+            const rawPoItem = poItems.find((p) => p.id === rej.id);
+            if (rawPoItem?.materialRequestId) {
+              const mrItem = await tx.materialRequestItem.findUnique({
+                where: { id: rawPoItem.materialRequestId },
+                select: { id: true, orderedVolume: true },
+              });
+              if (mrItem) {
+                const rolledBack = Math.max(
+                  0,
+                  Number(mrItem.orderedVolume || 0) - Number(rawPoItem.qty || 0),
+                );
+                await tx.materialRequestItem.update({
+                  where: { id: mrItem.id },
+                  data: { orderedVolume: rolledBack },
+                });
+              }
+            }
+          }
+        });
 
         // Siapkan draft PembayaranSupplier default
         const sudahAda = await prisma.pembayaranSupplier.findFirst({
@@ -1899,6 +2038,39 @@ router.get("/pembayaran-supplier", async (req, res) => {
  * GET /api/pembayaran-supplier/:id
  */
 
+router.get("/pembayaran-supplier/po/:poId/jo-progress", async (req, res) => {
+  try {
+    const po = await prisma.purchaseOrder.findUnique({
+      where: { id: req.params.poId },
+      include: {
+        project: true,
+        items: true,
+      },
+    });
+    if (!po) return res.status(404).json({ error: "PO tidak ditemukan" });
+
+    const existingPembayarans = await prisma.pembayaranSupplier.findMany({
+      where: { poId: po.id },
+      select: { totalTerbayar: true, jumlahBayar: true },
+    });
+    const totalTerbayar = existingPembayarans.reduce(
+      (sum, p) => sum + Math.max(0, Number(p.totalTerbayar || p.jumlahBayar || 0)),
+      0,
+    );
+    const totalTagihan = Math.max(0, Number(po.grandTotal || po.subTotal || 0));
+
+    const joData = await computePoJasaSubconProgress(prisma, {
+      po,
+      projectId: po.projectId || null,
+      totalTagihan,
+      totalTerbayar,
+    });
+    res.json(joData);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get("/pembayaran-supplier/:id/jo-progress", async (req, res) => {
   try {
     const pembayaran = await prisma.pembayaranSupplier.findUnique({
@@ -2038,13 +2210,18 @@ router.post("/pembayaran-supplier", verifyToken, async (req, res) => {
         totalTagihan,
         totalTerbayar: 0,
       });
+      if (!joData.hasSignedSpk) {
+        return res.status(400).json({
+          error: "Invoice Jasa belum bisa dibuat sebelum SPK Subcon ditandatangani.",
+        });
+      }
       maxByProgress = joData.maxPlafonBayar;
     }
 
     if (jumlahBayarInput > 0 && jumlahBayarInput > maxByProgress) {
       return res.status(400).json({
         error: isJasaFlow
-          ? `Nominal bayar melebihi batas progress JO Subcon saat ini (${fmtRp(maxByProgress)}).`
+          ? `Nominal bayar melebihi plafon DP SPK & progress JO Subcon saat ini (${fmtRp(maxByProgress)}). Pastikan SPK sudah ditandatangani (untuk DP) atau progress JO meningkat.`
           : "Jumlah bayar tidak boleh melebihi total tagihan",
       });
     }
@@ -2412,16 +2589,20 @@ router.put("/pembayaran-supplier/:id", verifyToken, async (req, res) => {
         totalTagihan,
         totalTerbayar: isRejectedRevision ? baseTerbayar : existingTerbayar,
       });
-      if (joData.progressJoPercent <= 0 && totalTerbayarBaru > 0) {
+      if (joData.maxPlafonBayar <= 0 && totalTerbayarBaru > 0) {
         return res.status(400).json({
-          error: "Progress Join Opname Subcon (JO Subcon) pekerjaan ini masih 0%. Belum dapat melakukan pembayaran jasa/subkon.",
-          progressJo: 0,
+          error:
+            "Belum dapat melakukan pembayaran jasa/subkon. Pastikan SPK Subcon sudah ditandatangani (jika ada DP) atau progress Join Opname Subcon > 0%.",
+          progressJo: joData.progressJoPercent,
+          dpPlafon: joData.dpPlafon || 0,
         });
       }
       if (totalTerbayarBaru > joData.maxPlafonBayar + 100) {
+        const dpPart = joData.dpPlafon > 0 ? `DP SPK Rp ${joData.dpPlafon.toLocaleString('id-ID')} + ` : "";
         return res.status(400).json({
-          error: `Total pembayaran (Rp ${totalTerbayarBaru.toLocaleString('id-ID')}) melebihi plafon progress Join Opname Subcon (${joData.progressJoPercent}% = Rp ${joData.maxPlafonBayar.toLocaleString('id-ID')}). Maksimal pembayaran saat ini: Rp ${joData.sisaPlafonBayar.toLocaleString('id-ID')}`,
+          error: `Total pembayaran (Rp ${totalTerbayarBaru.toLocaleString('id-ID')}) melebihi plafon (${dpPart}Progress JO ${joData.progressJoPercent}% = Rp ${joData.maxPlafonBayar.toLocaleString('id-ID')}). Maksimal pembayaran saat ini: Rp ${joData.sisaPlafonBayar.toLocaleString('id-ID')}`,
           progressJo: joData.progressJoPercent,
+          dpPlafon: joData.dpPlafon || 0,
           maxPlafon: joData.maxPlafonBayar,
           sisaPlafon: joData.sisaPlafonBayar,
         });
@@ -2694,8 +2875,9 @@ router.put(
         },
       });
 
-      // Jika linked ke pengajuan, sinkronkan statusnya
-      if (existing.pengajuanId) {
+      // Jika linked ke pengajuan yang masih PENDING, sinkronkan ke APPROVED_FINANCE
+      // Jangan pernah menurunkan status pengajuan yang sudah APPROVED!
+      if (existing.pengajuanId && existing.pengajuan?.status === "PENDING") {
         await prisma.pengajuanPembayaran.update({
           where: { id: existing.pengajuanId },
           data: {
@@ -2779,6 +2961,18 @@ router.put(
           pengajuan: true,
         },
       });
+
+      // Pulihkan status pengajuan ke APPROVED bila sebelumnya sempat turun ke APPROVED_FINANCE saat PO sudah APPROVED
+      if (
+        existing.pengajuanId &&
+        existing.pengajuan?.status === "APPROVED_FINANCE" &&
+        updated.purchaseOrder?.status === "APPROVED"
+      ) {
+        await prisma.pengajuanPembayaran.update({
+          where: { id: existing.pengajuanId },
+          data: { status: "APPROVED" },
+        }).catch(() => {});
+      }
 
       res.json({
         message: "Pembayaran berhasil disetujui Atasan (Siap Kirim ke Kas/Bank)",

@@ -138,6 +138,12 @@ export const purchasingService = {
   getPembayaranDetail: (id) => {
     return fetchAPI(`/pembayaran-supplier/${id}`, { headers: getAuthHeaders() });
   },
+  getPembayaranJoProgress: (id) => {
+    return fetchAPI(`/pembayaran-supplier/${id}/jo-progress`, { headers: getAuthHeaders() });
+  },
+  getPoJoProgress: (poId) => {
+    return fetchAPI(`/pembayaran-supplier/po/${poId}/jo-progress`, { headers: getAuthHeaders() });
+  },
   createPembayaran: (data) => {
     return fetchAPI('/pembayaran-supplier', {
       method: 'POST',

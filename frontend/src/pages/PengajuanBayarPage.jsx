@@ -1081,7 +1081,7 @@ const PengajuanBayarPage = ({ initialProjectId = null }) => {
                                 po.kategoriPO,
                               )}`}
                             >
-                              {typeLabel(po.kategoriPO)}
+                              {po.isBorongan ? 'JASA • BORONGAN' : typeLabel(po.kategoriPO)}
                             </span>
                           </td>
 
@@ -1265,24 +1265,31 @@ const PengajuanBayarPage = ({ initialProjectId = null }) => {
                                     </thead>
                                     <tbody>
                                       {poItems.map((it) => {
+                                        const isBorItem = Boolean(po.isBorongan || it.isBorongan);
                                         const rapData = getRapForJasa(it);
                                         const rapVol =
+                                          (it.rapQty !== undefined && it.rapQty !== null ? Number(it.rapQty) : 0) ||
                                           it.materialRequest?.estimatedVolume ||
                                           it.estimatedVolume ||
                                           rapData?.volume ||
                                           0;
                                         const rapPrice =
+                                          (it.rapPrice !== undefined && it.rapPrice !== null ? Number(it.rapPrice) : 0) ||
                                           it.materialRequest?.pricePerUnit ||
                                           it.pricePerUnit ||
                                           rapData?.rapUnitPrice ||
                                           0;
+                                        const rapRowTotal =
+                                          (it.rapTotal !== undefined && it.rapTotal !== null ? Number(it.rapTotal) : 0) ||
+                                          Number(rapData?.rapTotalPrice || 0) ||
+                                          rapVol * rapPrice;
 
-                                        const isOverH =
-                                          rapPrice > 0 &&
-                                          Number(it.unitPrice || 0) > rapPrice;
-                                        const isOverV =
-                                          rapVol > 0 &&
-                                          Number(it.qty || 0) > rapVol;
+                                        const isOverH = isBorItem
+                                          ? rapRowTotal > 0 && Number(it.total || 0) > rapRowTotal
+                                          : rapPrice > 0 && Number(it.unitPrice || 0) > rapPrice;
+                                        const isOverV = isBorItem
+                                          ? !it.isLumpSum && rapVol > 0 && Number(it.qty || 0) > rapVol
+                                          : rapVol > 0 && Number(it.qty || 0) > rapVol;
 
                                         const itemDec =
                                           decisionsMap[it.id] || {
@@ -1375,7 +1382,7 @@ const PengajuanBayarPage = ({ initialProjectId = null }) => {
 
                                                 {/* Badge Historis jika sudah final */}
                                                 {!isSelectable &&
-                                                  (historicalRejected ? (
+                                                  (historicalRejected || it.isRejected ? (
                                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/30">
                                                       Ditolak
                                                     </span>
@@ -1384,7 +1391,25 @@ const PengajuanBayarPage = ({ initialProjectId = null }) => {
                                                       Disetujui
                                                     </span>
                                                   ))}
+                                                {isBorItem && (
+                                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                                                    Borongan
+                                                  </span>
+                                                )}
                                               </div>
+
+                                              {isBorItem && Array.isArray(it.bundledComponents) && it.bundledComponents.length > 0 && (
+                                                <div className="mt-1.5 flex flex-wrap gap-1">
+                                                  {it.bundledComponents.map((comp, cIdx) => (
+                                                    <span
+                                                      key={cIdx}
+                                                      className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-[#cbd5e1] border border-white/10"
+                                                    >
+                                                      [{comp.section}] {comp.name} ({fmtNum(comp.volume)} {comp.unit})
+                                                    </span>
+                                                  ))}
+                                                </div>
+                                              )}
 
                                               {/* Input Alasan jika di-Reject */}
                                               {isSelectable && !isItemApproved && (
@@ -1420,7 +1445,12 @@ const PengajuanBayarPage = ({ initialProjectId = null }) => {
                                               {fmtNum(it.qty || 0)}
                                             </td>
                                             <td className="px-3 py-2 text-[#ccc]">
-                                              {it.unit || '-'}
+                                              <div>{it.unit || '-'}</div>
+                                              {it.isLumpSum && (
+                                                <span className="text-[10px] text-amber-300 block">
+                                                  eks {fmtNum(it.originalQty || rapVol)} {it.originalUnit || ''}
+                                                </span>
+                                              )}
                                             </td>
                                             <td className="px-3 py-2 text-right font-mono text-[#ccc]">
                                               {fmtRp(it.unitPrice)}
@@ -1431,7 +1461,18 @@ const PengajuanBayarPage = ({ initialProjectId = null }) => {
 
                                             {/* Komparasi RAP */}
                                             <td className="px-3 py-2 text-right text-[11px] text-[#888] font-mono">
-                                              {rapPrice > 0 ? (
+                                              {isBorItem ? (
+                                                rapRowTotal > 0 ? (
+                                                  <div>
+                                                    <span>Total: {fmtRp(rapRowTotal)}</span>
+                                                    <span className="text-[#555] text-[10px] block">
+                                                      Vol: {fmtNum(it.originalQty || rapVol)} {it.originalUnit || ''}
+                                                    </span>
+                                                  </div>
+                                                ) : (
+                                                  <span className="text-[#555]">-</span>
+                                                )
+                                              ) : rapPrice > 0 ? (
                                                 <div>
                                                   <span>{fmtRp(rapPrice)}</span>
                                                   <span className="text-[#555] text-[10px] block">
@@ -1445,7 +1486,30 @@ const PengajuanBayarPage = ({ initialProjectId = null }) => {
 
                                             {/* Keterangan Over */}
                                             <td className="px-3 py-2 text-right">
-                                              {isOverH || isOverV ? (
+                                              {isBorItem ? (
+                                                rapRowTotal > 0 ? (
+                                                  (() => {
+                                                    const diffTot = Math.round(Number(it.total || 0) - rapRowTotal);
+                                                    if (diffTot > 0) {
+                                                      return (
+                                                        <span className="text-[11px] font-semibold text-red-400">
+                                                          Over RAP +{fmtRp(diffTot)}
+                                                        </span>
+                                                      );
+                                                    }
+                                                    if (diffTot < 0) {
+                                                      return (
+                                                        <span className="text-[11px] font-semibold text-green-400">
+                                                          Under RAP {fmtRp(Math.abs(diffTot))}
+                                                        </span>
+                                                      );
+                                                    }
+                                                    return <span className="text-green-400 text-[11px]">Sesuai RAP</span>;
+                                                  })()
+                                                ) : (
+                                                  <span className="text-[#555] text-[11px]">-</span>
+                                                )
+                                              ) : isOverH || isOverV ? (
                                                 <div className="text-[11px] font-semibold text-red-400">
                                                   {isOverH && (
                                                     <span>
@@ -1636,7 +1700,7 @@ const PengajuanBayarPage = ({ initialProjectId = null }) => {
                                 it.kategoriPO,
                               )}`}
                             >
-                              {typeLabel(it.kategoriPO)}
+                              {it.isBorongan ? 'JASA • BORONGAN' : typeLabel(it.kategoriPO)}
                             </span>
                           </td>
                           <td className="px-3 py-2 text-[#ccc]">
@@ -1656,14 +1720,25 @@ const PengajuanBayarPage = ({ initialProjectId = null }) => {
                             </div>
                           </td>
                           <td className="px-3 py-2 text-right font-mono text-[#ccc]">
-                            <div>
-                              <span>{fmtRp(it.unitPrice)}</span>
-                              {it.isOverHarga && (
-                                <span className="block text-[10px] text-red-400">
-                                  RAP: {fmtRp(it.rapUnitPrice)}
-                                </span>
-                              )}
-                            </div>
+                            {it.isBorongan ? (
+                              <div>
+                                <span>{fmtRp(it.total)}</span>
+                                {it.isOverHarga && (
+                                  <span className="block text-[10px] text-red-400">
+                                    RAP Baris: {fmtRp(it.rapRowTotal)}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <div>
+                                <span>{fmtRp(it.unitPrice)}</span>
+                                {it.isOverHarga && (
+                                  <span className="block text-[10px] text-red-400">
+                                    RAP: {fmtRp(it.rapUnitPrice)}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="px-3 py-2 text-right font-mono font-bold text-red-400">
                             +{fmtRp(it.nominalOver)}

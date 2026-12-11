@@ -104,6 +104,7 @@ const subLabelSmStyle = {
 
 const PurchaseOrderJasaPage = () => {
   const [activeTab, setActiveTab] = useState('buat-po');
+  const [poMode, setPoMode] = useState('borongan'); // 'borongan' | 'upah'
   const [projectId, setProjectId] = useState(null);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
@@ -114,6 +115,7 @@ const PurchaseOrderJasaPage = () => {
   const [editingItems, setEditingItems] = useState([]);
 
   const [rapItems, setRapItems] = useState([]);
+  const [boronganItems, setBoronganItems] = useState([]);
   const [loadingRap, setLoadingRap] = useState(false);
   const [rabFinanceLocked, setRabFinanceLocked] = useState(true);
 
@@ -171,6 +173,7 @@ const PurchaseOrderJasaPage = () => {
   const fetchRapPlan = useCallback(async () => {
     if (!projectId) {
       setRapItems([]);
+      setBoronganItems([]);
       setRabFinanceLocked(true);
       return;
     }
@@ -179,10 +182,12 @@ const PurchaseOrderJasaPage = () => {
       const data = await poService.getPOJasaRapPlan(projectId);
       setRabFinanceLocked(data?.locked !== false);
       setRapItems(Array.isArray(data?.items) ? data.items : []);
+      setBoronganItems(Array.isArray(data?.boronganItems) ? data.boronganItems : []);
     } catch (error) {
       toast.error('Gagal memuat RAP plan untuk PO Jasa');
       setRabFinanceLocked(true);
       setRapItems([]);
+      setBoronganItems([]);
     } finally {
       setLoadingRap(false);
     }
@@ -213,7 +218,9 @@ const PurchaseOrderJasaPage = () => {
     return rapItems.map((rap) => {
       const histories = [];
       poJasaProject.forEach((po) => {
+        if (po.isBorongan) return;
         (po.items || []).forEach((it) => {
+          if (it.isBorongan) return;
           const sameRab = Boolean(rap.rabItemId && it.rabItemId && rap.rabItemId === it.rabItemId);
           const sameDesc = String(it.description || '').trim().toLowerCase() === String(rap.itemName || '').trim().toLowerCase();
           if (!sameDesc || (rap.rabItemId && it.rabItemId && !sameRab)) return;
@@ -223,6 +230,7 @@ const PurchaseOrderJasaPage = () => {
             tanggal: po.tanggal,
             jasaName: po.jasa?.nama || po.supplier?.name || '-',
             status: po.status,
+            isRejectedItem: Boolean(it.isRejected),
             rejectReason: po.rejectReason || null,
             caraPembayaran: po.caraPembayaran,
             qty: Number(it.qty || 0),
@@ -232,14 +240,14 @@ const PurchaseOrderJasaPage = () => {
         });
       });
 
-      const activeHistories = histories.filter((h) => h.status !== 'REJECTED');
-      const rejectedHistories = histories.filter((h) => h.status === 'REJECTED');
+      const activeHistories = histories.filter((h) => h.status !== 'REJECTED' && !h.isRejectedItem);
+      const rejectedHistories = histories.filter((h) => h.status === 'REJECTED' || h.isRejectedItem);
       const approvedQty = activeHistories
         .filter((h) => h.status === 'APPROVED')
         .reduce((sum, h) => sum + Number(h.qty || 0), 0);
       const hasPendingFinance = activeHistories.some((h) => h.status === 'BELUM_APPROVE');
       const hasPendingAtasan = activeHistories.some((h) => h.status === 'MENUNGGU_ATASAN');
-      const hasPendingApproval = hasPendingFinance || hasPendingAtasan;
+      const hasPendingApproval = hasPendingFinance || hasPendingAtasan || Boolean(rap.lockedByBoronganPo);
       const hasRejected = rejectedHistories.length > 0;
       const latestRejected = rejectedHistories[rejectedHistories.length - 1] || null;
 
@@ -250,7 +258,10 @@ const PurchaseOrderJasaPage = () => {
       let overUnderNotes = rap.notes || null;
       let noteTone;
 
-      if (orderedQty === 0) {
+      if (rap.lockedByBoronganPo) {
+        overUnderNotes = `Terkunci PO Borongan (${rap.lockedByBoronganPo})`;
+        noteTone = '#d8b4fe';
+      } else if (orderedQty === 0) {
         if (hasRejected) {
           const rejNote = `PO ditolak (${latestRejected?.poNumber || 'PO'})${latestRejected?.rejectReason ? `: ${latestRejected.rejectReason}` : ''}`;
           overUnderNotes = overUnderNotes ? `${overUnderNotes}; ${rejNote}` : rejNote;
@@ -284,18 +295,113 @@ const PurchaseOrderJasaPage = () => {
     });
   }, [rapItems, poJasaProject]);
 
+  const boronganWithHistory = useMemo(() => {
+    return boronganItems.map((row) => {
+      const histories = [];
+      poJasaProject.forEach((po) => {
+        if (!po.isBorongan) return;
+        (po.items || []).forEach((it) => {
+          if (!it.isBorongan) return;
+          if (!row.rabItemId || it.rabItemId !== row.rabItemId) return;
+          histories.push({
+            poId: po.id,
+            poNumber: po.poNumber,
+            tanggal: po.tanggal,
+            jasaName: po.jasa?.nama || po.supplier?.name || '-',
+            status: po.status,
+            isRejectedItem: Boolean(it.isRejected),
+            isLumpSum: Boolean(it.isLumpSum),
+            originalQty: it.originalQty,
+            originalUnit: it.originalUnit,
+            unit: it.unit,
+            rejectReason: it.isRejected ? (it.keteranganHarga || 'Ditolak atasan') : (po.rejectReason || null),
+            caraPembayaran: po.caraPembayaran,
+            qty: Number(it.qty || 0),
+            unitPrice: Number(it.unitPrice || 0),
+            total: Number(it.total || 0),
+          });
+        });
+      });
+
+      const activeHistories = histories.filter((h) => h.status !== 'REJECTED' && !h.isRejectedItem);
+      const rejectedHistories = histories.filter((h) => h.status === 'REJECTED' || h.isRejectedItem);
+      const activePo = activeHistories[0] || null;
+      const hasPendingFinance = activeHistories.some((h) => h.status === 'BELUM_APPROVE');
+      const hasPendingAtasan = activeHistories.some((h) => h.status === 'MENUNGGU_ATASAN');
+      const hasApprovedBorongan = activeHistories.some((h) => h.status === 'APPROVED');
+      const lockedByNonBor = Array.isArray(row.lockedByNonBoronganPo) && row.lockedByNonBoronganPo.length > 0;
+      const isSelectionBlocked = Boolean(activePo || lockedByNonBor);
+
+      const rapTotal = Number(row.rapTotal || 0);
+      const dealTotal = activeHistories.reduce((sum, h) => sum + Number(h.total || 0), 0);
+      const diffRp = Math.round(dealTotal - rapTotal);
+
+      let overUnderNotes = row.notes || null;
+      let noteTone = '#888';
+
+      if (lockedByNonBor) {
+        overUnderNotes = `Terkunci PO terpisah (${row.lockedByNonBoronganPo.join(', ')})`;
+        noteTone = '#f97316';
+      } else if (activePo) {
+        if (rapTotal > 0) {
+          if (diffRp > 0) {
+            overUnderNotes = `Over RAP +${fmtRp(diffRp)}`;
+            noteTone = '#ef4444';
+          } else if (diffRp < 0) {
+            overUnderNotes = `Hemat / Under RAP ${fmtRp(Math.abs(diffRp))}`;
+            noteTone = '#22c55e';
+          } else {
+            overUnderNotes = 'Sesuai RAP';
+            noteTone = '#22c55e';
+          }
+        } else {
+          overUnderNotes = `Sudah PO (${activePo.poNumber})`;
+          noteTone = '#22c55e';
+        }
+      } else if (rejectedHistories.length > 0) {
+        const latestRej = rejectedHistories[rejectedHistories.length - 1];
+        overUnderNotes = `Ditolak (${latestRej.poNumber})${latestRej.rejectReason ? `: ${latestRej.rejectReason}` : ''}`;
+        noteTone = '#f87171';
+      } else {
+        overUnderNotes = overUnderNotes || 'Siap diborongkan';
+      }
+
+      return {
+        ...row,
+        rapQty: Number(row.rapQty || 0),
+        rapPrice: Number(row.rapPrice || 0),
+        rapTotal,
+        dealTotal,
+        orderedQty: activePo ? activePo.qty : 0,
+        hasPendingFinance,
+        hasPendingAtasan,
+        hasPendingApproval: isSelectionBlocked,
+        hasApprovedBorongan,
+        hasActiveBorongan: Boolean(activePo),
+        activePoNumber: activePo?.poNumber || row.activeBoronganPo?.poNumber || null,
+        hasRejected: rejectedHistories.length > 0,
+        lockedByNonBor,
+        noteTone,
+        histories,
+        overUnderNotes,
+      };
+    });
+  }, [boronganItems, poJasaProject]);
+
+  const activeSourceRows = poMode === 'borongan' ? boronganWithHistory : rapWithHistory;
+
   const availableCategories = useMemo(() => {
     const set = new Set();
-    rapWithHistory.forEach((r) => {
+    activeSourceRows.forEach((r) => {
       const code = r.parentWorkCategoryCode || r.workCategoryCode;
       if (code) set.add(code.toUpperCase());
     });
     return Array.from(set).sort();
-  }, [rapWithHistory]);
+  }, [activeSourceRows]);
 
   const availableSubCategories = useMemo(() => {
     const set = new Set();
-    rapWithHistory.forEach((r) => {
+    activeSourceRows.forEach((r) => {
       const cat = r.parentWorkCategoryCode || r.workCategoryCode;
       if (!selectedCategory || selectedCategory === 'ALL' || String(cat || '').toUpperCase() === selectedCategory.toUpperCase()) {
         const sub = r.parentWorkSubCategoryCode || r.workSubCategoryCode || r.parentWorkSubCategoryName || r.workSubCategoryName;
@@ -303,10 +409,10 @@ const PurchaseOrderJasaPage = () => {
       }
     });
     return Array.from(set).sort();
-  }, [rapWithHistory, selectedCategory]);
+  }, [activeSourceRows, selectedCategory]);
 
   const filteredRapRows = useMemo(() => {
-    let rows = rapWithHistory;
+    let rows = activeSourceRows;
 
     if (selectedCategory && selectedCategory !== 'ALL') {
       rows = rows.filter((row) => {
@@ -343,7 +449,7 @@ const PurchaseOrderJasaPage = () => {
       );
       return cocokRow || cocokRiwayat;
     });
-  }, [rapWithHistory, search, selectedCategory, selectedSubCategory]);
+  }, [activeSourceRows, search, selectedCategory, selectedSubCategory]);
 
   const groupedRows = useMemo(() => {
     const groups = {};
@@ -358,7 +464,19 @@ const PurchaseOrderJasaPage = () => {
   }, [filteredRapRows]);
 
   const toggleSelect = (row) => {
-    if (row.hasPendingApproval) {
+    if (poMode === 'borongan') {
+      if (row.lockedByNonBor) {
+        toast.error(`Baris "${row.itemName}" terkunci karena sudah ada PO Material/Upah (${row.lockedByNonBoronganPo.join(', ')}).`);
+        return;
+      }
+      if (row.hasActiveBorongan) {
+        toast.error(`Baris "${row.itemName}" sudah masuk PO Borongan aktif (${row.activePoNumber}).`);
+        return;
+      }
+    } else if (row.lockedByBoronganPo) {
+      toast.error(`Item "${row.itemName}" terkunci oleh PO Borongan (${row.lockedByBoronganPo}).`);
+      return;
+    } else if (row.hasPendingApproval) {
       toast.error(`Item "${row.itemName}" masih menunggu approval dan belum bisa dibuatkan PO baru.`);
       return;
     }
@@ -367,19 +485,27 @@ const PurchaseOrderJasaPage = () => {
       const exists = prev.some((x) => (x.uniqueId || x.rabItemId) === uId);
       if (exists) return prev.filter((x) => (x.uniqueId || x.rabItemId) !== uId);
 
-      const suggestedQty = Number(row.remainingQty) > 0 ? Number(row.remainingQty) : Number(row.rapQty || 0);
+      const suggestedQty = poMode === 'borongan'
+        ? Number(row.rapQty || 0)
+        : (Number(row.remainingQty) > 0 ? Number(row.remainingQty) : Number(row.rapQty || 0));
       return [
         ...prev,
         {
           id: uId,
           uniqueId: uId,
           rabItemId: row.rabItemId,
+          isBoronganRow: poMode === 'borongan',
           itemName: row.itemName,
           description: row.itemName,
           unit: row.unit || '-',
+          originalQty: Number(row.rapQty || 0),
+          originalUnit: row.unit || '-',
           rapQty: Number(suggestedQty || 0),
           rapPrice: Number(row.rapPrice || 0),
-          rapTotal: Number(suggestedQty || 0) * Number(row.rapPrice || 0),
+          rapTotal: poMode === 'borongan'
+            ? Number(row.rapTotal || 0)
+            : Number(suggestedQty || 0) * Number(row.rapPrice || 0),
+          bundledComponents: row.bundledComponents || [],
           notes: '',
           groupName: row.groupName,
           jobName: row.jobName,
@@ -417,10 +543,13 @@ const PurchaseOrderJasaPage = () => {
   };
 
   const handleEditPo = (po) => {
+    const isBorPo = Boolean(po.isBorongan || (po.items || []).some((it) => it.isBorongan));
     setEditingPo(po);
     setEditingItems(
       (po.items || []).map((it) => {
-        const matchedRap = rapItems.find((r) => {
+        const sourceList = isBorPo ? boronganItems : rapItems;
+        const matchedRap = sourceList.find((r) => {
+          if (isBorPo) return Boolean(it.rabItemId && r.rabItemId === it.rabItemId);
           const sameDesc = String(r.itemName || '').trim().toLowerCase() === String(it.description || '').trim().toLowerCase();
           const sameRab = !it.rabItemId || !r.rabItemId || r.rabItemId === it.rabItemId;
           return sameDesc && sameRab;
@@ -428,14 +557,22 @@ const PurchaseOrderJasaPage = () => {
         return {
           id: it.id,
           rabItemId: it.rabItemId || matchedRap?.rabItemId || null,
+          isBorongan: isBorPo,
+          isLumpSum: Boolean(it.isLumpSum),
+          originalQty: it.originalQty ?? matchedRap?.rapQty ?? Number(it.qty || 0),
+          originalUnit: it.originalUnit || matchedRap?.unit || it.unit,
           itemName: it.description,
           description: it.description,
           unit: it.unit,
           qtyBeli: Number(it.qty || 0),
           harga: Number(it.unitPrice || 0),
+          totalDeal: Number(it.total || 0),
           rapQty: matchedRap ? Number(matchedRap.rapQty || 0) : Number(it.qty || 0),
           rapPrice: matchedRap ? Number(matchedRap.rapPrice || 0) : Number(it.unitPrice || 0),
-          rapTotal: Number(it.total || 0),
+          rapTotal: matchedRap && matchedRap.rapTotal !== undefined
+            ? Number(matchedRap.rapTotal || 0)
+            : Number(it.total || 0),
+          bundledComponents: it.bundledComponents || matchedRap?.bundledComponents || [],
         };
       }),
     );
@@ -498,11 +635,64 @@ const PurchaseOrderJasaPage = () => {
 
         {activeTab === 'buat-po' && (
           <div className={styles.tabContent}>
+            <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (poMode !== 'borongan') {
+                    setPoMode('borongan');
+                    setSelectedItems([]);
+                    setExpandedItems({});
+                  }
+                }}
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: 8,
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: poMode === 'borongan' ? '1px solid #a855f7' : '1px solid rgba(255,255,255,0.12)',
+                  background: poMode === 'borongan' ? 'rgba(168, 85, 247, 0.2)' : 'rgba(255,255,255,0.03)',
+                  color: poMode === 'borongan' ? '#e9d5ff' : '#aaa',
+                }}
+              >
+                PO Per Baris (Borongan Jasa + Material)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (poMode !== 'upah') {
+                    setPoMode('upah');
+                    setSelectedItems([]);
+                    setExpandedItems({});
+                  }
+                }}
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: 8,
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: poMode === 'upah' ? '1px solid #d4af37' : '1px solid rgba(255,255,255,0.12)',
+                  background: poMode === 'upah' ? 'rgba(212, 175, 55, 0.18)' : 'rgba(255,255,255,0.03)',
+                  color: poMode === 'upah' ? '#fcd34d' : '#aaa',
+                }}
+              >
+                PO Upah Saja (Non-Borongan)
+              </button>
+            </div>
+
             <div className={styles.toolbar}>
               <div>
-                <h3 className={styles.sectionTitle}>Daftar Kebutuhan Jasa (RAP)</h3>
+                <h3 className={styles.sectionTitle}>
+                  {poMode === 'borongan'
+                    ? 'Daftar Pekerjaan Per Baris — Paket Borongan (Jasa + Material)'
+                    : 'Daftar Kebutuhan Jasa / Upah (RAP)'}
+                </h3>
                 <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#888' }}>
-                  Tetap bisa dibuat PO lagi meskipun item sudah pernah di-approve sebelumnya.
+                  {poMode === 'borongan'
+                    ? 'Pilih satu atau beberapa baris pekerjaan untuk diborongkan ke satu subcon. Material di dalam baris terpilih otomatis hilang dari PO Material.'
+                    : 'Tetap bisa dibuat PO lagi meskipun item sudah pernah di-approve sebelumnya (kecuali terkunci PO Borongan).'}
                 </p>
               </div>
               <div style={{ display: 'flex', gap: 10 }}>
@@ -611,10 +801,10 @@ const PurchaseOrderJasaPage = () => {
                       color: selectedCategory === 'ALL' ? '#93c5fd' : '#aaa',
                     }}
                   >
-                    Semua ({rapWithHistory.length})
+                    Semua ({activeSourceRows.length})
                   </button>
                   {availableCategories.map((cat) => {
-                    const count = rapWithHistory.filter((r) => String(r.parentWorkCategoryCode || r.workCategoryCode || '').toUpperCase() === cat).length;
+                    const count = activeSourceRows.filter((r) => String(r.parentWorkCategoryCode || r.workCategoryCode || '').toUpperCase() === cat).length;
                     const isActive = selectedCategory === cat;
                     return (
                       <button
@@ -803,11 +993,15 @@ const PurchaseOrderJasaPage = () => {
                                               <tr>
                                                 <th style={{ width: 40, textAlign: 'center' }}>PILIH</th>
                                                 <th style={{ width: 140 }}>LABEL</th>
-                                                <th>NAMA JASA</th>
+                                                <th>{poMode === 'borongan' ? 'NAMA PEKERJAAN (BARIS)' : 'NAMA JASA'}</th>
                                                 <th>SAT.</th>
                                                 <th className={styles.cellRight}>QTY RAP</th>
-                                                <th className={styles.cellRight}>QTY DI-PO</th>
-                                                <th className={styles.cellRight}>HARGA RAP</th>
+                                                <th className={styles.cellRight}>
+                                                  {poMode === 'borongan' ? 'TOTAL RAP BARIS' : 'QTY DI-PO'}
+                                                </th>
+                                                <th className={styles.cellRight}>
+                                                  {poMode === 'borongan' ? 'HARGA DEAL' : 'HARGA RAP'}
+                                                </th>
                                                 <th style={{ minWidth: 160 }}>CATATAN</th>
                                                 <th style={{ textAlign: 'center' }}>STATUS</th>
                                               </tr>
@@ -824,9 +1018,29 @@ const PurchaseOrderJasaPage = () => {
                                                 const itemSub = row.workSubCategoryCode || row.workSubCategoryName || row.parentWorkSubCategoryCode || row.parentWorkSubCategoryName;
                                                 const itemSubName = row.workSubCategoryName || row.parentWorkSubCategoryName;
 
-                                                let rowStatusLabel = 'Bisa PO Lagi';
+                                                let rowStatusLabel = poMode === 'borongan' ? 'Siap Borong' : 'Bisa PO Lagi';
                                                 let rowStatusClass = styles.statusPending;
-                                                if (row.hasPendingFinance) {
+                                                if (poMode === 'borongan') {
+                                                  if (row.lockedByNonBor) {
+                                                    rowStatusLabel = 'Terkunci PO Terpisah';
+                                                    rowStatusClass = styles.statusRejected;
+                                                  } else if (row.hasPendingFinance) {
+                                                    rowStatusLabel = 'Menunggu Finance';
+                                                    rowStatusClass = styles.statusPending;
+                                                  } else if (row.hasPendingAtasan) {
+                                                    rowStatusLabel = 'Menunggu Atasan';
+                                                    rowStatusClass = styles.statusPending;
+                                                  } else if (row.hasApprovedBorongan) {
+                                                    rowStatusLabel = 'Sudah Diborongkan';
+                                                    rowStatusClass = styles.statusApproved;
+                                                  } else if (row.hasRejected) {
+                                                    rowStatusLabel = 'Ditolak (Bisa PO Lagi)';
+                                                    rowStatusClass = styles.statusRejected;
+                                                  }
+                                                } else if (row.lockedByBoronganPo) {
+                                                  rowStatusLabel = 'Terkunci Borongan';
+                                                  rowStatusClass = styles.statusRejected;
+                                                } else if (row.hasPendingFinance) {
                                                   rowStatusLabel = 'Menunggu Finance';
                                                   rowStatusClass = styles.statusPending;
                                                 } else if (row.hasPendingAtasan) {
@@ -856,7 +1070,7 @@ const PurchaseOrderJasaPage = () => {
                                                           style={row.hasPendingApproval ? { opacity: 0.35, cursor: 'not-allowed' } : undefined}
                                                           title={
                                                             row.hasPendingApproval
-                                                              ? 'Item ini masih menunggu approval dan belum bisa dibuatkan PO baru'
+                                                              ? (row.overUnderNotes || 'Item ini terkunci dan belum bisa dibuatkan PO baru')
                                                               : 'Pilih untuk PO'
                                                           }
                                                         />
@@ -885,20 +1099,36 @@ const PurchaseOrderJasaPage = () => {
                                                         </div>
                                                       </td>
                                                       <td onClick={() => setExpandedItems((p) => ({ ...p, [itemKey]: !p[itemKey] }))} style={{ cursor: 'pointer' }}>
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                                           <ChevronRight
                                                             size={14}
                                                             style={{ transform: isItemOpen ? 'rotate(90deg)' : 'rotate(0deg)', transition: 'transform .2s', color: '#a78bfa' }}
                                                           />
                                                           <span>{row.itemName}</span>
+                                                          {poMode === 'borongan' && (row.materialCount > 0 || row.upahCount > 0) && (
+                                                            <span style={{ fontSize: 10.5, color: '#93c5fd', background: 'rgba(59,130,246,0.12)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 4, padding: '1px 6px' }}>
+                                                              {row.materialCount} material · {row.upahCount} upah
+                                                            </span>
+                                                          )}
                                                         </div>
                                                       </td>
                                                       <td>{row.unit || '-'}</td>
                                                       <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtNum(row.rapQty)}</td>
-                                                      <td className={`${styles.cellMono} ${styles.cellRight}`} style={{ color: row.orderedQty === 0 ? '#888' : getVolumeTone(row.orderedQty, row.rapQty) }}>
-                                                        {fmtNum(row.orderedQty)}
-                                                      </td>
-                                                      <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtRp(row.rapPrice)}</td>
+                                                      {poMode === 'borongan' ? (
+                                                        <>
+                                                          <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtRp(row.rapTotal)}</td>
+                                                          <td className={`${styles.cellMono} ${styles.cellRight}`} style={{ color: row.dealTotal > 0 ? '#facc15' : '#666' }}>
+                                                            {row.dealTotal > 0 ? fmtRp(row.dealTotal) : '-'}
+                                                          </td>
+                                                        </>
+                                                      ) : (
+                                                        <>
+                                                          <td className={`${styles.cellMono} ${styles.cellRight}`} style={{ color: row.orderedQty === 0 ? '#888' : getVolumeTone(row.orderedQty, row.rapQty) }}>
+                                                            {fmtNum(row.orderedQty)}
+                                                          </td>
+                                                          <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtRp(row.rapPrice)}</td>
+                                                        </>
+                                                      )}
                                                       <td style={{ fontSize: 11, color: row.noteTone || '#888' }}>
                                                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                                                           <AlertCircle size={10} /> {row.overUnderNotes || '-'}
@@ -915,7 +1145,33 @@ const PurchaseOrderJasaPage = () => {
                                                       <tr>
                                                         <td colSpan={9} style={{ padding: 0, background: 'rgba(0,0,0,.45)' }}>
                                                           <div style={{ padding: '10px 16px 16px 72px' }}>
-                                                            <h4 style={{ margin: 0, marginBottom: 8, fontSize: 12, color: '#a78bfa' }}>Riwayat PO Jasa</h4>
+                                                            {poMode === 'borongan' && (row.bundledComponents || []).length > 0 && (
+                                                              <div style={{ marginBottom: 14 }}>
+                                                                <h4 style={{ margin: 0, marginBottom: 6, fontSize: 12, color: '#93c5fd' }}>
+                                                                  Komponen Material &amp; Upah Dalam Paket Baris Ini (Tanpa Harga)
+                                                                </h4>
+                                                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                                                  {row.bundledComponents.map((comp, cIdx) => (
+                                                                    <span
+                                                                      key={cIdx}
+                                                                      style={{
+                                                                        fontSize: 11,
+                                                                        padding: '3px 8px',
+                                                                        borderRadius: 5,
+                                                                        background: comp.section === 'UPAH' ? 'rgba(212,175,55,0.1)' : 'rgba(59,130,246,0.1)',
+                                                                        border: comp.section === 'UPAH' ? '1px solid rgba(212,175,55,0.3)' : '1px solid rgba(59,130,246,0.3)',
+                                                                        color: comp.section === 'UPAH' ? '#fcd34d' : '#bfdbfe',
+                                                                      }}
+                                                                    >
+                                                                      [{comp.section}] {comp.name} — {fmtNum(comp.qty)} {comp.unit}
+                                                                    </span>
+                                                                  ))}
+                                                                </div>
+                                                              </div>
+                                                            )}
+                                                            <h4 style={{ margin: 0, marginBottom: 8, fontSize: 12, color: '#a78bfa' }}>
+                                                              {poMode === 'borongan' ? 'Riwayat PO Borongan' : 'Riwayat PO Jasa'}
+                                                            </h4>
                                                             {(row.histories || []).length === 0 ? (
                                                               <p style={{ margin: 0, color: '#666', fontSize: 12 }}>Belum ada PO untuk baris RAP ini.</p>
                                                             ) : (
@@ -927,7 +1183,9 @@ const PurchaseOrderJasaPage = () => {
                                                                     <th style={{ textAlign: 'left', padding: 6, fontSize: 11, color: '#888' }}>JASA</th>
                                                                     <th style={{ textAlign: 'left', padding: 6, fontSize: 11, color: '#888' }}>CARA BAYAR</th>
                                                                     <th style={{ textAlign: 'right', padding: 6, fontSize: 11, color: '#888' }}>QTY</th>
-                                                                    <th style={{ textAlign: 'right', padding: 6, fontSize: 11, color: '#888' }}>HARGA</th>
+                                                                    <th style={{ textAlign: 'right', padding: 6, fontSize: 11, color: '#888' }}>
+                                                                      {poMode === 'borongan' ? 'TOTAL DEAL' : 'HARGA'}
+                                                                    </th>
                                                                     <th style={{ textAlign: 'center', padding: 6, fontSize: 11, color: '#888' }}>AKSI</th>
                                                                   </tr>
                                                                 </thead>
@@ -947,25 +1205,36 @@ const PurchaseOrderJasaPage = () => {
                                                                         <td style={{ padding: 6, fontSize: 12, color: '#ccc' }}>{h.tanggal ? new Date(h.tanggal).toLocaleDateString('id-ID') : '-'}</td>
                                                                         <td style={{ padding: 6, fontSize: 12, color: '#ccc' }}>{h.jasaName || '-'}</td>
                                                                         <td style={{ padding: 6, fontSize: 12, color: '#93c5fd' }}>{h.caraPembayaran || '-'}</td>
-                                                                        <td style={{ padding: 6, fontSize: 12, textAlign: 'right', color: '#eab308' }}>{fmtNum(h.qty)} {row.unit || ''}</td>
-                                                                        <td style={{ padding: 6, fontSize: 12, textAlign: 'right', color: '#ddd' }}>{fmtRp(h.unitPrice)}</td>
+                                                                        <td style={{ padding: 6, fontSize: 12, textAlign: 'right', color: '#eab308' }}>
+                                                                          {fmtNum(h.qty)} {h.unit || row.unit || ''}
+                                                                          {h.isLumpSum && (
+                                                                            <span style={{ display: 'block', fontSize: 10, color: '#fcd34d' }}>
+                                                                              (eks {fmtNum(h.originalQty || row.rapQty)} {h.originalUnit || row.unit})
+                                                                            </span>
+                                                                          )}
+                                                                        </td>
+                                                                        <td style={{ padding: 6, fontSize: 12, textAlign: 'right', color: '#ddd' }}>
+                                                                          {fmtRp(poMode === 'borongan' ? h.total : h.unitPrice)}
+                                                                        </td>
                                                                         <td style={{ padding: 6, textAlign: 'center' }}>
                                                                           {poFull ? (
                                                                             <>
                                                                               <div className={styles.actionCell} style={{ justifyContent: 'center' }}>
-                                                                                <span className={statusChip(poFull.status)}>{statusLabel(poFull.status)}</span>
+                                                                                <span className={statusChip(h.isRejectedItem ? 'REJECTED' : poFull.status)}>
+                                                                                  {h.isRejectedItem ? 'Baris Ditolak' : statusLabel(poFull.status)}
+                                                                                </span>
                                                                                 <button className={styles.printBtn} onClick={(e) => { e.stopPropagation(); poService.printPO(poFull.id); }} title="Cetak PDF">
                                                                                   <Printer size={14} />
                                                                                 </button>
                                                                                 {(poFull.status === 'REJECTED' || poFull.status === 'BELUM_APPROVE') && (
-                                                                                  <button className={styles.printBtn} onClick={(e) => { e.stopPropagation(); handleEditPo(poFull); }} title="Edit PO Jasa">
+                                                                                  <button className={styles.printBtn} onClick={(e) => { e.stopPropagation(); handleEditPo(poFull); }} title="Edit PO">
                                                                                     <Edit size={14} />
                                                                                   </button>
                                                                                 )}
                                                                               </div>
-                                                                              {poFull.status === 'REJECTED' && poFull.rejectReason && (
+                                                                              {(h.isRejectedItem || poFull.status === 'REJECTED') && (h.rejectReason || poFull.rejectReason) && (
                                                                                 <div style={{ fontSize: 10, color: '#f87171', marginTop: 4 }}>
-                                                                                  Alasan: {poFull.rejectReason}
+                                                                                  Alasan: {h.rejectReason || poFull.rejectReason}
                                                                                 </div>
                                                                               )}
                                                                             </>
@@ -1010,6 +1279,7 @@ const PurchaseOrderJasaPage = () => {
           selectedItems={editingPo ? editingItems : selectedItems}
           projectId={projectId}
           editingPo={editingPo}
+          isBoronganMode={editingPo ? Boolean(editingPo.isBorongan) : poMode === 'borongan'}
           onClose={() => {
             setIsPoModalOpen(false);
             setEditingPo(null);

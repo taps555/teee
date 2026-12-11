@@ -453,6 +453,163 @@ function buildPoJasaRapPlanItems(rabItems = [], rabItemComps = []) {
   return [...resultItems, ...resultComps];
 }
 
+/**
+ * Susun daftar baris pekerjaan untuk mode PO Per Baris (Borongan: Jasa + Material).
+ * Mengambil seluruh RabItem leaf (bukan header/By Owner/Stip) dengan Total RAP baris utuh
+ * dan daftar komponen ter-bundling (tanpa harga komponen untuk transparansi verifikasi).
+ */
+function buildPoBoronganRapPlanItems(rabItems = []) {
+  const sectionRank = { BAHAN: 0, ALAT: 1, UPAH: 2 };
+  const result = [];
+
+  for (const it of rabItems) {
+    if (!it || it.isHeaderOnly || it.isByOwner || it.isStip) continue;
+    if (Array.isArray(it.children) && it.children.length > 0) continue;
+
+    const rapQty = Number(it.volume || 0);
+    const rapUnitPrice = Number(it.rapUnitPrice || 0);
+    const rapPrice = rapUnitPrice > 0 ? rapUnitPrice : Number(it.rabUnitPrice || 0);
+    const rapTotalRaw = Number(it.rapTotalPrice || 0);
+    const rapTotal = rapTotalRaw > 0 ? rapTotalRaw : rapQty * rapPrice;
+
+    const components = Array.isArray(it.components) ? it.components : [];
+    const bundledComponents = [...components]
+      .sort((a, b) => (sectionRank[a.section] ?? 9) - (sectionRank[b.section] ?? 9))
+      .map((c) => ({
+        name: c.name,
+        unit: c.unit || "-",
+        section: c.section,
+        qty: Number((Number(c.coefficient || 0) * rapQty).toFixed(4)),
+      }));
+
+    const materialCount = bundledComponents.filter((c) => c.section !== "UPAH").length;
+    const upahCount = bundledComponents.filter((c) => c.section === "UPAH").length;
+
+    const notes = [];
+    if (!rapQty || rapQty <= 0) notes.push("Volume RAP belum terisi");
+    if (!rapTotal || rapTotal <= 0) notes.push("Harga RAP belum terisi");
+
+    result.push({
+      uniqueId: `baris_${it.id}`,
+      rabItemId: it.id,
+      isBoronganRow: true,
+      itemName: it.name,
+      unit: it.paymentUnit || "-",
+      rapQty,
+      rapPrice,
+      rapTotal,
+      groupName: it.group ? buildNodePath(it.group) : null,
+      jobName: it.parent ? buildNodePath(it.parent) : it.name,
+      ...buildClassificationMeta(it),
+      bundledComponents,
+      materialCount,
+      upahCount,
+      notes: notes.join("; ") || null,
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Cari seluruh RabItem yang sedang dikunci oleh PO Borongan aktif (status != REJECTED, isRejected = false).
+ * Mengembalikan Map<rabItemId, { poId, poNumber, poStatus, jasaName, poItemId }>.
+ */
+async function findActiveBoronganRabItemMap(db, projectId = null, { excludePoId = null } = {}) {
+  const map = new Map();
+  if (!db?.purchaseOrderItem?.findMany) return map;
+
+  const rows = await db.purchaseOrderItem.findMany({
+    where: {
+      isRejected: false,
+      rabItemId: { not: null },
+      OR: [{ isBorongan: true }, { purchaseOrder: { isBorongan: true } }],
+      purchaseOrder: {
+        ...(projectId ? { projectId } : {}),
+        ...(excludePoId ? { id: { not: excludePoId } } : {}),
+        status: { not: "REJECTED" },
+      },
+    },
+    select: {
+      id: true,
+      rabItemId: true,
+      purchaseOrder: {
+        select: {
+          id: true,
+          poNumber: true,
+          status: true,
+          jasa: { select: { nama: true } },
+        },
+      },
+    },
+  });
+
+  for (const row of rows) {
+    if (!row.rabItemId || map.has(row.rabItemId)) continue;
+    map.set(row.rabItemId, {
+      poItemId: row.id,
+      poId: row.purchaseOrder?.id || null,
+      poNumber: row.purchaseOrder?.poNumber || "Draft PO",
+      poStatus: row.purchaseOrder?.status || null,
+      jasaName: row.purchaseOrder?.jasa?.nama || "-",
+    });
+  }
+  return map;
+}
+
+/**
+ * Cari kunci PO non-borongan (PO Material atau PO Upah biasa) yang aktif pada rabItemIds tertentu
+ * untuk mencegah konflik pembelian ganda dengan PO Borongan.
+ */
+async function findActiveNonBoronganLocksByRabItem(db, projectId, rabItemIds = [], { excludePoId = null } = {}) {
+  const locks = new Map();
+  const uniqueIds = [...new Set((rabItemIds || []).filter(Boolean))];
+  if (!projectId || uniqueIds.length === 0 || !db?.purchaseOrderItem?.findMany) return locks;
+
+  const idSet = new Set(uniqueIds);
+  const rows = await db.purchaseOrderItem.findMany({
+    where: {
+      isRejected: false,
+      isBorongan: false,
+      purchaseOrder: {
+        projectId,
+        isBorongan: false,
+        ...(excludePoId ? { id: { not: excludePoId } } : {}),
+        status: { not: "REJECTED" },
+      },
+      OR: [
+        { rabItemId: { in: uniqueIds } },
+        { materialRequest: { rabItemId: { in: uniqueIds } } },
+      ],
+    },
+    select: {
+      rabItemId: true,
+      description: true,
+      materialRequest: { select: { rabItemId: true } },
+      purchaseOrder: { select: { id: true, poNumber: true, kategoriPO: true, status: true } },
+    },
+  });
+
+  for (const row of rows) {
+    const resolvedRabId =
+      (row.rabItemId && idSet.has(row.rabItemId) ? row.rabItemId : null) ||
+      (row.materialRequest?.rabItemId && idSet.has(row.materialRequest.rabItemId)
+        ? row.materialRequest.rabItemId
+        : null);
+    if (!resolvedRabId) continue;
+    if (!locks.has(resolvedRabId)) locks.set(resolvedRabId, []);
+    locks.get(resolvedRabId).push({
+      poId: row.purchaseOrder?.id || null,
+      poNumber: row.purchaseOrder?.poNumber || "Draft PO",
+      kategoriPO: row.purchaseOrder?.kategoriPO || "MATERIAL",
+      status: row.purchaseOrder?.status || null,
+      description: row.description,
+    });
+  }
+
+  return locks;
+}
+
 module.exports = {
   MANUAL_PO_TARGETS,
   normalizeManualPoTarget,
@@ -463,4 +620,7 @@ module.exports = {
   assertRabItemsNotLockedByActivePo,
   buildFinanceSyncItems,
   buildPoJasaRapPlanItems,
+  buildPoBoronganRapPlanItems,
+  findActiveBoronganRabItemMap,
+  findActiveNonBoronganLocksByRabItem,
 };
