@@ -144,6 +144,31 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
     scheduleRefresh(next);
   };
 
+  // Komponen actionable yang sedang tampil pada hasil pencarian.
+  const searchTargetIds = () => {
+    const ids = [];
+    visibleRows.forEach((row) => {
+      visibleComponents(row).forEach((component) => {
+        if (component.actionable) ids.push(component.id);
+      });
+    });
+    return ids;
+  };
+
+  const checkSearchResults = () => {
+    const next = new Set(selectedRef.current);
+    searchTargetIds().forEach((id) => next.add(id));
+    setSelectedIds(next);
+    scheduleRefresh(next);
+  };
+
+  const uncheckSearchResults = () => {
+    const next = new Set(selectedRef.current);
+    searchTargetIds().forEach((id) => next.delete(id));
+    setSelectedIds(next);
+    scheduleRefresh(next);
+  };
+
   const applySync = async () => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return toast.error("Pilih minimal satu komponen.");
@@ -198,22 +223,25 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
   const baseRows = tab === "change" ? changeRows : tab === "issue" ? issueRows : rows;
 
   // Urutan tampilan: nomor baris, nama A-Z, atau selisih terbesar.
-  const sortedRows = useMemo(() => {
-    const list = [...baseRows];
+  const sortList = useCallback((list) => {
+    const copy = [...list];
     if (sortBy === "name") {
-      list.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "id", { sensitivity: "base" }));
+      copy.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "id", { sensitivity: "base" }));
     } else if (sortBy === "delta") {
-      list.sort((a, b) => Math.abs(Number(b.deltaRabTotal || 0)) - Math.abs(Number(a.deltaRabTotal || 0)));
+      copy.sort((a, b) => Math.abs(Number(b.deltaRabTotal || 0)) - Math.abs(Number(a.deltaRabTotal || 0)));
     } else {
-      list.sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
+      copy.sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
     }
-    return list;
-  }, [baseRows, sortBy]);
+    return copy;
+  }, [sortBy]);
 
-  const visibleRows = useMemo(
-    () => (term ? sortedRows.filter(matchesSearch) : sortedRows),
-    [sortedRows, term, matchesSearch],
-  );
+  const sortedRows = useMemo(() => sortList(baseRows), [baseRows, sortList]);
+
+  // Saat mencari, cari di SEMUA baris (bukan hanya tab aktif) supaya hasil tidak kosong.
+  const visibleRows = useMemo(() => {
+    if (!term) return sortedRows;
+    return sortList(rows.filter(matchesSearch));
+  }, [term, rows, matchesSearch, sortList, sortedRows]);
 
   // Saat mencari, tampilkan hanya komponen yang cocok (kalau item-nya sendiri tidak cocok).
   const rowMatchesItemOnly = (row) => {
@@ -299,7 +327,27 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
                   Unceklis semua
                 </button>
                 {term && (
-                  <span className={styles["sync-sub"]}>{visibleRows.length} baris cocok</span>
+                  <>
+                    <span className={styles["sync-sub"]}>{visibleRows.length} baris cocok</span>
+                    <button
+                      type="button"
+                      className={styles["sync-linkbtn"]}
+                      onClick={checkSearchResults}
+                      disabled={searchTargetIds().length === 0}
+                      title="Ceklis semua komponen yang cocok dengan pencarian"
+                    >
+                      Ceklis hasil cari ({searchTargetIds().length})
+                    </button>
+                    <button
+                      type="button"
+                      className={styles["sync-linkbtn"]}
+                      onClick={uncheckSearchResults}
+                      disabled={searchTargetIds().length === 0}
+                      title="Batalkan centang komponen yang cocok dengan pencarian"
+                    >
+                      Unceklis hasil cari
+                    </button>
+                  </>
                 )}
               </div>
             </div>
