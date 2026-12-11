@@ -40,6 +40,8 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [expanded, setExpanded] = useState(() => new Set());
   const [tab, setTab] = useState("change");
+  const [search, setSearch] = useState("");
+  const [sortBy, setSortBy] = useState("order");
   const [history, setHistory] = useState([]);
   const [historyBusy, setHistoryBusy] = useState(null);
   const [applied, setApplied] = useState(null);
@@ -124,6 +126,24 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
     setExpanded(next);
   };
 
+  // Ceklis / unceklis semua komponen yang bisa disinkron sekaligus.
+  const selectAllActionable = () => {
+    const next = new Set();
+    rows.forEach((row) => {
+      (row.components || []).forEach((component) => {
+        if (component.actionable) next.add(component.id);
+      });
+    });
+    setSelectedIds(next);
+    scheduleRefresh(next);
+  };
+
+  const clearAllSelected = () => {
+    const next = new Set();
+    setSelectedIds(next);
+    scheduleRefresh(next);
+  };
+
   const applySync = async () => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return toast.error("Pilih minimal satu komponen.");
@@ -164,7 +184,48 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
     (component) => component.status === "ambiguous" || component.status === "unmatched" || component.status === "zeroMaster",
   ) || row.status === "manual"), [rows]);
 
-  const visibleRows = tab === "change" ? changeRows : tab === "issue" ? issueRows : rows;
+  const term = search.trim().toLowerCase();
+
+  // Cocokkan baris lewat nama item, grup, kategori, atau nama komponennya.
+  const matchesSearch = useCallback((row) => {
+    if (!term) return true;
+    const haystack = [row.name, row.groupName, row.category, row.unit].filter(Boolean).join(" ").toLowerCase();
+    if (haystack.includes(term)) return true;
+    return (row.components || []).some((component) => String(component.name || "").toLowerCase().includes(term));
+  }, [term]);
+
+  const baseRows = tab === "change" ? changeRows : tab === "issue" ? issueRows : rows;
+
+  // Urutan tampilan: nomor baris, nama A-Z, atau selisih terbesar.
+  const sortedRows = useMemo(() => {
+    const list = [...baseRows];
+    if (sortBy === "name") {
+      list.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "id", { sensitivity: "base" }));
+    } else if (sortBy === "delta") {
+      list.sort((a, b) => Math.abs(Number(b.deltaRabTotal || 0)) - Math.abs(Number(a.deltaRabTotal || 0)));
+    } else {
+      list.sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
+    }
+    return list;
+  }, [baseRows, sortBy]);
+
+  const visibleRows = useMemo(
+    () => (term ? sortedRows.filter(matchesSearch) : sortedRows),
+    [sortedRows, term, matchesSearch],
+  );
+
+  // Saat mencari, tampilkan hanya komponen yang cocok (kalau item-nya sendiri tidak cocok).
+  const rowMatchesItemOnly = (row) => {
+    if (!term) return false;
+    return [row.name, row.groupName, row.category, row.unit]
+      .filter(Boolean).join(" ").toLowerCase().includes(term);
+  };
+
+  const visibleComponents = (row) => {
+    const list = row.components || [];
+    if (!term || rowMatchesItemOnly(row)) return list;
+    return list.filter((component) => String(component.name || "").toLowerCase().includes(term));
+  };
 
   const selectedCount = selectedIds.size;
   const actionableTotal = useMemo(() => rows.reduce((sum, row) => sum + (row.actionable || 0), 0), [rows]);
@@ -208,6 +269,37 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
                 <strong className={Number(summary?.delta?.rabTotal || 0) < 0 ? styles["sync-neg"] : styles["sync-pos"]}>
                   {rupiah(summary?.delta?.rabTotal)}
                 </strong>
+              </div>
+            </div>
+
+            <div className={styles["sync-toolbar"]}>
+              <input
+                type="search"
+                className={styles["sync-search"]}
+                placeholder="Cari baris atau komponen…"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              <div className={styles["sync-bulk"]}>
+                <select
+                  className={styles["sync-sort"]}
+                  value={sortBy}
+                  onChange={(event) => setSortBy(event.target.value)}
+                  title="Urutan baris"
+                >
+                  <option value="order">Urut: nomor baris</option>
+                  <option value="name">Urut: nama A-Z</option>
+                  <option value="delta">Urut: selisih terbesar</option>
+                </select>
+                <button type="button" className={styles["sync-linkbtn"]} onClick={selectAllActionable} disabled={actionableTotal === 0}>
+                  Ceklis semua ({actionableTotal})
+                </button>
+                <button type="button" className={styles["sync-linkbtn"]} onClick={clearAllSelected} disabled={selectedCount === 0}>
+                  Unceklis semua
+                </button>
+                {term && (
+                  <span className={styles["sync-sub"]}>{visibleRows.length} baris cocok</span>
+                )}
               </div>
             </div>
 
@@ -264,7 +356,7 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
                 {visibleRows.map((row) => {
                   const actionable = (row.components || []).filter((component) => component.actionable);
                   const picked = actionable.filter((component) => selectedIds.has(component.id)).length;
-                  const isOpen = expanded.has(row.rabItemId);
+                  const isOpen = expanded.has(row.rabItemId) || Boolean(term);
                   const delta = Number(row.deltaRabTotal || 0);
                   return (
                     <div key={row.rabItemId} className={styles["sync-item"]}>
@@ -323,7 +415,7 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
                               </tr>
                             </thead>
                             <tbody>
-                              {(row.components || []).map((component) => (
+                              {visibleComponents(row).map((component) => (
                                 <tr key={component.id} className={selectedIds.has(component.id) ? styles["sync-comp-picked"] : ""}>
                                   <td>
                                     <input
