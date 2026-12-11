@@ -1653,6 +1653,7 @@
 
 .sync-pos { color: var(--rab-success); }
 .sync-neg { color: var(--rab-danger); }
+.sync-unpicked { color: #fbbf24; }
 
 .sync-tabs {
   display: flex;

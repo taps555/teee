@@ -179,7 +179,8 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
     }
   };
 
-  const changeRows = useMemo(() => rows.filter((row) => row.selected > 0), [rows]);
+  const changeRows = useMemo(() => rows.filter((row) => row.actionable > 0), [rows]);
+  const selectedRowCount = useMemo(() => rows.filter((row) => row.selected > 0).length, [rows]);
   const issueRows = useMemo(() => rows.filter((row) => (row.components || []).some(
     (component) => component.status === "ambiguous" || component.status === "unmatched" || component.status === "zeroMaster",
   ) || row.status === "manual"), [rows]);
@@ -250,7 +251,7 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
             <div className={styles["sync-cards"]}>
               <div className={styles["sync-card"]}>
                 <span>Baris berubah</span>
-                <strong>{changeRows.length}</strong>
+                <strong>{selectedRowCount}</strong>
               </div>
               <div className={styles["sync-card"]}>
                 <span>Komponen dipilih</span>
@@ -305,7 +306,7 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
 
             <div className={styles["sync-tabs"]}>
               <button type="button" className={tab === "change" ? styles["sync-tab-active"] : styles["sync-tab"]} onClick={() => setTab("change")}>
-                Akan berubah ({changeRows.length})
+                Akan berubah ({selectedRowCount})
               </button>
               <button type="button" className={tab === "all" ? styles["sync-tab-active"] : styles["sync-tab"]} onClick={() => setTab("all")}>
                 Semua baris ({rows.length})
@@ -383,6 +384,9 @@ export default function RabSyncMasterModal({ projectId, onClose, onApplied }) {
                             {row.groupName ? `${row.groupName} · ` : ""}
                             {row.category ? `${row.category} · ` : ""}
                             {Number(row.volume || 0).toLocaleString("id-ID")} {row.unit || ""}
+                            {actionable.length > 0 && picked === 0 && (
+                              <span className={styles["sync-unpicked"]}> · tidak dipilih</span>
+                            )}
                           </div>
                         </div>
                         <div className={styles["sync-item-nums"]}>
