@@ -6,6 +6,7 @@ const prisma = require("../../lib/prisma");
 const { calculateJobPrice } = require("../../services/calculateService");
 const { verifyToken, authorizeRoles } = require("../../middleware/auth");
 const { attachSellingAccess, requireRabManage } = require("../../middleware/moduleAccess");
+const { rabWriteLimiter, rabHeavyLimiter } = require("../../middleware/rateLimit");
 const { redactSellingFields, validateJobTypeForProject, buildWorkCategoryItemWhere, resolveRabSwitchJobClassification } = require("../../services/bvCalculationService");
 const { normalizeAhspOverhead } = require("../../services/ahspPricingService");
 const { recordChange, recordDelete, recordBulkDelete, collectRabSubtreeIds, actorFromRequest } = require("../../services/bvRabAuditService");
@@ -113,6 +114,10 @@ router.use(
   ["/projects/:projectId/rab-items", "/rab-items"],
   verifyToken,
   attachSellingAccess,
+  // Semua perubahan pada /rab-items dibatasi lajunya: klik ganda pada
+  // "Simpan rincian" sebelumnya mengirim dua request sekaligus dan membuat
+  // komponen/baris dobel.
+  (req, res, next) => (req.method === "GET" ? next() : rabWriteLimiter(req, res, next)),
   (req, res, next) => {
     if (req.path.includes("/progress")) return next();
     if (req.method === "GET") return redactSellingResponse(req, res, next);
@@ -211,6 +216,7 @@ router.get("/rab-items/:id/components", verifyToken, async (req, res) => {
 router.post(
   "/projects/:projectId/rab-items/normalize-order",
   verifyToken,
+  rabHeavyLimiter,
   requireRabManage,
   async (req, res) => {
     try {
@@ -444,6 +450,10 @@ router.put("/rab-items/:id", async (req, res, next) => {
 
     // 3. SIMPAN KE DATABASE
     const updated = await prisma.$transaction(async (tx) => {
+      // Kunci per item: dua request simpan yang datang bersamaan (klik ganda)
+      // dijalankan berurutan, jadi deleteMany+create tidak saling menumpuk
+      // dan komponen tidak berakhir dobel.
+      await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", String(id));
       if (saveProjectDefinitions) {
         await tx.project.update({
           where: { id: existing.projectId },
@@ -568,7 +578,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
   }
 });
 /** DELETE /rab-items/:id */
-router.delete("/rab-items/:id", verifyToken, async (req, res) => {
+router.delete("/rab-items/:id", verifyToken, rabWriteLimiter, async (req, res) => {
   try {
     const fullItem = await prisma.rabItem.findUnique({
       where: { id: req.params.id },
@@ -623,7 +633,7 @@ router.delete("/rab-items/:id", verifyToken, async (req, res) => {
 //atas no revisi
 
 /** PUT /rab-items/:id/switch-job — ganti sumber JobType master, tarik rincian AHSP */
-router.put("/rab-items/:id/switch-job", verifyToken, requireRabManage, async (req, res) => {
+router.put("/rab-items/:id/switch-job", verifyToken, requireRabManage, rabHeavyLimiter, async (req, res) => {
   try {
     const { id } = req.params;
     const { newJobTypeId, customOverhead, ahspDiscipline, workCategoryId, workSubCategoryId } = req.body;
@@ -748,6 +758,7 @@ router.put("/rab-items/:id/switch-job", verifyToken, requireRabManage, async (re
     // SIMPAN KE DATABASE
     // ==========================================
     const updated = await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", String(id));
       const saved = await tx.rabItem.update({
         where: { id },
         data: {
@@ -801,6 +812,7 @@ router.put("/rab-items/:id/switch-job", verifyToken, requireRabManage, async (re
 router.post(
   "/rab-items/bulk-delete",
   verifyToken,
+  rabHeavyLimiter,
   requireRabManage,
   async (req, res) => {
     try {
@@ -1001,7 +1013,7 @@ router.put("/rab-items/bulk-price", async (req, res) => {
   }
 });
 
-router.put("/rab-items/bulk-switch-job", verifyToken, requireRabManage, async (req, res) => {
+router.put("/rab-items/bulk-switch-job", verifyToken, requireRabManage, rabHeavyLimiter, async (req, res) => {
   try {
     const { ids, newJobTypeId, customOverhead, ahspDiscipline, workCategoryId, workSubCategoryId } = req.body;
 
@@ -1186,6 +1198,7 @@ router.put("/rab-items/bulk-switch-job", verifyToken, requireRabManage, async (r
 router.put(
   "/projects/:projectId/rab-items/bulk-price-by-name",
   verifyToken,
+  rabHeavyLimiter,
   requireRabManage,
   async (req, res) => {
     try {
@@ -1304,6 +1317,7 @@ const formatDate = (date) => {
 router.post(
   "/projects/:projectId/sync-finance",
   verifyToken,
+  rabHeavyLimiter,
   requireRabManage,
   async (req, res) => {
   try {
@@ -1506,6 +1520,7 @@ router.post(
 router.put(
   "/material-request-items/finance-update-bulk",
   verifyToken,
+  rabHeavyLimiter,
   authorizeRoles("OWNER", "FINANCE"),
   async (req, res) => {
     try {
@@ -1574,6 +1589,7 @@ router.put(
 router.post(
   "/projects/:projectId/cancel-finance",
   verifyToken,
+  rabHeavyLimiter,
   requireRabManage,
   async (req, res) => {
     try {
@@ -1629,6 +1645,7 @@ router.post(
 router.post(
   "/projects/:projectId/rab/sync-master-prices",
   verifyToken,
+  rabHeavyLimiter,
   requireRabManage,
   async (req, res) => {
     try {

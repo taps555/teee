@@ -237,6 +237,16 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
 
   const { rabGroups: groups, loadingGroups, errorGroups: fetchError, refreshGroups, createGroup, deleteGroup } = useRabGroups(projectId, activeDiscipline, activeWorkCategoryId);
   const { deleteRabItem, updateRabItem, deleteBulk, bulkPrice, bulkSwitchJob, switchJob, loading: loadingItems } = useRabItems(projectId);
+
+  // Penjaga klik ganda: aksi simpan yang sama dalam 2 detik diabaikan supaya
+  // tombol yang terklik dua kali tidak mengirim dua request (penyebab baris dobel).
+  const submitGuardRef = useRef(new Set());
+  const guardSubmit = (key) => {
+    if (submitGuardRef.current.has(key)) return false;
+    submitGuardRef.current.add(key);
+    setTimeout(() => submitGuardRef.current.delete(key), 2000);
+    return true;
+  };
   const { pendingIds, scheduleDelete } = useUndoAction();
 
   // State untuk Tambah Group
@@ -858,6 +868,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const resolveMasterSync = async (syncToMaster) => {
     const ctx = masterSyncModal;
     if (!ctx) return;
+    if (!guardSubmit(`baj:${ctx.item?.id}`)) return toast.error("Rincian sedang disimpan, tunggu sebentar.");
     setMasterSyncModal(null);
     const compPromise = updateRabItem(ctx.item.id, {
       components: ctx.rows,
@@ -1071,6 +1082,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const handleSaveEdit = async () => {
     if (isRabLocked) return toast.error(lockErrorMessage);
     if (!editModal) return;
+    if (!guardSubmit(`edit:${editModal.item?.id}`)) return toast.error("Sedang menyimpan, tunggu sebentar.");
     if (editModal.item?.hasActivePo) return toast.error(formatActivePoError(editModal.item));
     const { item, pricingMode, isByOwner, isStip, rapUnitPrice, sourceJobId, grade } = editModal;
     const gradeToSave = grade || item.grade || project?.grade || null;

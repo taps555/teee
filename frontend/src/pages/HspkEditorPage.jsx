@@ -3,6 +3,7 @@ import { Search, Save, X, Plus, Trash2, RefreshCw, ArrowUp, ArrowDown } from 'lu
 import { workCategoryService } from '../services/workCategoryService';
 import { toast } from 'react-hot-toast';
 import HspkMasterTab from './HspkMasterTab';
+import { useAccess } from '../contexts/AccessContext';
 import '../styles/HspkEditorPage.css';
 
 const GROUPS = [
@@ -45,8 +46,11 @@ const currentRole = () => {
 
 function HspkEditorPage() {
   const role = currentRole();
+  const { can } = useAccess();
   // Hapus HSPK hanya untuk OWNER/ADMIN (sama seperti hapus master).
   const canDelete = ['OWNER', 'ADMIN'].includes(role);
+  // Tambah/ubah HSPK ikut Pengaturan > Akses (modul HSPK / AHSP, level Kelola).
+  const canManage = can('hspk_editor', 'MANAGE');
   const [selectedJobs, setSelectedJobs] = useState([]);
   const [pageTab, setPageTab] = useState('hspk');
   const [categories, setCategories] = useState([]);
@@ -112,6 +116,13 @@ function HspkEditorPage() {
   }, [search]);
 
   const openJob = async (id) => {
+    // Buka item lama = keluar dari mode buat. Tanpa ini, tombol "Simpan
+    // perubahan" pada item lama masih memakai jalur create dan membuat
+    // HSPK baru (dobel) alih-alih memperbarui.
+    setCreateMode(false);
+    setCodeOptions([]);
+    setCodePrefix('');
+    setCodeCategories([]);
     setSelectedId(id);
     setLoadingDetail(true);
     try {
@@ -128,7 +139,29 @@ function HspkEditorPage() {
         }))),
       };
       setDetail(result);
-      setMoveCategoryId('');
+      // "Pindah ke kategori" harus menampilkan kategori item saat ini, bukan
+      // memaksa pilih ulang dari kosong.
+      setMoveCategoryId(result.workCategoryId || '');
+
+      // Info kode AHSP untuk item lama: kelompok + contoh item dalam kelompok
+      // yang sama, supaya kolom kode sama informatifnya dengan mode tambah.
+      try {
+        const options = await workCategoryService.getCodeOptions({
+          workCategoryId: result.workCategoryId || categoryId,
+          period: result.period,
+          category: result.category || undefined,
+        });
+        const list = options?.options || [];
+        setCodeOptions(list);
+        const prefix = String(result.reference || '').split('.').slice(0, 3).join('.');
+        const match = list.find((option) => option.prefix === prefix) || null;
+        setCodePrefix(match?.prefix || '');
+        setDetail((current) => (current && current.id === result.id
+          ? { ...current, groupTitle: match?.title || result.category || '', sampleItems: match?.sampleItems || [] }
+          : current));
+      } catch {
+        // Info kelompok opsional: kegagalan di sini tidak boleh menghalangi edit.
+      }
     } catch (error) {
       toast.error(error.message || 'Gagal memuat detail HSPK.');
     } finally {
@@ -235,7 +268,7 @@ function HspkEditorPage() {
     setMaster([]);
     setCodeOptions([]);
     setCodePrefix('');
-    setDetail({ id: null, name: '', paymentUnit: '', category: '', reference: '', period: nextPeriod, grade: '', components: [] });
+    setDetail({ id: null, name: '', paymentUnit: '', category: '', reference: '', period: nextPeriod, grade: 'A', components: [] });
     try {
       const response = await workCategoryService.getCodeOptions({ workCategoryId: categoryId, period: nextPeriod });
       setCodeCategories(response.categories || []);
@@ -350,7 +383,9 @@ Item yang masih terikat ke BV/RAB akan dilewati.`)) return;
           });
         })(),
       };
-      if (createMode) {
+      // Hanya buat baru kalau memang belum punya id. Item lama selalu update.
+      const isCreating = createMode && !detail?.id;
+      if (isCreating) {
         await workCategoryService.createJob({ ...payload, grade: detail.grade || null, workCategoryId: categoryId });
         toast.success('Item HSPK berhasil ditambahkan.');
         setCreateMode(false);
@@ -379,7 +414,7 @@ Item yang masih terikat ke BV/RAB akan dilewati.`)) return;
     {pageTab === 'master' ? <HspkMasterTab /> : (
     <>
     <div className="hspk-toolbar"><select value={categoryId} onChange={(event) => { setCategoryId(event.target.value); setSelectedId(''); setDetail(null); }}><option value="">Pilih sheet/kategori</option>{categories.map((item) => <option key={item.id} value={item.id}>{item.code} — {item.name}</option>)}</select><input value={period} onChange={(event) => setPeriod(event.target.value)} placeholder="Periode, contoh 2026"/><label className="hspk-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari kode atau nama pekerjaan..."/></label></div>
-    <div className="hspk-editor-layout"><section className="hspk-job-panel"><div className="hspk-panel-title"><strong>{selectedCategory?.name || 'Pilih kategori'}</strong><span>{pagination.total} item</span>{canDelete && jobs.length > 0 && (<label className="hspk-select-all" title="Pilih semua item di halaman ini"><input type="checkbox" checked={selectedJobs.length > 0 && selectedJobs.length === jobs.length} onChange={toggleSelectAllJobs} /> Pilih semua</label>)}{canDelete && selectedJobs.length > 0 && (<button type="button" className="hspk-bulk-del" onClick={deleteSelectedJobs}><Trash2 size={14} /> Hapus terpilih ({selectedJobs.length})</button>)}</div>{loading ? <div className="hspk-empty">Memuat item...</div> : jobs.length === 0 ? <div className="hspk-empty">Belum ada item pada filter ini.</div> : <>{jobs.map((job) => (<div className="hspk-job-rowwrap" key={job.id}>{canDelete && (<input type="checkbox" className="hspk-row-check" checked={selectedJobs.includes(job.id)} onChange={() => toggleJobSelect(job.id)} title="Pilih untuk dihapus" />)}<button className={`hspk-job-row ${selectedId === job.id ? 'selected' : ''}`} onClick={() => openJob(job.id)}><span className="hspk-code">{job.reference || '-'}</span><span><b>{job.name}</b><small>{job.paymentUnit} · {job.grade || 'Tanpa grade'}</small></span><span>{job.needsReview ? 'Perlu diperiksa' : 'Komponen tersedia'}</span></button>{canDelete && (<button type="button" className="hspk-row-del" title="Hapus item HSPK" onClick={(event) => { event.stopPropagation(); deleteJob(job); }}><Trash2 size={14} /></button>)}</div>))}<div className="hspk-pagination"><button disabled={pagination.page <= 1} onClick={() => loadJobs(pagination.page - 1)}>Sebelumnya</button><span>Halaman {pagination.page} dari {Math.max(Math.ceil(pagination.total / pagination.pageSize), 1)}</span><button disabled={pagination.page >= Math.ceil(pagination.total / pagination.pageSize)} onClick={() => loadJobs(pagination.page + 1)}>Berikutnya</button></div></>}</section><aside className="hspk-detail-panel">
+    <div className="hspk-editor-layout"><section className="hspk-job-panel"><div className="hspk-panel-title"><strong>{selectedCategory?.name || 'Pilih kategori'}</strong><span>{pagination.total} item</span>{canManage && (<button type="button" className="hspk-add" onClick={openCreate}><Plus size={14} /> Tambah HSPK</button>)}{canDelete && jobs.length > 0 && (<label className="hspk-select-all" title="Pilih semua item di halaman ini"><input type="checkbox" checked={selectedJobs.length > 0 && selectedJobs.length === jobs.length} onChange={toggleSelectAllJobs} /> Pilih semua</label>)}{canDelete && selectedJobs.length > 0 && (<button type="button" className="hspk-bulk-del" onClick={deleteSelectedJobs}><Trash2 size={14} /> Hapus terpilih ({selectedJobs.length})</button>)}</div>{loading ? <div className="hspk-empty">Memuat item...</div> : jobs.length === 0 ? <div className="hspk-empty">Belum ada item pada filter ini.</div> : <>{jobs.map((job) => (<div className="hspk-job-rowwrap" key={job.id}>{canDelete && (<input type="checkbox" className="hspk-row-check" checked={selectedJobs.includes(job.id)} onChange={() => toggleJobSelect(job.id)} title="Pilih untuk dihapus" />)}<button className={`hspk-job-row ${selectedId === job.id ? 'selected' : ''}`} onClick={() => openJob(job.id)}><span className="hspk-code">{job.reference || '-'}</span><span><b>{job.name}</b><small>{job.paymentUnit} · {job.grade || 'Tanpa grade'}</small></span><span>{job.needsReview ? 'Perlu diperiksa' : 'Komponen tersedia'}</span></button>{canDelete && (<button type="button" className="hspk-row-del" title="Hapus item HSPK" onClick={(event) => { event.stopPropagation(); deleteJob(job); }}><Trash2 size={14} /></button>)}</div>))}<div className="hspk-pagination"><button disabled={pagination.page <= 1} onClick={() => loadJobs(pagination.page - 1)}>Sebelumnya</button><span>Halaman {pagination.page} dari {Math.max(Math.ceil(pagination.total / pagination.pageSize), 1)}</span><button disabled={pagination.page >= Math.ceil(pagination.total / pagination.pageSize)} onClick={() => loadJobs(pagination.page + 1)}>Berikutnya</button></div></>}</section><aside className="hspk-detail-panel">
         {!detail ? (
           <div className="hspk-empty">
             {loadingDetail ? "Memuat detail..." : "Pilih item untuk melihat rincian."}
@@ -388,21 +423,30 @@ Item yang masih terikat ke BV/RAB akan dilewati.`)) return;
           <div>
             <div className="hspk-detail-head">
               <div>
-                <b>Edit rincian HSPK</b>
-                <small>{detail.reference || detail.id} · {detail.period}</small>
+                <b>{createMode ? 'HSPK Baru' : 'Edit rincian HSPK'}</b>
+                <small>{createMode ? (detail.reference ? `Kode otomatis: ${detail.reference}` : 'Kode dibuat otomatis') : `${detail.reference || detail.id} · ${detail.period}`}</small>
               </div>
-              <button type="button" onClick={() => setDetail(null)}><X size={16}/></button>
+              <button
+                type="button"
+                title={createMode ? 'Batalkan pembuatan HSPK' : 'Tutup rincian'}
+                onClick={() => {
+                  if (createMode) { setCreateMode(false); setCodeOptions([]); setCodePrefix(''); setCodeCategories([]); }
+                  setDetail(null);
+                }}
+              >
+                <X size={16}/>
+              </button>
             </div>
 
             <div className="hspk-form-grid">
               <label>
-                Kategori pekerjaan
+                Kelompok AHSP
                 {createMode ? (
                   <select
                     value={detail.category || ""}
                     onChange={(event) => handleCategoryChange(event.target.value)}
                   >
-                    <option value="">Pilih kategori pekerjaan</option>
+                    <option value="">Pilih kelompok AHSP</option>
                     {codeCategories.map((name) => (
                       <option key={name} value={name}>{name}</option>
                     ))}
@@ -410,51 +454,57 @@ Item yang masih terikat ke BV/RAB akan dilewati.`)) return;
                 ) : (
                   <input value={detail.category || ""} readOnly />
                 )}
+                <small>Kelompok pekerjaan pada struktur AHSP (mis. Angkut Material).</small>
               </label>
               {!createMode && (
                 <label>
-                  Pindah ke kategori
+                  Sheet kategori
                   <select
-                    value={moveCategoryId}
+                    value={moveCategoryId || detail.workCategoryId || ''}
                     onChange={(event) => setMoveCategoryId(event.target.value)}
                   >
-                    <option value="">— tetap di kategori ini —</option>
+                    {!detail.workCategoryId && <option value="">— belum ada kategori —</option>}
                     {categories.map((c) => (
                       <option key={c.id} value={c.id}>{c.code} — {c.name}</option>
                     ))}
                   </select>
-                  <small>Item tetap bisa dipakai semua kategori (HSPK global); pindah hanya mengubah letaknya di daftar sheet.</small>
+                  <small>Terisi kategori item ini. Ganti pilihan hanya bila item mau dipindah ke sheet lain; HSPK tetap bisa dipakai semua kategori.</small>
                 </label>
               )}
-              <label className="hspk-code-group-field">
+              {createMode && <label className="hspk-code-group-field">
                 Jenis pekerjaan
-                {createMode ? (
-                  <select
-                    value={codePrefix}
-                    onChange={(event) => handlePrefixChange(event.target.value)}
-                  >
-                    <option value="">Pilih jenis pekerjaan</option>
-                    {codeOptions.map((option) => (
-                      <option key={option.prefix} value={option.prefix}>
-                        {option.title} · {option.count} item
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input value={detail.groupTitle || detail.category || ""} readOnly />
-                )}
-                <small>Pilih nama kelompok yang paling sesuai. Kode AHSP dibuat otomatis.</small>
-              </label>
+                <select
+                  value={codePrefix}
+                  onChange={(event) => handlePrefixChange(event.target.value)}
+                >
+                  <option value="">Pilih jenis pekerjaan</option>
+                  {codeOptions.map((option) => (
+                    <option key={option.prefix} value={option.prefix}>
+                      {option.title} · {option.count} item
+                    </option>
+                  ))}
+                </select>
+                <small>Pilih jenis pekerjaan; kode AHSP dibuat otomatis dan masih bisa diubah.</small>
+              </label>}
             </div>
 
-            {createMode && codePrefix && (
+            {(createMode ? Boolean(codePrefix) : true) && (
               <div className="hspk-code-preview">
-                <div><b>{detail.groupTitle || 'Jenis pekerjaan'}</b><small>Item baru berikutnya dalam kelompok ini</small></div>
-                <strong>{detail.reference || '—'}</strong>
+                <div>
+                  <b>{detail.groupTitle || detail.category || 'Kelompok AHSP'}</b>
+                  <small>{createMode ? 'Kode diisi otomatis, bisa diubah manual' : 'Kode AHSP item ini — bisa diubah manual'}</small>
+                </div>
+                <input
+                  className="hspk-code-input"
+                  value={detail.reference || ''}
+                  onChange={(event) => setDetail((current) => ({ ...current, reference: event.target.value }))}
+                  placeholder="1.1.1.7"
+                  title="Kode AHSP — bisa diubah manual"
+                />
               </div>
             )}
 
-            {createMode && detail.sampleItems?.length > 0 && (
+            {detail.sampleItems?.length > 0 && (
               <div className="hspk-code-examples">
                 <b>Contoh item dalam kelompok ini</b>
                 {detail.sampleItems.map((item) => <span key={item.ref}><em>{item.ref}</em> {item.name}</span>)}
@@ -474,6 +524,19 @@ Item yang masih terikat ke BV/RAB akan dilewati.`)) return;
                 value={detail.paymentUnit || ""}
                 onChange={(event) => setDetail({ ...detail, paymentUnit: event.target.value })}
               />
+            </label>
+            <label>
+              Grade
+              <select
+                value={detail.grade || ""}
+                onChange={(event) => setDetail({ ...detail, grade: event.target.value })}
+              >
+                <option value="">Tanpa grade</option>
+                <option value="A">A</option>
+                <option value="B">B</option>
+                <option value="C">C</option>
+              </select>
+              <small>Grade dipakai filter pencarian HSPK di RAB. Master tanpa grade tetap ikut tampil.</small>
             </label>
 
             {GROUPS.map(([section, label]) => {
@@ -675,7 +738,7 @@ Item yang masih terikat ke BV/RAB akan dilewati.`)) return;
             })()}
 
             <button type="button" className="hspk-save" disabled={saving} onClick={save}>
-              <Save size={15}/> {saving ? "Menyimpan..." : "Simpan perubahan"}
+              <Save size={15}/> {saving ? "Menyimpan..." : (createMode ? "Simpan HSPK baru" : "Simpan perubahan")}
             </button>
           </div>
         )}

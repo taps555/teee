@@ -7,10 +7,12 @@ const { computeNextAhspReference, resolveGroupTitle } = require('../services/hsp
 const { verifyToken, authorizeRoles } = require('../middleware/auth');
 const { writeActivityLog } = require('../services/activityLogService');
 const { syncMasterToJobComponents, findMasterMatch } = require('../services/priceItemPropagationService');
+const { requireModuleManage } = require('../middleware/moduleAccess');
 
 
 const router = express.Router();
-const HSPK_WRITE_ROLES = ['OWNER', 'ADMIN', 'PERENCANA'];
+// Tulis HSPK ikut Pengaturan > Akses (modul hspk_editor, level Kelola).
+const requireHspkManage = requireModuleManage('hspk_editor', 'HSPK / AHSP');
 const HSPK_DELETE_ROLES = ['OWNER', 'ADMIN'];
 
 function hasValidComponent(component) {
@@ -62,7 +64,12 @@ router.get('/jobs', async (req, res) => {
   const searchTerm = String(q || '').trim();
   if (searchTerm && searchTerm !== 'undefined') where.name = { contains: searchTerm, mode: 'insensitive' };
   if (category && category !== 'undefined') where.category = { contains: String(category), mode: 'insensitive' };
-  if (grade && grade !== 'undefined') where.grade = String(grade);
+  // Grade: master tanpa grade tetap ikut tampil, karena HSPK buatan web boleh
+  // disimpan tanpa grade — kalau difilter keras, item itu tidak pernah ketemu
+  // di pencarian "Cari Jenis Pekerjaan Master" walau sudah tersimpan.
+  const gradeFilter = grade && grade !== 'undefined'
+    ? { OR: [{ grade: String(grade) }, { grade: null }] }
+    : null;
 
   // Filter kategori: sama dengan buildWorkCategoryItemWhere di BV/RAB —
   // kategori SIPIL/INTERIOR juga mencakup data legacy (workCategoryId null,
@@ -89,7 +96,7 @@ router.get('/jobs', async (req, res) => {
   // menghitung jumlah halaman; tanpa pagination semua ribuan baris ter-load.
   const size = Math.min(Math.max(parseInt(pageSize, 10) || 30, 1), 200);
   const pageNum = Math.max(parseInt(page, 10) || 1, 1);
-  const activeWhere = { ...where, isActive: true };
+  const activeWhere = { ...where, isActive: true, ...(gradeFilter ? { AND: [gradeFilter] } : {}) };
   const total = await prisma.jobType.count({ where: activeWhere });
   const jobs = await prisma.jobType.findMany({
     where: activeWhere,
@@ -250,7 +257,7 @@ function parsePriceItemPayload(body) {
 }
 
 /** POST /price-items — tambah item master bahan/jasa/alat */
-router.post('/price-items', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES), async (req, res) => {
+router.post('/price-items', verifyToken, requireHspkManage, async (req, res) => {
   try {
     const data = parsePriceItemPayload(req.body);
     const created = await prisma.priceItem.create({ data });
@@ -353,7 +360,7 @@ router.post('/jobs/from-rab', verifyToken, async (req, res) => {
 });
 
 /** PUT /price-items/:id — ubah item master; harga baru menjalar ke RAB aktif */
-router.put('/price-items/:id', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES), async (req, res) => {
+router.put('/price-items/:id', verifyToken, requireHspkManage, async (req, res) => {
   try {
     const { id } = req.params;
     const data = parsePriceItemPayload(req.body);
@@ -469,7 +476,7 @@ router.delete('/price-items/:id', verifyToken, authorizeRoles(...HSPK_DELETE_ROL
 
 
 /** POST /jobs — tambah item HSPK dari web */
-router.post('/jobs', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES), async (req, res) => {
+router.post('/jobs', verifyToken, requireHspkManage, async (req, res) => {
   try {
     const { name, paymentUnit, category, reference, period, grade, workCategoryId, components = [] } = req.body;
     const parsedPeriod = Number(period);
@@ -516,7 +523,7 @@ router.post('/jobs', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES), async (re
 });
 
 /** PUT /jobs/:id — Update Pekerjaan dan Replace Komponennya */
-router.put('/jobs/:id', verifyToken, authorizeRoles(...HSPK_WRITE_ROLES), async (req, res) => {
+router.put('/jobs/:id', verifyToken, requireHspkManage, async (req, res) => {
   try {
     const { id } = req.params;
     const { name, paymentUnit, category, reference, period, grade, workCategoryId, components } = req.body;

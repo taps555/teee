@@ -3,6 +3,7 @@ const express = require("express");
 const prisma = require("../../lib/prisma");
 const { verifyToken } = require("../../middleware/auth");
 const { attachSellingAccess, requireRabManage } = require("../../middleware/moduleAccess");
+const { rabWriteLimiter, rabHeavyLimiter } = require("../../middleware/rateLimit");
 const { redactSellingFields, validateJobTypeForProject, buildWorkCategoryItemWhere } = require("../../services/bvCalculationService");
 const { assertProjectEditable } = require("../../services/bvRabApprovalService");
 const { normalizeOhDefinitions } = require("../../services/rabOhService");
@@ -41,7 +42,7 @@ router.use(
  * POST /projects/:projectId/rab-groups
  * Body: { "name": "PEKERJAAN PERSIAPAN", "parentId": null, "reference": "1.1" }
  */
-router.post("/projects/:projectId/rab-groups", protectRapWrite, async (req, res) => {
+router.post("/projects/:projectId/rab-groups", protectRapWrite, rabWriteLimiter, async (req, res) => {
   try {
     const { projectId } = req.params;
     const { name, parentId, reference } = req.body;
@@ -203,7 +204,7 @@ router.get("/projects/:projectId/rab-groups", async (req, res) => {
 });
 
 /** PUT /rab-groups/:id — rename / pindah urutan / pindah parent */
-router.put("/rab-groups/:id", protectRapWrite, async (req, res) => {
+router.put("/rab-groups/:id", protectRapWrite, rabWriteLimiter, async (req, res) => {
   try {
     const { id } = req.params;
     const { name, reference, order, parentId } = req.body;
@@ -253,7 +254,7 @@ router.put("/rab-groups/:id", protectRapWrite, async (req, res) => {
 
 /** DELETE /rab-groups/:id */
 /** DELETE /rab-groups/:id — hapus group beserta sub-group, RAB item, dan BV item di dalamnya */
-router.delete("/rab-groups/:id", protectRapWrite, async (req, res) => {
+router.delete("/rab-groups/:id", protectRapWrite, rabHeavyLimiter, async (req, res) => {
   try {
     const { id } = req.params;
     const moduleParam = (req.query.module || "").toUpperCase();
@@ -463,7 +464,7 @@ router.delete("/rab-groups/:id", protectRapWrite, async (req, res) => {
  * Simpan urutan group hasil drag-and-drop.
  * Body: { groups: [{ id, order, parentId? }] }
  */
-router.patch("/projects/:projectId/rab-groups/reorder", protectRapWrite, async (req, res) => {
+router.patch("/projects/:projectId/rab-groups/reorder", protectRapWrite, rabWriteLimiter, async (req, res) => {
   try {
     const { projectId } = req.params;
     const { groups } = req.body;
@@ -531,7 +532,7 @@ router.patch("/projects/:projectId/rab-groups/reorder", protectRapWrite, async (
  * Duplikasi group beserta sub-group, item BV, item anak, dan breakdown dimensinya.
  * Hasil clone selalu berstatus belum di-link ke RAB.
  */
-router.post("/rab-groups/:id/clone", protectRapWrite, async (req, res) => {
+router.post("/rab-groups/:id/clone", protectRapWrite, rabHeavyLimiter, async (req, res) => {
   try {
     const { id } = req.params;
     const group = await prisma.rabGroup.findUnique({ where: { id } });
