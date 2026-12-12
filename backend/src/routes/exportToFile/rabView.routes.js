@@ -6,6 +6,7 @@ const path = require("path");
 const express = require("express");
 const prisma = require("../../lib/prisma");
 const { verifyToken } = require("../../middleware/auth");
+const { canSeeSellingPrice } = require("../../middleware/moduleAccess");
 const {
   normalizeRabExportMode,
   buildRabParentItemIds,
@@ -17,7 +18,6 @@ const {
 } = require("../../services/rabExportHelper");
 
 const router = express.Router();
-const RAP_VIEW_ROLES = new Set(["OWNER", "ADMIN", "PERENCANA"]);
 
 function escapeHtml(s) {
   return String(s ?? "").replace(
@@ -186,11 +186,10 @@ router.get("/projects/:projectId/rab-items/view", verifyToken, async (req, res) 
     if (!mode || mode === "COMBINED") {
       return res.status(400).send("Mode view harus RAP atau RAB.");
     }
-    if (!RAP_VIEW_ROLES.has(req.user?.role)) {
-      return res.status(403).send("Akses RAP hanya untuk OWNER, ADMIN, atau PERENCANA.");
-    }
-    if (mode === "RAB" && !["OWNER", "ADMIN"].includes(req.user?.role)) {
-      return res.status(403).send("Akses RAB Selling hanya untuk OWNER atau ADMIN.");
+    // Hak lihat RAP mengikuti Pengaturan > Akses (modul RAB, minimal Lihat)
+    // dan sudah dijaga moduleAccessGuard. Harga jual butuh izin terpisah.
+    if (mode === "RAB" && !(await canSeeSellingPrice({ id: req.user?.id, role: req.user?.role }))) {
+      return res.status(403).send("Akses RAB Selling butuh izin Harga Jual RAB (Pengaturan > Akses).");
     }
 
     const project = await prisma.project.findUnique({

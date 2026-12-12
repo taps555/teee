@@ -6,41 +6,41 @@ const { getUserAccess } = require('../services/permissionService');
 const ACCESS_RANK = { NONE: 0, READ: 1, MANAGE: 2 };
 
 // Izin khusus: boleh melihat harga jual (RAB Selling).
-// OWNER selalu boleh. Non-OWNER boleh jika ada override/level
-// rab.MANAGE atau ada baris Selling khusus (rab.SELLING).
+// OWNER & ADMIN selalu boleh. Role lain hanya jika punya akses modul
+// `rab_selling` (izin terpisah dari RAB Budgeting, diatur di Pengaturan > Akses).
 async function canSeeSellingPrice(user) {
   if (!user) return false;
-  // ADMIN mengolah dokumen & harga seperti OWNER (keputusan pemilik sistem).
   if (user.role === 'OWNER' || user.role === 'ADMIN') return true;
-  const permissions = await prisma.permission.findMany({
-    where: { module: 'rab' },
-    select: { id: true, key: true },
-  });
-  const byKey = new Map(permissions.map((permission) => [permission.key, permission.id]));
-  const overridePromise = prisma.userPermissionOverride
-    ? prisma.userPermissionOverride.findMany({
-        where: { userId: user.id, permissionId: { in: [...byKey.values()] } },
-        select: { permission: { select: { key: true } } },
-      })
-    : Promise.resolve([]);
-  const [roleRows, overrideRows] = await Promise.all([
-    prisma.rolePermission.findMany({
-      where: { role: user.role, permissionId: { in: [...byKey.values()] }, allowed: true },
-      select: { permission: { select: { key: true } } },
-    }),
-    overridePromise,
-  ]);
-  const keys = new Set([
-    ...roleRows.map((row) => row.permission.key),
-    ...overrideRows.map((row) => row.permission.key),
-  ]);
-  if (keys.size === 0) {
-    const { DEFAULT_TEMPLATE, permissionKey } = require('../services/permissionService');
-    const level = DEFAULT_TEMPLATE[user.role]?.rab || 'NONE';
-    if (level !== 'NONE') keys.add(permissionKey('rab', level));
-  }
-  return keys.has('rab.MANAGE') || keys.has('rab.SELLING');
+  const access = await getUserAccess(prisma, { id: user.id, role: user.role });
+  return (access?.rab_selling || 'NONE') !== 'NONE';
 }
+
+/**
+ * Guard generik: butuh akses MANAGE pada satu modul (Pengaturan > Akses).
+ * OWNER & ADMIN selalu lolos.
+ */
+async function canManageModule(user, moduleKey) {
+  if (!user) return false;
+  if (user.role === 'OWNER' || user.role === 'ADMIN') return true;
+  const access = await getUserAccess(prisma, { id: user.id, role: user.role });
+  return (access?.[moduleKey] || 'NONE') === 'MANAGE';
+}
+
+function requireModuleManage(moduleKey, label) {
+  return async (req, res, next) => {
+    try {
+      if (await canManageModule(req.user, moduleKey)) return next();
+      return res.status(403).json({
+        error: `Akses mengubah ${label || moduleKey} butuh izin Kelola. Atur di Pengaturan > Akses.`,
+      });
+    } catch (error) {
+      console.error('requireModuleManage error:', error.message);
+      return res.status(503).json({ error: 'Pemeriksaan akses sedang gagal.' });
+    }
+  };
+}
+
+const requireRabManage = requireModuleManage('rab', 'RAB Budgeting');
 
 /**
  * Tempelkan flag req.user.canSeeSelling sebelum guard selling RAB.
@@ -192,5 +192,8 @@ module.exports = {
   attachProjectScope,
   canSeeSellingPrice,
   attachSellingAccess,
+  canManageModule,
+  requireModuleManage,
+  requireRabManage,
 };
 

@@ -5,7 +5,7 @@ const express = require("express");
 const prisma = require("../../lib/prisma");
 const { calculateJobPrice } = require("../../services/calculateService");
 const { verifyToken, authorizeRoles } = require("../../middleware/auth");
-const { attachSellingAccess } = require("../../middleware/moduleAccess");
+const { attachSellingAccess, requireRabManage } = require("../../middleware/moduleAccess");
 const { redactSellingFields, validateJobTypeForProject, buildWorkCategoryItemWhere, resolveRabSwitchJobClassification } = require("../../services/bvCalculationService");
 const { normalizeAhspOverhead } = require("../../services/ahspPricingService");
 const { recordChange, recordDelete, recordBulkDelete, collectRabSubtreeIds, actorFromRequest } = require("../../services/bvRabAuditService");
@@ -86,12 +86,8 @@ const protectSelling = (req, res, next) => {
   next();
 };
 
-const protectRapWrite = (req, res, next) => {
-  if (!["OWNER", "ADMIN", "PERENCANA"].includes(req.user?.role)) {
-    return res.status(403).json({ error: "Tidak memiliki akses mengubah RAP." });
-  }
-  next();
-};
+// Hak ubah RAP/RAB mengikuti Pengaturan > Akses (modul RAB, level Kelola).
+const protectRapWrite = requireRabManage;
 
 const router = express.Router();
 
@@ -120,11 +116,9 @@ router.use(
   (req, res, next) => {
     if (req.path.includes("/progress")) return next();
     if (req.method === "GET") return redactSellingResponse(req, res, next);
-    redactSellingResponse(req, res, () => {
-      if (req.user?.role === "OWNER" || req.user?.role === "ADMIN") return protectRapWrite(req, res, next);
-      if (req.user?.role === "PERENCANA") return protectSelling(req, res, next);
-      next();
-    });
+    redactSellingResponse(req, res, () =>
+      protectSelling(req, res, () => protectRapWrite(req, res, next)),
+    );
   },
 );
 
@@ -217,7 +211,7 @@ router.get("/rab-items/:id/components", verifyToken, async (req, res) => {
 router.post(
   "/projects/:projectId/rab-items/normalize-order",
   verifyToken,
-  authorizeRoles("OWNER", "ADMIN", "PERENCANA"),
+  requireRabManage,
   async (req, res) => {
     try {
       const { projectId } = req.params;
@@ -629,7 +623,7 @@ router.delete("/rab-items/:id", verifyToken, async (req, res) => {
 //atas no revisi
 
 /** PUT /rab-items/:id/switch-job — ganti sumber JobType master, tarik rincian AHSP */
-router.put("/rab-items/:id/switch-job", verifyToken, authorizeRoles("OWNER", "ADMIN", "PERENCANA"), async (req, res) => {
+router.put("/rab-items/:id/switch-job", verifyToken, requireRabManage, async (req, res) => {
   try {
     const { id } = req.params;
     const { newJobTypeId, customOverhead, ahspDiscipline, workCategoryId, workSubCategoryId } = req.body;
@@ -807,7 +801,7 @@ router.put("/rab-items/:id/switch-job", verifyToken, authorizeRoles("OWNER", "AD
 router.post(
   "/rab-items/bulk-delete",
   verifyToken,
-  authorizeRoles("OWNER", "ADMIN", "PERENCANA"),
+  requireRabManage,
   async (req, res) => {
     try {
       const { ids } = req.body;
@@ -1007,7 +1001,7 @@ router.put("/rab-items/bulk-price", async (req, res) => {
   }
 });
 
-router.put("/rab-items/bulk-switch-job", verifyToken, authorizeRoles("OWNER", "ADMIN", "PERENCANA"), async (req, res) => {
+router.put("/rab-items/bulk-switch-job", verifyToken, requireRabManage, async (req, res) => {
   try {
     const { ids, newJobTypeId, customOverhead, ahspDiscipline, workCategoryId, workSubCategoryId } = req.body;
 
@@ -1192,7 +1186,7 @@ router.put("/rab-items/bulk-switch-job", verifyToken, authorizeRoles("OWNER", "A
 router.put(
   "/projects/:projectId/rab-items/bulk-price-by-name",
   verifyToken,
-  authorizeRoles("OWNER", "ADMIN", "PERENCANA"),
+  requireRabManage,
   async (req, res) => {
     try {
       const { projectId } = req.params;
@@ -1310,7 +1304,7 @@ const formatDate = (date) => {
 router.post(
   "/projects/:projectId/sync-finance",
   verifyToken,
-  authorizeRoles("OWNER", "ADMIN"),
+  requireRabManage,
   async (req, res) => {
   try {
     const { projectId } = req.params;
@@ -1580,7 +1574,7 @@ router.put(
 router.post(
   "/projects/:projectId/cancel-finance",
   verifyToken,
-  authorizeRoles("OWNER", "ADMIN", "PERENCANA"),
+  requireRabManage,
   async (req, res) => {
     try {
       const { projectId } = req.params;
@@ -1635,7 +1629,7 @@ router.post(
 router.post(
   "/projects/:projectId/rab/sync-master-prices",
   verifyToken,
-  authorizeRoles("OWNER", "ADMIN", "PERENCANA"),
+  requireRabManage,
   async (req, res) => {
     try {
       const { projectId } = req.params;

@@ -218,10 +218,14 @@ test('project, BV, and RAB pages do not invent legacy SIPIL/INTERIOR choices', (
   assert.match(projectBoard, /project\.workCategories/);
 });
 
-test('RAB grants full edit access to OWNER and uses horizontal table scrolling', () => {
+test('RAB edit access follows Pengaturan > Akses and uses horizontal table scrolling', () => {
   const rabPage = fs.readFileSync(new URL('../pages/RabBudgeting.jsx', import.meta.url), 'utf8');
   const rabCss = fs.readFileSync(new URL('../styles/RabBudgeting.module.css', import.meta.url), 'utf8');
-  assert.match(rabPage, /\["OWNER", "ADMIN", "PERENCANA"\]\.includes\(user\?\.role\)/);
+  // Hak ubah RAB tidak lagi daftar role hardcode: ikut izin modul rab level Kelola.
+  assert.match(rabPage, /const canEditRap = can\("rab", "MANAGE"\) && !isRabLocked;/);
+  assert.doesNotMatch(rabPage, /\["OWNER", "ADMIN", "PERENCANA"\]\.includes\(user\?\.role\)/);
+  // Harga jual memakai izin terpisah rab_selling.
+  assert.match(rabPage, /const canSellPrice = can\("rab_selling", "READ"\)/);
   assert.match(rabCss, /\.rab-tree-plate\s*\{[^}]*overflow-x:\s*auto/s);
   assert.match(rabCss, /\.rab-items-table\s*\{[^}]*width:\s*max-content/s);
   assert.doesNotMatch(rabCss, /\.rab-items-table td\s*\{[^}]*text-overflow:\s*ellipsis/s);

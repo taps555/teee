@@ -10,6 +10,7 @@ const MODULES = [
   { key: 'design', label: 'Penawaran Desain', hint: 'Penawaran dan persetujuan desain' },
   { key: 'bv', label: 'BV', hint: 'Back Up Volume dan sinkronisasi RAB' },
   { key: 'rab', label: 'RAB Budgeting', hint: 'RAP, OVH, harga jual, export' },
+  { key: 'rab_selling', label: 'Harga Jual RAB', hint: 'Harga jual (RAB Selling) dan export yang memuat harga jual. Izin terpisah dari RAB Budgeting.' },
   { key: 'spk_client', label: 'SPK Client', hint: 'Kontrak client' },
   { key: 'spk_subcon', label: 'SPK Subcon', hint: 'Kontrak subcon' },
   { key: 'finance', label: 'Finance', hint: 'Transaksi dan laporan keuangan' },
@@ -34,12 +35,12 @@ const SENSITIVE_ACTIONS = {
 };
 
 const DEFAULT_TEMPLATE = {
-  OWNER: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'MANAGE', spk_subcon: 'MANAGE', finance: 'MANAGE', purchasing: 'MANAGE', hspk_editor: 'MANAGE', setting: 'MANAGE', audit: 'MANAGE' },
-  ADMIN: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'MANAGE', spk_subcon: 'MANAGE', finance: 'READ', purchasing: 'MANAGE', hspk_editor: 'MANAGE', setting: 'READ', audit: 'READ' },
-    FINANCE: { project: 'READ', project_board: 'NONE', task_board: 'NONE', survey: 'NONE', design: 'READ', bv: 'READ', rab: 'READ', spk_client: 'READ', spk_subcon: 'READ', finance: 'MANAGE', purchasing: 'READ', hspk_editor: 'NONE', setting: 'READ', audit: 'READ' },
-    PURCHASING: { project: 'READ', project_board: 'READ', task_board: 'READ', survey: 'NONE', design: 'NONE', bv: 'READ', rab: 'READ', spk_client: 'NONE', spk_subcon: 'READ', finance: 'READ', purchasing: 'MANAGE', hspk_editor: 'NONE', setting: 'READ', audit: 'READ' },
-    PERENCANA: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', spk_client: 'READ', spk_subcon: 'READ', finance: 'NONE', purchasing: 'READ', hspk_editor: 'MANAGE', setting: 'READ', audit: 'READ' },
-    PELAKSANA: { project: 'READ', project_board: 'READ', task_board: 'READ', survey: 'READ', design: 'READ', bv: 'MANAGE', rab: 'READ', spk_client: 'READ', spk_subcon: 'READ', finance: 'NONE', purchasing: 'READ', hspk_editor: 'NONE', setting: 'READ', audit: 'NONE' },
+  OWNER: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', rab_selling: 'MANAGE', spk_client: 'MANAGE', spk_subcon: 'MANAGE', finance: 'MANAGE', purchasing: 'MANAGE', hspk_editor: 'MANAGE', setting: 'MANAGE', audit: 'MANAGE' },
+  ADMIN: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', rab_selling: 'MANAGE', spk_client: 'MANAGE', spk_subcon: 'MANAGE', finance: 'READ', purchasing: 'MANAGE', hspk_editor: 'MANAGE', setting: 'READ', audit: 'READ' },
+    FINANCE: { project: 'READ', project_board: 'NONE', task_board: 'NONE', survey: 'NONE', design: 'READ', bv: 'READ', rab: 'READ', rab_selling: 'NONE', spk_client: 'READ', spk_subcon: 'READ', finance: 'MANAGE', purchasing: 'READ', hspk_editor: 'NONE', setting: 'READ', audit: 'READ' },
+    PURCHASING: { project: 'READ', project_board: 'READ', task_board: 'READ', survey: 'NONE', design: 'NONE', bv: 'READ', rab: 'READ', rab_selling: 'NONE', spk_client: 'NONE', spk_subcon: 'READ', finance: 'READ', purchasing: 'MANAGE', hspk_editor: 'NONE', setting: 'READ', audit: 'READ' },
+    PERENCANA: { project: 'MANAGE', project_board: 'MANAGE', task_board: 'MANAGE', survey: 'MANAGE', design: 'MANAGE', bv: 'MANAGE', rab: 'MANAGE', rab_selling: 'NONE', spk_client: 'READ', spk_subcon: 'READ', finance: 'NONE', purchasing: 'READ', hspk_editor: 'MANAGE', setting: 'READ', audit: 'READ' },
+    PELAKSANA: { project: 'READ', project_board: 'READ', task_board: 'READ', survey: 'READ', design: 'READ', bv: 'MANAGE', rab: 'READ', rab_selling: 'NONE', spk_client: 'READ', spk_subcon: 'READ', finance: 'NONE', purchasing: 'READ', hspk_editor: 'NONE', setting: 'READ', audit: 'NONE' },
 };
 
 function permissionKey(moduleKey, level) {

@@ -2,6 +2,7 @@
 const express = require("express");
 const prisma = require("../../lib/prisma");
 const { verifyToken } = require("../../middleware/auth");
+const { attachSellingAccess, requireRabManage } = require("../../middleware/moduleAccess");
 const { redactSellingFields, validateJobTypeForProject, buildWorkCategoryItemWhere } = require("../../services/bvCalculationService");
 const { assertProjectEditable } = require("../../services/bvRabApprovalService");
 const { normalizeOhDefinitions } = require("../../services/rabOhService");
@@ -14,21 +15,19 @@ const {
 const router = express.Router();
 
 const redactSellingResponse = (req, res, next) => {
-  if (req.user?.role === "OWNER" || req.user?.role === "ADMIN") return next();
+  if (req.user?.canSeeSelling) return next();
   const originalJson = res.json.bind(res);
   res.json = (body) => originalJson(redactSellingFields(body));
   next();
 };
 
-const canEditRap = (req) => ["OWNER", "ADMIN", "PERENCANA"].includes(req.user?.role);
-const protectRapWrite = (req, res, next) => {
-  if (!canEditRap(req)) return res.status(403).json({ error: "Tidak memiliki akses mengubah RAP." });
-  next();
-};
+// Hak ubah RAP/RAB mengikuti Pengaturan > Akses (modul RAB, level Kelola).
+const protectRapWrite = requireRabManage;
 
 router.use(
   ["/projects/:projectId/rab-groups", "/rab-groups"],
   verifyToken,
+  attachSellingAccess,
 );
 // Redaksi harga jual hanya untuk rute milik router ini. Tanpa daftar path,
 // middleware ini ikut membungkus router lain yang dipasang setelahnya

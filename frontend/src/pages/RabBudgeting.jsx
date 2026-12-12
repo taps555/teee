@@ -91,7 +91,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   // - Back Up Volume         : cukup akses modul bv.
   const { can, hasOverride } = useAccess();
   const canExportRap = can("rab", "READ");
-  const canExportSelling = can("rab", "MANAGE") || hasOverride("rab");
+  // Harga jual punya izin sendiri (Pengaturan > Akses: Harga Jual RAB).
+  const canSellPrice = can("rab_selling", "READ") || hasOverride("rab_selling");
+  const canExportSelling = canSellPrice;
   const canExportBv = can("bv", "READ");
   const canExportRAB = canExportSelling;
   const isSuperAdmin = user?.role === "OWNER" || user?.role === "ADMIN";
@@ -147,10 +149,11 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const lockErrorMessage = isFinanceLocked
     ? "RAB terkunci karena sudah dikirim ke Finance. Klik Batal Kirim Finance terlebih dahulu untuk mengedit."
     : "BV/RAB sedang menunggu review atau sudah disetujui. Buat revisi baru dulu.";
-  const canEditRap = ["OWNER", "ADMIN", "PERENCANA"].includes(user?.role) && !isRabLocked;
+  // Hak ubah RAP/RAB mengikuti Pengaturan > Akses (modul RAB, level Kelola).
+  const canEditRap = can("rab", "MANAGE") && !isRabLocked;
   // Overhead (%) adalah lever margin yang juga dipegang OWNER dan ADMIN di view RAB Selling.
-  const canEditOverhead = ["OWNER", "ADMIN", "PERENCANA"].includes(user?.role) && !isRabLocked;
-  const canManageOhComponents = Boolean(user?.role) && !isRabLocked;
+  const canEditOverhead = can("rab", "MANAGE") && !isRabLocked;
+  const canManageOhComponents = can("rab", "MANAGE") && !isRabLocked;
 
   const formatActivePoError = (item) => {
     const refs = [
@@ -333,7 +336,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   );
 
   const sumGroupRecursive = (group) => {
-    const totalField = budgetMode === "rab" && isSuperAdmin ? "rabTotalPrice" : "rapTotalPrice";
+    const totalField = budgetMode === "rab" && canSellPrice ? "rabTotalPrice" : "rapTotalPrice";
     let total = (group.items || []).reduce((sum, item) => sum + Number(item[totalField] || 0), 0);
     for (const child of group.children || []) {
       total += sumGroupRecursive(child);
@@ -345,7 +348,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const totalRap = visibleAllItems.reduce((sum, item) => sum + Number(item.rapTotalPrice || 0), 0);
   const margin = totalRab - totalRap;
   const marginPercent = totalRab > 0 ? (margin / totalRab) * 100 : 0;
-  const selectedMode = budgetMode === "rab" && isSuperAdmin ? "RAB Selling" : "RAP Costing";
+  const selectedMode = budgetMode === "rab" && canSellPrice ? "RAB Selling" : "RAP Costing";
 
   // Nominal tiap komponen OH, sama seperti backend: nominal = RAP total x persen / 100.
   // (RAB - RAP) selalu sama dengan total OH ketiga komponen.
@@ -364,7 +367,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     (sum, item) => sum + (Number(item.rabTotalPrice || 0) - Number(item.rapTotalPrice || 0)),
     0,
   );
-  const showRabBreakdown = budgetMode === "rab" && isSuperAdmin;
+  const showRabBreakdown = budgetMode === "rab" && canSellPrice;
 
   const filledItemCount = priceableItems.filter((it) => {
     if (it.isByOwner || it.isStip) return true;
@@ -796,7 +799,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const handleDiscardAllOhDrafts = () => setOhDrafts({});
 
   // Simpan baris pekerjaan RAB menjadi satuan pekerjaan (JobType master).
-  const canSaveAsJob = ["OWNER", "ADMIN", "PERENCANA"].includes(user?.role || "");
+  const canSaveAsJob = can("rab", "MANAGE");
   const openSaveAsJob = () => {
     if (!editModal?.item) return;
     setSaveAsJobModal({
@@ -1221,7 +1224,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const handleSaveBulkPrice = async () => {
     if (isRabLocked) return toast.error(lockErrorMessage);
     if (!bulkPriceModal) return;
-    if (!canEditRap && !isSuperAdmin) return toast.error("Akses edit tidak tersedia untuk role ini.");
+    if (!canEditRap) return toast.error("Akses ubah RAB tidak tersedia. Minta izin Kelola di Pengaturan > Akses.");
     const hasRapPrice = bulkPriceModal.rapUnitPrice !== "";
     const hasPoTarget = ["MATERIAL", "JASA"].includes(bulkPriceModal.manualPoTarget);
     const hasOh =
@@ -1414,7 +1417,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     }
   };
   const exportFullExcel = async () => {
-    if (!canExportSelling) return toast.error("Export lengkap memuat harga jual. Minta akses Kelola RAB atau izin harga jual kepada Owner.");
+    if (!canExportSelling) return toast.error("Export lengkap memuat harga jual. Minta izin Harga Jual RAB kepada Owner (Pengaturan > Akses).");
     if (!projectId) return;
     const response = await fetch(`${API_BASE}/projects/${projectId}/export-all-tabs`, { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } });
     if (!response.ok) return toast.error("Gagal export lengkap.");
@@ -1534,7 +1537,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
             <h2 className={styles["rab-title"]}>RAB &amp; Budgeting</h2>
             <span className={styles["rab-status-badge"]}>{project?.rabStatus === "LOCKED" ? "LOCKED" : "DRAFT"}</span>
           </div>
-          <p className={styles["rab-subtitle"]}>{selectedMode}{selectedMode === "RAB Selling" ? " · RAB Selling untuk OWNER dan ADMIN" : ""}</p>
+          <p className={styles["rab-subtitle"]}>{selectedMode}{selectedMode === "RAB Selling" ? " · RAB Selling · izin Harga Jual RAB" : ""}</p>
         </div>
         <div style={{ minWidth: '300px' }}>
           <ProjectSelector 
@@ -1642,8 +1645,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                   <button type="button" className={budgetMode === "rap" ? styles["on"] : ""} onClick={() => setBudgetMode("rap")}>
                     RAP Costing
                   </button>
-                  <button type="button" className={budgetMode === "rab" ? styles["on"] : ""} onClick={() => setBudgetMode("rab")} disabled={!isSuperAdmin} title={!isSuperAdmin ? "Hanya OWNER atau ADMIN" : ""}>
-                    RAB Selling {!isSuperAdmin && <span className={styles["rab-lock"]}>Terkunci</span>}
+                  <button type="button" className={budgetMode === "rab" ? styles["on"] : ""} onClick={() => setBudgetMode("rab")} disabled={!canSellPrice} title={!canSellPrice ? "Butuh izin Harga Jual RAB (Pengaturan > Akses)" : ""}>
+                    RAB Selling {!canSellPrice && <span className={styles["rab-lock"]}>Terkunci</span>}
                   </button>
                 </div>
               </div>
@@ -1712,14 +1715,14 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                 )}
               </div>
 
-              {(isSuperAdmin || canEditRap) && (
+              {can("rab", "READ") && (
                 <button className={styles["rab-btn"]} onClick={viewRap} type="button">Lihat RAP</button>
               )}
-              {isSuperAdmin && (
+              {canSellPrice && (
                 <button className={styles["rab-btn"]} onClick={viewRab} type="button">Lihat RAB</button>
               )}
 
-              {isSuperAdmin && (project?.rabStatus === "LOCKED" ? (
+              {can("rab", "MANAGE") && (project?.rabStatus === "LOCKED" ? (
                 <button className={[styles["rab-btn"], styles["rab-btn-danger"]].join(" ")} onClick={handleCancelFinance} type="button">Batal Kirim Finance</button>
               ) : (
                 <button className={[styles["rab-btn"], styles["rab-btn-success"]].join(" ")} onClick={handleSyncFinance} type="button">Kirim ke Finance</button>
@@ -1857,7 +1860,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                 </div>
               </div>
 
-              {draftCount > 0 && budgetMode === "rab" && isSuperAdmin && canEditOverhead && (
+              {draftCount > 0 && budgetMode === "rab" && canSellPrice && canEditOverhead && (
                 <div className={styles["rab-draft-bar"]}>
                   <span className={styles["rab-draft-msg"]}>
                     <span className={styles["rab-draft-badge"]}>{draftCount}</span>
@@ -1894,7 +1897,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                       canEditRap={canEditRap}
                       canEditOverhead={canEditOverhead}
                       budgetMode={budgetMode}
-                      isSuperAdmin={isSuperAdmin}
+                      isSuperAdmin={canSellPrice}
                       selectedItemIds={selectedItemIds}
                       onToggleSelect={toggleSelection}
                     />
@@ -2775,7 +2778,7 @@ function RabGroupNode({
           canEditRap={canEditRap}
           canEditOverhead={canEditOverhead}
           budgetMode={budgetMode}
-          isSuperAdmin={isSuperAdmin}
+          isSuperAdmin={canSellPrice}
           selectedItemIds={selectedItemIds}
           onToggleSelect={onToggleSelect}
           visibleAllItems={[]}
@@ -2801,7 +2804,7 @@ function RabGroupNode({
           canEditRap={canEditRap}
           canEditOverhead={canEditOverhead}
           budgetMode={budgetMode}
-          isSuperAdmin={isSuperAdmin}
+          isSuperAdmin={canSellPrice}
           selectedItemIds={selectedItemIds}
           onToggleSelect={onToggleSelect}
         />
@@ -2860,7 +2863,7 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
 
       // Mode RAB Selling untuk OWNER: kolom RAP & RAB tampil berdampingan;
       // lever edit utama adalah Overhead (%) yang sudah memperbarui RAB otomatis.
-      const isSellingMode = budgetMode === "rab" && isSuperAdmin;
+      const isSellingMode = budgetMode === "rab" && isSuperAdmin; // prop = izin harga jual
       const rapUnit = item.rapUnitPrice;
       const rapTotal = item.rapTotalPrice;
       const rabUnit = item.rabUnitPrice;
