@@ -2778,7 +2778,7 @@ function RabGroupNode({
           canEditRap={canEditRap}
           canEditOverhead={canEditOverhead}
           budgetMode={budgetMode}
-          isSuperAdmin={canSellPrice}
+          isSuperAdmin={isSuperAdmin}
           selectedItemIds={selectedItemIds}
           onToggleSelect={onToggleSelect}
           visibleAllItems={[]}
@@ -2804,7 +2804,7 @@ function RabGroupNode({
           canEditRap={canEditRap}
           canEditOverhead={canEditOverhead}
           budgetMode={budgetMode}
-          isSuperAdmin={canSellPrice}
+          isSuperAdmin={isSuperAdmin}
           selectedItemIds={selectedItemIds}
           onToggleSelect={onToggleSelect}
         />

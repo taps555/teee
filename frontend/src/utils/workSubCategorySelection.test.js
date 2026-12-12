@@ -232,6 +232,20 @@ test('RAB edit access follows Pengaturan > Akses and uses horizontal table scrol
   assert.match(rabCss, /\.rab-items-table \.rab-mono\s*\{[^}]*min-width:\s*128px/s);
 });
 
+test('canSellPrice hanya dipakai di komponen halaman, bukan di komponen anak', () => {
+  const rabPage = fs.readFileSync(new URL('../pages/RabBudgeting.jsx', import.meta.url), 'utf8');
+  const lines = rabPage.split('\n');
+  const childStart = lines.findIndex((l) => l.startsWith('function RabGroupNode('));
+  assert.ok(childStart > 0, 'RabGroupNode tidak ditemukan');
+  // Komponen anak menerima izin lewat prop isSuperAdmin; variabel canSellPrice
+  // hanya ada di scope halaman, jadi rujukan setelah RabGroupNode = ReferenceError.
+  lines.forEach((line, i) => {
+    if (line.includes('canSellPrice')) {
+      assert.ok(i < childStart, `canSellPrice di luar scope halaman pada baris ${i + 1}: ${line.trim()}`);
+    }
+  });
+});
+
 test('BV dynamic category omits legacy disciplineLabel while legacy row keeps it', () => {
   assert.equal(getBvDisciplinePayload({ workCategoryId: 'cat-canopy', disciplineLabel: 'SIPIL' }), undefined);
   assert.equal(getBvDisciplinePayload({ workCategoryId: '', disciplineLabel: 'INTERIOR' }), 'INTERIOR');
