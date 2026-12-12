@@ -134,4 +134,6 @@
 .hspk-bulk-del{display:inline-flex;align-items:center;gap:6px;background:transparent;border:1px solid #5c2b26;color:#e74c3c;border-radius:4px;padding:6px 10px;font-size:12px;font-family:inherit;cursor:pointer}
 .hspk-add{display:inline-flex;align-items:center;gap:6px;background:#c9a24b;border:1px solid #c9a24b;color:#1b1610;border-radius:4px;padding:6px 10px;font-size:12px;font-weight:600;font-family:inherit;cursor:pointer;margin-left:auto}
 .hspk-add:hover{background:#d8b45e;border-color:#d8b45e}
+.hspk-add-head{margin-left:0;margin-right:4px;padding:12px 18px;font-size:14px;border-radius:4px;background:linear-gradient(135deg,#1f6f5c,#3fbf9a);border:1px solid #3fbf9a;color:#08120f}
+.hspk-add-head:hover{background:linear-gradient(135deg,#24806a,#4ed3ac);border-color:#4ed3ac;box-shadow:0 10px 24px rgba(63,191,154,.28)}
 .hspk-bulk-del:hover{background:rgba(231,76,60,.12)}
