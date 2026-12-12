@@ -664,13 +664,22 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   const saveOhComponents = (item, ohComponents, successMsg, ohDefinitions = projectOhDefinitions) => {
     const total = ohComponents.reduce((sum, c) => sum + Number(c.percent || 0), 0);
     const subtotal = (kind) => ohComponents.filter((c) => c.kind === kind).reduce((sum, c) => sum + Number(c.percent || 0), 0);
+    // Master kolom OH hanya dikirim kalau bentuknya berubah (tambah/ubah
+    // nama/hapus komponen). Kalau yang berubah cuma persen, backend tidak
+    // perlu menulis ulang OH seluruh item project.
+    const definitionsChanged = ohDefinitions.length !== projectOhDefinitions.length
+      || ohDefinitions.some((def, index) => (
+        def.id !== projectOhDefinitions[index]?.id
+        || def.name !== projectOhDefinitions[index]?.name
+        || def.kind !== projectOhDefinitions[index]?.kind
+      ));
     return updateRabItem(item.id, {
       operationalPercent: subtotal("OPERATIONAL"),
       wastePercent: subtotal("WASTE"),
       profitPercent: subtotal("PROFIT"),
       overheadPercent: total,
       ohComponents,
-      ohDefinitions,
+      ...(definitionsChanged ? { ohDefinitions } : {}),
     }).then(() => refreshGroups()).then(() => toast.success(successMsg))
       .catch((e) => { console.error(e); toast.error("Gagal menyimpan OH."); });
   };

@@ -230,6 +230,49 @@ router.post(
   },
 );
 
+// Selaraskan OH seluruh item project setelah master kolom OH berubah.
+// Dulu tiap item di-update satu per satu (N query berurutan); pada project
+// besar itu membuat simpan OH menggantung sampai gateway timeout. Sekarang
+// satu UPDATE per 500 item.
+async function bulkRealignProjectOh(tx, rows) {
+  const CHUNK = 500;
+  for (let start = 0; start < rows.length; start += CHUNK) {
+    const slice = rows.slice(start, start + CHUNK);
+    const params = [];
+    const values = slice
+      .map((row, index) => {
+        const base = index * 9;
+        params.push(
+          row.id,
+          row.operationalPercent,
+          row.wastePercent,
+          row.profitPercent,
+          row.overheadPercent,
+          JSON.stringify(row.ohComponents || []),
+          row.rapTotalPrice,
+          row.rabUnitPrice,
+          row.rabTotalPrice,
+        );
+        return `($${base + 1}::text, $${base + 2}::numeric, $${base + 3}::numeric, $${base + 4}::numeric, $${base + 5}::numeric, $${base + 6}::jsonb, $${base + 7}::numeric, $${base + 8}::numeric, $${base + 9}::numeric)`;
+      })
+      .join(", ");
+    await tx.$executeRawUnsafe(
+      `UPDATE "RabItem" AS r SET
+         "operationalPercent" = v.op,
+         "wastePercent" = v.waste,
+         "profitPercent" = v.profit,
+         "overheadPercent" = v.oh,
+         "ohComponents" = v.comps,
+         "rapTotalPrice" = v.raptotal,
+         "rabUnitPrice" = v.rabunit,
+         "rabTotalPrice" = v.rabtotal
+       FROM (VALUES ${values}) AS v(id, op, waste, profit, oh, comps, raptotal, rabunit, rabtotal)
+       WHERE r.id = v.id`,
+      ...params,
+    );
+  }
+}
+
 /** PUT /rab-items/:id — edit item RAB (volume, harga custom, dll) isolated dari master */
 router.put("/rab-items/:id", async (req, res, next) => {
   try {
@@ -299,6 +342,26 @@ router.put("/rab-items/:id", async (req, res, next) => {
     }
     const definitions = normalizeOhDefinitions(rawDefinitions);
     const saveProjectDefinitions = ohDefinitions !== undefined || !Array.isArray(project?.ohDefinitions);
+    // Master kolom OH hanya perlu disebar ke seluruh item kalau bentuknya
+    // berubah. Frontend selalu mengirim ohDefinitions saat menyimpan OH, jadi
+    // tanpa cek ini setiap isi persen OH memicu penulisan ulang semua item.
+    let storedDefinitions = null;
+    if (Array.isArray(project?.ohDefinitions)) {
+      try {
+        storedDefinitions = normalizeOhDefinitions(project.ohDefinitions);
+      } catch {
+        storedDefinitions = null;
+      }
+    }
+    const definitionsChanged = !(
+      Array.isArray(storedDefinitions)
+      && storedDefinitions.length === definitions.length
+      && storedDefinitions.every((row, index) => (
+        row.id === definitions[index].id
+        && row.name === definitions[index].name
+        && row.kind === definitions[index].kind
+      ))
+    );
 
     // ==========================================
     // 🚨 KODE SATPAM: CEK APAKAH DIA INDUK? 🚨
@@ -459,6 +522,8 @@ router.put("/rab-items/:id", async (req, res, next) => {
           where: { id: existing.projectId },
           data: { ohDefinitions: definitions },
         });
+      }
+      if (saveProjectDefinitions && definitionsChanged) {
         const projectItems = await tx.rabItem.findMany({
           where: { projectId: existing.projectId, id: { not: id } },
           select: {
@@ -471,24 +536,23 @@ router.put("/rab-items/:id", async (req, res, next) => {
             profitPercent: true,
           },
         });
-        for (const projectItem of projectItems) {
+        const realignRows = projectItems.map((projectItem) => {
           const aligned = alignOhComponents(projectItem.ohComponents, definitions, projectItem);
           const projectOh = resolveOhBreakdown({ ohComponents: aligned }, projectItem);
           const projectPricing = calculateRabOh(Number(projectItem.rapUnitPrice || 0), Number(projectItem.volume || 0), projectOh);
-          await tx.rabItem.update({
-            where: { id: projectItem.id },
-            data: {
-              operationalPercent: projectOh.operationalPercent,
-              wastePercent: projectOh.wastePercent,
-              profitPercent: projectOh.profitPercent,
-              overheadPercent: projectOh.overheadPercent,
-              ohComponents: aligned,
-              rapTotalPrice: projectPricing.rapTotalPrice,
-              rabUnitPrice: projectPricing.rabUnitPrice,
-              rabTotalPrice: projectPricing.rabTotalPrice,
-            },
-          });
-        }
+          return {
+            id: projectItem.id,
+            operationalPercent: projectOh.operationalPercent,
+            wastePercent: projectOh.wastePercent,
+            profitPercent: projectOh.profitPercent,
+            overheadPercent: projectOh.overheadPercent,
+            ohComponents: aligned,
+            rapTotalPrice: projectPricing.rapTotalPrice,
+            rabUnitPrice: projectPricing.rabUnitPrice,
+            rabTotalPrice: projectPricing.rabTotalPrice,
+          };
+        });
+        await bulkRealignProjectOh(tx, realignRows);
       }
       if (componentUpdate) {
         await tx.rabItemComponent.deleteMany({ where: { rabItemId: id } });
