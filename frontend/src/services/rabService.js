@@ -28,6 +28,14 @@ export const rabService = {
       body: JSON.stringify(data),
     }),
 
+  // Simpan ringkasan spesifikasi banyak sub baris dalam satu request.
+  bulkUpdateSpecification: (items) =>
+    fetchAPI('/rab-items/bulk-specification', {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ items }),
+    }),
+
   // Hapus single RAB item
   delete: (id) =>
     fetchAPI(`/rab-items/${id}`, { method: 'DELETE', headers: authHeaders() }),

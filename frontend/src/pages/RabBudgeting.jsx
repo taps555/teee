@@ -260,6 +260,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   // Sinkron harga master (bahan/alat/jasa) → RAB: modal pilih komponen + undo.
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [ohDrafts, setOhDrafts] = useState({});
+  // Draft teks spesifikasi per sub baris RAB (disimpan saat blur / Enter).
+  const [specDrafts, setSpecDrafts] = useState({});
   const [saveAsJobModal, setSaveAsJobModal] = useState(null);
   const [ovhNewComponent, setOvhNewComponent] = useState({ name: "", percent: "" });
 
@@ -322,8 +324,15 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     [categoryGroups, activeSubCategoryId],
   );
 
+  // Group yang belum punya item sama sekali (atau belum ditautkan ke RAB)
+  // disembunyikan; group induk tanpa isi juga ikut hilang.
+  const pruneEmptyGroups = (groupList) => (groupList || []).map((group) => {
+    const children = pruneEmptyGroups(group.children);
+    return { ...group, items: group.items || [], children };
+  }).filter((group) => group.items.length > 0 || group.children.length > 0);
+
   const visibleGroups = useMemo(() => {
-    return filterGroups(subcategoryGroups, search.trim().toLowerCase());
+    return pruneEmptyGroups(filterGroups(subcategoryGroups, search.trim().toLowerCase()));
   }, [subcategoryGroups, search]);
 
   const allItems = useMemo(() => flattenItems(categoryGroups), [categoryGroups]);
@@ -628,6 +637,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           ohComponents: initialComponents,
           isByOwner: !!item.isByOwner,
           isStip: !!item.isStip,
+          specification: item.specification || "",
           sourceJobId: initialSourceJobId,
           switchQuery: "",
           switchResults: [],
@@ -885,6 +895,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       isByOwner: ctx.isByOwner,
       isStip: ctx.isStip,
       grade: ctx.gradeToSave,
+      ...(ctx.specification !== undefined ? { specification: ctx.specification } : {}),
       syncToMaster,
     }).then(() => refreshGroups());
     toast.promise(compPromise, {
@@ -893,6 +904,34 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       error: "Gagal menyimpan rincian bahan & alat.",
     }).then(() => setEditModal(null)).catch((err) => console.error(err));
   };
+
+  // Spesifikasi inputan bebas per sub baris. Semua ketikan ditahan di draft
+  // dan baru dikirim bersamaan lewat satu tombol "Simpan Spesifikasi".
+  const specDirtyIds = Object.keys(specDrafts).filter((id) => {
+    const item = allItems.find((it) => it.id === id);
+    if (!item) return false;
+    return String(specDrafts[id] ?? "").trim() !== String(item.specification ?? "").trim();
+  });
+
+  const handleSaveAllSpecs = async () => {
+    if (specDirtyIds.length === 0) return;
+    const entries = specDirtyIds.map((id) => {
+      const item = allItems.find((it) => it.id === id);
+      return { item, value: String(specDrafts[id] ?? "").trim() };
+    });
+    try {
+      await rabService.bulkUpdateSpecification(
+        entries.map((entry) => ({ id: entry.item.id, specification: entry.value })),
+      );
+      await refreshGroups();
+      setSpecDrafts({});
+      toast.success(`Spesifikasi tersimpan (${entries.length} item).`);
+    } catch (error) {
+      toast.error(error.message || "Gagal menyimpan spesifikasi.");
+    }
+  };
+
+  const handleDiscardSpecs = () => setSpecDrafts({});
 
   const handleUpdateOverhead = async (item, newValue) => {
     if (isRabLocked) return toast.error(lockErrorMessage);
@@ -1095,6 +1134,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     if (editModal.item?.hasActivePo) return toast.error(formatActivePoError(editModal.item));
     const { item, pricingMode, isByOwner, isStip, rapUnitPrice, sourceJobId, grade } = editModal;
     const gradeToSave = grade || item.grade || project?.grade || null;
+    const nextSpecification = String(editModal.specification ?? "").trim();
+    const specChanged = nextSpecification !== String(item.specification ?? "").trim();
     const breakdownPayload = {
       ohComponents: editModal.ohComponents,
       operationalPercent: editModal.ohComponents.filter((c) => c.kind === "OPERATIONAL").reduce((s, c) => s + Number(c.percent || 0), 0),
@@ -1131,6 +1172,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           isByOwner,
           isStip,
           grade: gradeToSave,
+          specification: nextSpecification,
       }).then(() => refreshGroups());
       
       toast.promise(updatePromise, {
@@ -1155,7 +1197,13 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         breakdownPayload,
         switchClassification.ahspDiscipline,
         switchClassification.workCategoryId,
-      ).then(() => refreshGroups());
+      ).then(async () => {
+        // switch-job belum menerima field spesifikasi, jadi dikirim terpisah.
+        if (specChanged) {
+          await rabService.bulkUpdateSpecification([{ id: item.id, specification: nextSpecification }]);
+        }
+        await refreshGroups();
+      });
 
       toast.promise(switchPromise, {
         loading: 'Menarik data Master AHSP...',
@@ -1216,7 +1264,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         );
         const diffs = checked.filter(Boolean);
         if (diffs.length > 0) {
-          setMasterSyncModal({ rows, breakdownPayload, item, isByOwner, isStip, gradeToSave, diffs });
+          setMasterSyncModal({ rows, breakdownPayload, item, isByOwner, isStip, gradeToSave, diffs, specification: nextSpecification });
           return;
         }
       }
@@ -1227,6 +1275,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
         isByOwner,
         isStip,
         grade: gradeToSave,
+        specification: nextSpecification,
       }).then(() => refreshGroups());
 
       toast.promise(compPromise, {
@@ -1893,6 +1942,18 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                   </div>
                 </div>
               )}
+              {specDirtyIds.length > 0 && (
+                <div className={styles["rab-draft-bar"]}>
+                  <span className={styles["rab-draft-msg"]}>
+                    <span className={styles["rab-draft-badge"]}>{specDirtyIds.length}</span>
+                    perubahan spesifikasi belum disimpan
+                  </span>
+                  <div className={styles["rab-draft-bar-actions"]}>
+                    <button className={styles["rab-btn"]} type="button" onClick={handleDiscardSpecs}>Buang</button>
+                    <button className={[styles["rab-btn"], styles["rab-btn-primary"]].join(" ")} type="button" onClick={handleSaveAllSpecs}>Simpan Spesifikasi</button>
+                  </div>
+                </div>
+              )}
               <div className={[styles["rab-plate"], styles["rab-tree-plate"]].join(" ")}>
                 {loadingGroups && groups.length === 0 ? (
                   <p className={styles["rab-state-message"]}>Memuat data RAB...</p>
@@ -1913,6 +1974,9 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                       onSaveOhDraft={canEditOverhead ? handleSaveOhDraft : null}
                       ohDrafts={ohDrafts}
                       setOhDrafts={setOhDrafts}
+                      onSaveSpec={canEditRap ? handleSaveAllSpecs : null}
+                      specDrafts={specDrafts}
+                      setSpecDrafts={setSpecDrafts}
                       ohDefinitions={projectOhDefinitions}
                       onShowOhDetail={(it, num) => setOhDetailItem({ item: it, itemNumber: num })}
                       canEditRap={canEditRap}
@@ -2171,6 +2235,18 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
               >
                 {["A", "B", "C", "D"].map((g) => <option key={g} value={g}>{g}</option>)}
               </select>
+            </label>
+
+            <label className={styles["rab-form-label"]}>
+              Spesifikasi ringkas
+              <textarea
+                className={[styles["rab-form-input"], styles["rab-spec-modal"]].join(" ")}
+                rows={2}
+                maxLength={500}
+                placeholder="Tulis ringkasan spesifikasi inputan..."
+                value={editModal.specification || ""}
+                onChange={(e) => setEditModal({ ...editModal, specification: e.target.value })}
+              />
             </label>
 
             <div className={styles["rab-toggle-row"]}>
@@ -2748,6 +2824,9 @@ function RabGroupNode({
   onSaveOhDraft,
   ohDrafts,
   setOhDrafts,
+  onSaveSpec,
+  specDrafts,
+  setSpecDrafts,
   ohDefinitions,
   onShowOhDetail,
   canEditRap,
@@ -2794,6 +2873,9 @@ function RabGroupNode({
           onSaveOhDraft={onSaveOhDraft}
           ohDrafts={ohDrafts}
           setOhDrafts={setOhDrafts}
+          onSaveSpec={onSaveSpec}
+          specDrafts={specDrafts}
+          setSpecDrafts={setSpecDrafts}
           ohDefinitions={ohDefinitions}
           onShowOhDetail={onShowOhDetail}
           canEditRap={canEditRap}
@@ -2820,6 +2902,9 @@ function RabGroupNode({
           onSaveOhDraft={onSaveOhDraft}
           ohDrafts={ohDrafts}
           setOhDrafts={setOhDrafts}
+          onSaveSpec={onSaveSpec}
+          specDrafts={specDrafts}
+          setSpecDrafts={setSpecDrafts}
           ohDefinitions={ohDefinitions}
           onShowOhDetail={onShowOhDetail}
           canEditRap={canEditRap}
@@ -2834,7 +2919,7 @@ function RabGroupNode({
   );
 }
 
-function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, onUpdateOhComponent, onSaveOhDraft, ohDrafts, setOhDrafts, ohDefinitions, onShowOhDetail, canEditRap, canEditOverhead, budgetMode, isSuperAdmin, selectedItemIds, onToggleSelect, visibleAllItems, onToggleAll }) {
+function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, onUpdateOhComponent, onSaveOhDraft, ohDrafts, setOhDrafts, onSaveSpec, specDrafts, setSpecDrafts, ohDefinitions, onShowOhDetail, canEditRap, canEditOverhead, budgetMode, isSuperAdmin, selectedItemIds, onToggleSelect, visibleAllItems, onToggleAll }) {
   const parents = (items || []).filter((it) => !it.parentId);
   const childrenByParent = useMemo(() => {
     const map = new Map();
@@ -2969,6 +3054,35 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
             )}
           </div>
         </td>
+        <td className={styles["rab-spec-cell"]}>
+          {!isParent && !hasChildren && (() => {
+            const draft = specDrafts?.[item.id];
+            const value = draft !== undefined ? draft : (item.specification || "");
+            return (
+              <>
+                <textarea
+                  className={styles["rab-spec-input"]}
+                  rows={1}
+                  title={value}
+                  value={value}
+                  placeholder={onSaveSpec ? "Tulis spesifikasi..." : "Belum ada spesifikasi"}
+                  maxLength={500}
+                  disabled={!onSaveSpec}
+                  onChange={(event) => setSpecDrafts((drafts) => ({ ...drafts, [item.id]: event.target.value }))}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      setSpecDrafts((drafts) => {
+                        const copy = { ...drafts };
+                        delete copy[item.id];
+                        return copy;
+                      });
+                    }
+                  }}
+                />
+              </>
+            );
+          })()}
+        </td>
         <td>{subcategoryLabel}</td>
         <td>
           {!hasChildren && emptyPrice && <span className={styles["rab-unfilled-tag"]}>BELUM DIISI</span>}
@@ -3091,6 +3205,7 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
           <th style={{ width: "55px", textAlign: "center" }}>No</th>
           <th style={{ width: "23%" }}>Uraian Pekerjaan</th>
           <th style={{ width: "8%" }}>Kategori</th>
+          <th style={{ width: "240px" }}>Spesifikasi</th>
           <th style={{ width: "10%" }}>Subkategori</th>
           <th style={{ width: "8%" }}>Status</th>
           <th style={{ width: "7%" }}>Sat</th>

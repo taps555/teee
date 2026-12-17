@@ -277,7 +277,7 @@ async function bulkRealignProjectOh(tx, rows) {
 router.put("/rab-items/:id", async (req, res, next) => {
   try {
     const { id } = req.params;
-    if (["bulk-price", "bulk-switch-job"].includes(id)) return next("route");
+    if (["bulk-price", "bulk-switch-job", "bulk-specification"].includes(id)) return next("route");
 
     const {
       rapUnitPrice,
@@ -295,6 +295,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
       isStip,
       grade,
       manualPoTarget,
+      specification,
     } = req.body;
 
     const existing = await prisma.rabItem.findUnique({
@@ -313,6 +314,15 @@ router.put("/rab-items/:id", async (req, res, next) => {
       manualPoTarget !== undefined ? normalizeManualPoTarget(manualPoTarget) : undefined;
     const nextIsByOwner = isByOwner !== undefined ? Boolean(isByOwner) : Boolean(existing.isByOwner);
     const nextIsStip = isStip !== undefined ? Boolean(isStip) : Boolean(existing.isStip);
+    // Spesifikasi inputan bebas (teks) untuk sub baris RAB. Kosong = null.
+    let nextSpecification;
+    if (specification !== undefined) {
+      const specText = String(specification ?? "").trim();
+      if (specText.length > 500) {
+        return res.status(400).json({ error: "Spesifikasi maksimal 500 karakter." });
+      }
+      nextSpecification = specText || null;
+    }
     const isManualPriceWrite =
       !Array.isArray(components) &&
       !nextIsByOwner &&
@@ -592,6 +602,7 @@ router.put("/rab-items/:id", async (req, res, next) => {
           manualPoTarget: nextManualPoTarget,
           sourceJobTypeId: nextSourceJobTypeId,
           ...(grade !== undefined ? { grade: grade || null } : {}),
+          ...(nextSpecification !== undefined ? { specification: nextSpecification } : {}),
           ...(componentUpdate ? { components: componentUpdate } : {}),
           ...(groupId !== undefined ? { groupId: groupId || null } : {}),
           ...(isByOwner !== undefined ? { isByOwner } : {}),
@@ -931,6 +942,59 @@ router.post(
  * PUT /projects/:projectId/rab-items/bulk-price-by-name
  * (Sihir Sapu Jagat: Update harga massal berdasarkan NAMA item)
  */
+
+// Simpan ringkasan spesifikasi banyak item sekaligus (satu request, satu UPDATE).
+router.put("/rab-items/bulk-specification", async (req, res, next) => {
+  try {
+    const { items } = req.body;
+    if (!Array.isArray(items) || items.length === 0)
+      return res.status(400).json({ error: 'Field "items" wajib diisi (array).' });
+    if (items.length > 1000)
+      return res.status(400).json({ error: "Maksimal 1000 item per permintaan." });
+
+    const normalized = [];
+    const seen = new Set();
+    for (const row of items) {
+      const id = row && typeof row.id === "string" ? row.id : "";
+      if (!id) return res.status(400).json({ error: "Setiap item wajib punya id." });
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const specText = String(row.specification ?? "").trim();
+      if (specText.length > 500)
+        return res.status(400).json({ error: "Spesifikasi maksimal 500 karakter." });
+      normalized.push({ id, specification: specText || null });
+    }
+
+    const ids = normalized.map((row) => row.id);
+    const existingItems = await prisma.rabItem.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, projectId: true },
+    });
+    await assertRabItemsEditable(existingItems, ids);
+
+    // Item induk (punya anak) dilewati: spesifikasi hanya untuk sub baris.
+    const parentRows = await prisma.rabItem.findMany({
+      where: { parentId: { in: ids } },
+      select: { parentId: true },
+      distinct: ["parentId"],
+    });
+    const parentIds = new Set(parentRows.map((row) => row.parentId));
+    const rows = normalized.filter((row) => !parentIds.has(row.id));
+    if (rows.length === 0) return res.json({ updated: 0, skipped: normalized.length });
+
+    const valuesSql = rows.map((_, index) => `($${index * 2 + 1}::text, $${index * 2 + 2}::text)`).join(", ");
+    const params = rows.flatMap((row) => [row.id, row.specification]);
+    await prisma.$executeRawUnsafe(
+      `UPDATE "RabItem" AS r SET "specification" = v.spec FROM (VALUES ${valuesSql}) AS v(id, spec) WHERE r.id = v.id`,
+      ...params,
+    );
+
+    return res.json({ updated: rows.length, skipped: normalized.length - rows.length });
+  } catch (error) {
+    if (error && error.statusCode) return res.status(error.statusCode).json({ error: error.message });
+    next(error);
+  }
+});
 
 router.put("/rab-items/bulk-price", async (req, res) => {
   try {

@@ -685,6 +685,54 @@
 .rab-item-name { font-weight: 600; }
 .rab-item-num { font-variant-numeric: tabular-nums; }
 
+/* Ringkasan spesifikasi inputan: kolom sendiri di kanan Kategori, hanya untuk
+   sub baris. Disimpan lewat tombol Simpan, bukan saat blur. */
+.rab-spec-cell { min-width: 240px; }
+.rab-spec-modal { min-height: 56px; resize: vertical; line-height: 1.45; }
+.rab-spec-cell > * + * { margin-left: 6px; }
+.rab-spec-input {
+  display: inline-block;
+  width: 190px;
+  min-height: 28px;
+  max-height: 110px;
+  padding: 4px 8px;
+  line-height: 1.35;
+  resize: vertical;
+  /* Chrome/Edge: tinggi mengikuti isi, teks panjang turun baris. */
+  field-sizing: content;
+  white-space: pre-wrap;
+  overflow-y: auto;
+  font-size: 11.5px;
+  font-family: inherit;
+  color: #d8cfba;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(201, 162, 75, 0.28);
+  border-radius: 4px;
+  outline: none;
+}
+.rab-spec-input::placeholder { color: #6d6350; font-style: italic; }
+.rab-spec-input:hover:not(:disabled) { border-color: rgba(201, 162, 75, 0.55); }
+.rab-spec-input:focus {
+  border-style: solid;
+  border-color: var(--rab-gold-bright, #e8c874);
+  background: rgba(201, 162, 75, 0.08);
+  color: #f4ecd8;
+}
+.rab-spec-input:disabled { opacity: 0.55; cursor: not-allowed; }
+.rab-spec-save {
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: inherit;
+  color: #17140f;
+  background: linear-gradient(135deg, #7d6733, #e8c874);
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rab-spec-save:hover { filter: brightness(1.08); }
+
 .rab-mono {
   font-family: "JetBrains Mono", monospace;
   text-align: right;

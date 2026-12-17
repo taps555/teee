@@ -497,6 +497,7 @@ model RabItem {
   paymentUnit        String
   category           String?
   reference          String?
+  specification      String? // ringkasan spesifikasi inputan bebas, tampil di sub baris RAB
   overheadPercent    Decimal       @default(0) @db.Decimal(5, 2)
   // OH dipecah tiga komponen. overheadPercent tetap = total ketiganya agar
   // pembaca lama dan data historis tidak berubah.
