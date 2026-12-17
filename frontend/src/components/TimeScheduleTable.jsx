@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { formatCurrency, formatWeight, formatPercent } from '../services/utils';
 import { formatDateDisplay } from './DateInputDDMMYYYY';
 import { Save, Trash2, CheckSquare } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 import DateInputDDMMYYYY from './DateInputDDMMYYYY';
 import { timeScheduleService } from '../services/timeScheduleService';
 

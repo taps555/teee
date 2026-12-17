@@ -20,7 +20,7 @@ import { poService } from '../services/poService';
 import PurchaseOrderModal from '../components/PurchaseOrderModal';
 import POJasaModal from '../components/POJasaModal';
 import SupplierModal from '../components/SupplierModal';
-import toast from 'react-hot-toast';
+import { toast } from '../components/ToastHost';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });

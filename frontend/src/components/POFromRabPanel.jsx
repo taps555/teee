@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, Plus, Package, AlertCircle, Truck } from 'lucide-react';
 import { poService } from '../services/poService';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 import styles from '../styles/POFromRabPanel.module.css';
 
 const fmtRp = (n) =>

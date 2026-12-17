@@ -12,7 +12,7 @@ import { useProjects } from '../hooks/useProjects';
 import { useSurveys } from '../hooks/useSurveys';
 import { surveyService } from '../services/surveyService';
 import { buildDocumentFilename } from '../services/authenticatedDocumentService';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 import { compressImage } from '../utils/imageCompression';
 
 // ================================================================
@@ -532,7 +532,7 @@ function SurveyRow({ survey, projectName, onDelete, onEdit }) {
   const pdfFilename = buildDocumentFilename('Data_Survey', projectName || 'Project', survey.surveyDate);
 
   const handleDelete = async () => {
-    if (!window.confirm(`Hapus laporan survey tanggal ${new Date(survey.surveyDate).toLocaleDateString('id-ID')}?`)) return;
+    if (!(await confirmDialog(`Hapus laporan survey tanggal ${new Date(survey.surveyDate).toLocaleDateString('id-ID')}?`))) return;
     setDeleting(true);
     
     toast.promise(onDelete(survey.id), {

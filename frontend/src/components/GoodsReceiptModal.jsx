@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { X, CheckCircle, Package } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 import styles from '../styles/PurchaseOrderPage.module.css'; // Reuse some styles or use inline
 
 const GoodsReceiptModal = ({ isOpen, onClose, matItems, onConfirm }) => {

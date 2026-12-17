@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { CalendarDays, Search, TrendingUp, TrendingDown, Wallet } from 'lucide-react';
 import Header from '../components/Header';
 import { purchasingService } from '../services/purchasingService';
-import toast from 'react-hot-toast';
+import { toast } from '../components/ToastHost';
 
 const fmtRp = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
 

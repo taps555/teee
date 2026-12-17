@@ -1,6 +1,6 @@
 // src/App.jsx
 import { useState, useEffect, lazy, Suspense } from "react";
-import { Toaster } from 'react-hot-toast';
+import ToastHost from './components/ToastHost';
 
 // --- Komponen Autentikasi (dimuat langsung: gerbang utama) ---
 import { useAuth } from "./hooks/useAuth";
@@ -131,24 +131,8 @@ function App() {
     <NavContext.Provider value={navigateDariNotifikasi}>
       <div className="flex w-full h-screen bg-[#0c0b09] overflow-hidden">
 
-        {/* Konfigurasi Notifikasi Toaster dari react-hot-toast */}
-        <Toaster
-          position="top-right"
-          toastOptions={{
-            style: {
-              background: '#1a1814',
-              color: '#fff',
-              border: '1px solid #d4af37',
-              padding: '16px',
-            },
-            success: {
-              iconTheme: {
-                primary: '#d4af37',
-                secondary: '#1a1814',
-              },
-            },
-          }}
-        />
+        {/* Notifikasi popup dengan animasi (ToastHost) */}
+        <ToastHost />
 
         {/* Sidebar - Kita bisa passing prop onLogout agar user bisa keluar dari menu sidebar */}
         <Sidebar

@@ -24,7 +24,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useAccess } from '../contexts/AccessContext';
 import { projectService } from '../services/projectService';
 import { fileUrl } from '../services/api';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 
 const RAB_LIMIT_200M = 200_000_000;
 const RAB_LIMIT_1B = 1_000_000_000;
@@ -171,7 +171,7 @@ const ProjectBoard = ({ onProjectClick }) => {
   // Handle Delete / Reset Cover to Default Placeholder
   const handleDeleteCover = async (e, projectId, projectName) => {
     e.stopPropagation();
-    if (!window.confirm(`Kembalikan cover proyek "${projectName}" ke placeholder default?`)) {
+    if (!(await confirmDialog(`Kembalikan cover proyek "${projectName}" ke placeholder default?`))) {
       return;
     }
 

@@ -7,7 +7,7 @@ import ProjectSelector from "../components/ProjectSelector";
 import Header from "../components/Header";
 import DateInputDDMMYYYY from "../components/DateInputDDMMYYYY";
 import "../styles/TimeSchedulePage.css";
-import toast from "react-hot-toast";
+import { toast } from '../components/ToastHost';
 
 function TimeSchedulePage({ initialProjectId = null, projectId: propProjectId = null, onProjectChange }) {
   const {

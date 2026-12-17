@@ -3,7 +3,7 @@ import { RotateCcw, Plus, Search, Trash2, Eye, X, Save } from 'lucide-react';
 import Header from '../components/Header';
 import { purchasingService } from '../services/purchasingService';
 import { poService } from '../services/poService';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 
 const fmtRp = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
 
@@ -143,7 +143,7 @@ const ReturPembelianPage = () => {
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Yakin hapus retur ini?')) return;
+    if (!(await confirmDialog('Yakin hapus retur ini?'))) return;
     try {
       await purchasingService.deleteRetur(id);
       toast.success('Retur dihapus');

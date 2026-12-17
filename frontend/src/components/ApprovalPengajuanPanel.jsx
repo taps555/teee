@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle, XCircle, ChevronRight, UserCheck, FileText, Truck, Package } from 'lucide-react';
 import { purchasingService } from '../services/purchasingService';
 import POItemDetail from './POItemDetail';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 import styles from '../styles/ApprovalPengajuanPanel.module.css';
 
 const fmtRp = (n) =>

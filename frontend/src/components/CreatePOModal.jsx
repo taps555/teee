@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Save } from 'lucide-react';
 import styles from '../styles/CreatePOModal.module.css';
 import { usePO } from '../hooks/usePO';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 
 const CreatePOModal = ({ isOpen, onClose, selectedItem, mrItem, projectId }) => {
   const { suppliers, createNewPO } = usePO();

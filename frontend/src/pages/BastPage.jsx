@@ -7,7 +7,7 @@ import BastModal from '../components/BastModal';
 import Header from '../components/Header';
 import { Plus, Eye, Download, Pencil, Trash2, AlertCircle } from 'lucide-react';
 import styles from '../styles/BastPage.module.css';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 
 const BastPage = () => {
   const { projects, loading: loadingProjects } = useProjects();
@@ -63,7 +63,7 @@ const BastPage = () => {
   };
 
   const handleDelete = async (id) => {
-    if (window.confirm('Yakin ingin menghapus BAST ini beserta fotonya?')) {
+    if ((await confirmDialog('Yakin ingin menghapus BAST ini beserta fotonya?'))) {
       toast.promise(deleteBast(id), {
         loading: 'Menghapus BAST...',
         success: 'BAST berhasil dihapus!',

@@ -11,7 +11,7 @@ import {
   Sparkles,
   RotateCcw,
 } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { toast } from '../ToastHost';
 import { taskService } from '../../services/taskService';
 import { useAuth } from '../../hooks/useAuth';
 import { useProjects } from '../../hooks/useProjects';

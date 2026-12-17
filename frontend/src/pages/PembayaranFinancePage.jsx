@@ -21,7 +21,7 @@ import Header from '../components/Header';
 import { purchasingService } from '../services/purchasingService';
 import glBankService from '../services/glBankService';
 import invoicePenjualanService from '../services/invoicePenjualanService';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
@@ -264,9 +264,9 @@ const PembayaranFinancePage = () => {
   // Aksi Approve Finance
   const handleApproveFinance = async (item) => {
     if (
-      !window.confirm(
+      !(await confirmDialog(
         `Setujui tagihan ${item.noPembayaran || item.id} untuk diteruskan ke Permintaan Bayar Atasan?`,
-      )
+      ))
     ) {
       return;
     }

@@ -3,7 +3,7 @@ import { X, Upload, Save, FileImage, Trash2, History, PlusCircle } from 'lucide-
 import { lapanganService } from '../services/lapanganService';
 import { compressFiles } from '../utils/imageCompression';
 import { fileUrl } from '../services/api';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 
 const MAX_FOTO = 10;
 

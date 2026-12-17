@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, PackagePlus, Send, XCircle, Link2, Edit, Printer, FileText } from 'lucide-react';
 import { lapanganService } from '../services/lapanganService';
 import { poService } from '../services/poService';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 
 const fmtNum = (n) => {
   const num = Number(n || 0);

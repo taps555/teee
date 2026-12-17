@@ -17,7 +17,7 @@ import ProjectSelector from '../components/ProjectSelector';
 import { useProjects } from '../hooks/useProjects';
 import { lapanganService } from '../services/lapanganService';
 import { poService } from '../services/poService';
-import toast from 'react-hot-toast';
+import { toast } from '../components/ToastHost';
 import BulkSuratJalanModal from '../components/BulkSuratJalanModal';
 import HabisPakaiModal from '../components/HabisPakaiModal';
 import UpdateLapanganModal from '../components/UpdateLapanganModal';

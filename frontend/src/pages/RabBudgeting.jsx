@@ -25,7 +25,7 @@ import { useProjects } from "../hooks/useProjects";
 import { useRabGroups } from "../hooks/useRabGroups";
 import { useRabItems } from "../hooks/useRabItems";
 import { useUndoAction } from "../hooks/useUndoAction";
-import toast from "react-hot-toast";
+import { toast, confirmDialog } from '../components/ToastHost';
 import { fetchAPI } from "../services/api";
 import { rabService } from "../services/rabService";
 import { useAccess } from "../contexts/AccessContext";
@@ -480,7 +480,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
       toast.error(formatActivePoError(activeItemInGroup));
       return;
     }
-    if (!window.confirm("Hapus group ini? Semua sub-group dan baris pekerjaan di dalamnya akan ikut terhapus.")) return;
+    if (!(await confirmDialog("Hapus group ini? Semua sub-group dan baris pekerjaan di dalamnya akan ikut terhapus."))) return;
 
     const relatedItemIds = groupItems.map((i) => i.id);
     const allIdsToHide = [id, ...relatedItemIds];
@@ -732,7 +732,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
     if (["operational", "waste", "profit"].includes(componentId)) {
       return toast.error("Ops, Waste, dan Laba wajib tersedia untuk setiap item.");
     }
-    if (!window.confirm("Hapus komponen OH ini dari seluruh item dalam project?")) return;
+    if (!(await confirmDialog("Hapus komponen OH ini dari seluruh item dalam project?"))) return;
     const nextDefinitions = projectOhDefinitions.filter((definition) => definition.id !== componentId);
     const next = itemOhComponents(item).filter((c) => c.id !== componentId);
     setOhDetailItem((prev) => (prev && prev.item?.id === item.id ? { ...prev, item: { ...prev.item, ohComponents: next, ohDefinitions: nextDefinitions } } : prev));
@@ -1540,7 +1540,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   // SYNC FINANCE
   // ==========================================================
   const handleSyncFinance = async () => {
-    if (!window.confirm("Yakin ingin mengirim RAB ini ke Finance? Proses ini akan membuat daftar Procurement dan mengunci RAB.")) return;
+    if (!(await confirmDialog("Yakin ingin mengirim RAB ini ke Finance? Proses ini akan membuat daftar Procurement dan mengunci RAB."))) return;
 
     const syncPromise = fetch(`${API_BASE}/projects/${projectId}/sync-finance`, {
       method: 'POST',
@@ -1562,7 +1562,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   };
 
   const handleCancelFinance = async () => {
-    if (!window.confirm("Yakin ingin membatalkan kiriman ke Finance? Ini akan menghapus data di dasbor Finance dan membuka kunci RAB.")) return;
+    if (!(await confirmDialog("Yakin ingin membatalkan kiriman ke Finance? Ini akan menghapus data di dasbor Finance dan membuka kunci RAB."))) return;
     
     const cancelPromise = fetch(`${API_BASE}/projects/${projectId}/cancel-finance`, {
       method: 'POST',

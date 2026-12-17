@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import styles from '../styles/PurchaseOrderModal.module.css';
 import { X, ShoppingCart, Plus, Package, CheckCircle, Search, Trash2 } from 'lucide-react';
 import { poService } from '../services/poService';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 import SupplierModal from './SupplierModal';
 
 const fmtVol = (n) => {

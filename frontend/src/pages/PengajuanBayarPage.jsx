@@ -25,7 +25,7 @@ import { purchasingService } from '../services/purchasingService';
 import ProjectSelector from '../components/ProjectSelector';
 import { projectService } from '../services/projectService';
 import { useRabGroups } from '../hooks/useRabGroups';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
@@ -294,9 +294,9 @@ const PengajuanBayarPage = ({ initialProjectId = null }) => {
   const handleBulkApprove = async () => {
     if (selectedIds.length === 0) return;
     if (
-      !window.confirm(
+      !(await confirmDialog(
         `Setujui ${selectedIds.length} pengajuan yang dipilih sekaligus (Total ${fmtRp(totalSelectedRp)})?`,
-      )
+      ))
     ) {
       return;
     }
@@ -416,9 +416,9 @@ const PengajuanBayarPage = ({ initialProjectId = null }) => {
       if (!generalRejectReason || !generalRejectReason.trim()) return;
     } else if (rejectedCount > 0) {
       if (
-        !window.confirm(
+        !(await confirmDialog(
           `Konfirmasi keputusan: ${approvedCount} item disetujui, ${rejectedCount} item ditolak. Lanjutkan?`,
-        )
+        ))
       ) {
         return;
       }

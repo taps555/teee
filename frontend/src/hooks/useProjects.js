@@ -74,6 +74,16 @@ export const useProjects = ({ withSurveyStatus = false } = {}) => {
     }
   }, [fetchProjects]);
 
+  const duplicateProject = useCallback(async (id) => {
+    try {
+      const result = await projectService.duplicate(id);
+      await fetchProjects();
+      return result;
+    } catch (err) {
+      throw new Error(err.message || "Failed to duplicate project");
+    }
+  }, [fetchProjects]);
+
   const deleteProject = useCallback(async (id) => {
     try {
       await projectService.delete(id);
@@ -96,6 +106,7 @@ export const useProjects = ({ withSurveyStatus = false } = {}) => {
     refresh: fetchProjects,
     createProject,
     updateProject,
+    duplicateProject,
     deleteProject,
   };
 };

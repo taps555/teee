@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { complaintService } from '../services/complaintService';
 import "../styles/Complaint.css";
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 
 export default function ComplaintForm({ projectId, initialData = null, onSuccess }) {
   const [categories, setCategories] = useState(

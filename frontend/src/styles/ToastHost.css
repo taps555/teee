@@ -1,0 +1,414 @@
+/* ============================================================
+   ToastHost — popup notifikasi dengan animasi (pengganti
+   react-hot-toast). Tema gelap + aksen emas Divescorp.
+   ============================================================ */
+
+.dts-container {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 99999;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+  font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.dts-toast {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 12px 12px 14px;
+  border-radius: 12px;
+  background: linear-gradient(160deg, rgba(34, 30, 24, 0.97), rgba(18, 16, 13, 0.97));
+  border: 1px solid rgba(212, 175, 55, 0.32);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.02) inset;
+  color: #f4ecdc;
+  overflow: hidden;
+  pointer-events: auto;
+  backdrop-filter: blur(10px);
+  transform-origin: top right;
+  animation: dts-in 0.42s cubic-bezier(0.16, 1.2, 0.3, 1) both;
+}
+
+.dts-toast.dts-leaving {
+  animation: dts-out 0.26s cubic-bezier(0.5, 0, 0.75, 0.2) forwards;
+  pointer-events: none;
+}
+
+@keyframes dts-in {
+  0% {
+    opacity: 0;
+    transform: translateX(110%) scale(0.88);
+  }
+  70% {
+    opacity: 1;
+    transform: translateX(-6px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes dts-out {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(110%) scale(0.92);
+  }
+}
+
+/* ---------- ikon ---------- */
+.dts-icon-wrap {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(212, 175, 55, 0.14);
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  color: #e8c874;
+}
+
+.dts-icon-wrap::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 0 rgba(212, 175, 55, 0.45);
+  animation: dts-ring 1.6s ease-out 0.12s 1;
+  pointer-events: none;
+}
+
+@keyframes dts-ring {
+  0% { box-shadow: 0 0 0 0 rgba(212, 175, 55, 0.45); }
+  100% { box-shadow: 0 0 0 10px rgba(212, 175, 55, 0); }
+}
+
+.dts-icon {
+  animation: dts-pop 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+
+@keyframes dts-pop {
+  0% { transform: scale(0.3) rotate(-35deg); opacity: 0; }
+  60% { transform: scale(1.18) rotate(6deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+.dts-emoji {
+  font-size: 16px;
+  line-height: 1;
+  animation: dts-pop 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+
+/* ---------- isi ---------- */
+.dts-content {
+  flex: 1;
+  min-width: 0;
+  padding-top: 3px;
+}
+
+.dts-message {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #f4ecdc;
+  word-break: break-word;
+}
+
+.dts-close {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #8b8171;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.dts-close:hover {
+  color: #f4ecdc;
+  background: rgba(255, 255, 255, 0.07);
+  transform: rotate(90deg);
+}
+
+/* ---------- progress bar ---------- */
+.dts-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #b89326, #f0d489);
+  animation: dts-progress 4s linear forwards;
+}
+
+@keyframes dts-progress {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+.dts-progress-indeterminate {
+  width: 40%;
+  animation: dts-indeterminate 1.1s ease-in-out infinite;
+  background: linear-gradient(90deg, transparent, #e8c874, transparent);
+}
+
+@keyframes dts-indeterminate {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(320%); }
+}
+
+/* ---------- varian warna ---------- */
+.dts-success {
+  border-color: rgba(52, 211, 153, 0.4);
+}
+.dts-success .dts-icon-wrap {
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.4);
+  color: #4ade80;
+}
+.dts-success .dts-icon-wrap::after {
+  animation-name: dts-ring-success;
+}
+@keyframes dts-ring-success {
+  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.5); }
+  100% { box-shadow: 0 0 0 10px rgba(52, 211, 153, 0); }
+}
+.dts-success .dts-progress {
+  background: linear-gradient(90deg, #10b981, #6ee7b7);
+}
+
+.dts-error {
+  border-color: rgba(248, 113, 113, 0.45);
+  animation: dts-in 0.42s cubic-bezier(0.16, 1.2, 0.3, 1) both, dts-shake 0.5s ease 0.42s 1;
+}
+@keyframes dts-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(2px); }
+}
+.dts-error.dts-leaving {
+  animation: dts-out 0.26s cubic-bezier(0.5, 0, 0.75, 0.2) forwards;
+}
+.dts-error .dts-icon-wrap {
+  background: rgba(248, 113, 113, 0.14);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #f87171;
+}
+.dts-error .dts-icon-wrap::after {
+  animation-name: dts-ring-error;
+}
+@keyframes dts-ring-error {
+  0% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.5); }
+  100% { box-shadow: 0 0 0 10px rgba(248, 113, 113, 0); }
+}
+.dts-error .dts-progress {
+  background: linear-gradient(90deg, #ef4444, #fca5a5);
+}
+
+.dts-warning .dts-icon-wrap {
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.4);
+  color: #fbbf24;
+}
+.dts-warning .dts-progress {
+  background: linear-gradient(90deg, #d97706, #fcd34d);
+}
+
+.dts-info .dts-icon-wrap,
+.dts-blank .dts-icon-wrap {
+  background: rgba(125, 211, 252, 0.12);
+  border-color: rgba(125, 211, 252, 0.35);
+  color: #7dd3fc;
+}
+.dts-info .dts-progress,
+.dts-blank .dts-progress {
+  background: linear-gradient(90deg, #0284c7, #7dd3fc);
+}
+
+.dts-loading {
+  border-color: rgba(212, 175, 55, 0.4);
+}
+.dts-loading .dts-icon {
+  animation: dts-spin 0.9s linear infinite;
+}
+@keyframes dts-spin {
+  to { transform: rotate(360deg); }
+}
+.dts-loading .dts-icon-wrap::after {
+  animation: dts-pulse 1.2s ease-in-out infinite;
+}
+@keyframes dts-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(212, 175, 55, 0.35); }
+  50% { box-shadow: 0 0 0 6px rgba(212, 175, 55, 0); }
+}
+
+/* ---------- custom (mis. UndoToast) ---------- */
+.dts-custom {
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  overflow: visible;
+}
+.dts-custom-body {
+  width: 100%;
+}
+
+@media (max-width: 480px) {
+  .dts-container {
+    top: 10px;
+    right: 10px;
+    left: 10px;
+    width: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dts-toast,
+  .dts-toast.dts-leaving,
+  .dts-icon,
+  .dts-emoji {
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================
+   Dialog konfirmasi animasi (pengganti window.confirm)
+   ============================================================ */
+.dtc-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(6, 5, 4, 0.62);
+  backdrop-filter: blur(6px);
+  animation: dtc-fade-in 0.22s ease both;
+}
+.dtc-overlay.dtc-leaving {
+  animation: dtc-fade-out 0.2s ease forwards;
+}
+@keyframes dtc-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes dtc-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.dtc-dialog {
+  position: relative;
+  width: min(420px, 100%);
+  padding: 20px 20px 16px;
+  border-radius: 16px;
+  background: linear-gradient(160deg, #211d17, #14120f);
+  border: 1px solid rgba(212, 175, 55, 0.4);
+  box-shadow: 0 26px 60px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+  color: #f4ecdc;
+  animation: dtc-pop-in 0.34s cubic-bezier(0.16, 1.3, 0.3, 1) both;
+}
+.dtc-dialog.dtc-leaving {
+  animation: dtc-pop-out 0.2s ease forwards;
+}
+@keyframes dtc-pop-in {
+  0% { opacity: 0; transform: translateY(16px) scale(0.92); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes dtc-pop-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(10px) scale(0.95); }
+}
+
+.dtc-icon-wrap {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+  background: rgba(212, 175, 55, 0.14);
+  border: 1px solid rgba(212, 175, 55, 0.4);
+  color: #e8c874;
+  animation: dtc-icon-pop 0.45s cubic-bezier(0.2, 1.6, 0.4, 1) 0.05s both;
+}
+.dtc-danger .dtc-icon-wrap {
+  background: rgba(248, 113, 113, 0.14);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #f87171;
+}
+@keyframes dtc-icon-pop {
+  0% { transform: scale(0.4) rotate(-18deg); opacity: 0; }
+  100% { transform: scale(1) rotate(0); opacity: 1; }
+}
+
+.dtc-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #f6efdf;
+}
+.dtc-message {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #b9ae9a;
+  white-space: pre-line;
+}
+
+.dtc-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+.dtc-btn {
+  padding: 8px 16px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: transform 0.12s ease, filter 0.15s ease, background 0.15s ease;
+}
+.dtc-btn:active { transform: scale(0.96); }
+.dtc-btn-cancel {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #d8cfbe;
+}
+.dtc-btn-cancel:hover { background: rgba(255, 255, 255, 0.1); }
+.dtc-btn-confirm {
+  background: linear-gradient(135deg, #b89326, #e8c874);
+  color: #17140f;
+}
+.dtc-btn-confirm:hover { filter: brightness(1.08); }
+.dtc-btn-danger {
+  background: linear-gradient(135deg, #b91c1c, #ef4444);
+  color: #fff5f5;
+}
+.dtc-btn-danger:hover { filter: brightness(1.08); }

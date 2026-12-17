@@ -13,7 +13,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { workCategoryService } from "../services/workCategoryService";
-import { toast } from "react-hot-toast";
+import { toast, confirmDialog } from '../components/ToastHost';
 import "../styles/WorkCategoriesPage.css";
 
 const WorkCategoriesPage = () => {
@@ -129,7 +129,7 @@ const WorkCategoriesPage = () => {
       const warning = usedCount > 0
         ? ` Subkategori dipakai oleh ${usedCount} item BV/RAB dan tidak dapat dihapus.`
         : " Subkategori yang masih dipakai item BV/RAB tidak dapat dihapus.";
-      if (!window.confirm(`Hapus subkategori "${subcategory.name}"?${warning}`)) return;
+      if (!(await confirmDialog(`Hapus subkategori "${subcategory.name}"?${warning}`))) return;
       await workCategoryService.removeSubcategory(categoryId, subcategory.id);
       toast.success("Subkategori dihapus.");
       await loadSubcategories(categoryId);
@@ -247,9 +247,9 @@ const WorkCategoriesPage = () => {
         : "\n\nKategori ini belum dipakai oleh data lain.";
 
       if (
-        !window.confirm(
+        !(await confirmDialog(
           `Hapus permanen kategori "${cat.name}"? Kategori akan benar-benar dihapus dan tidak dapat dipulihkan.${impactText}`,
-        )
+        ))
       )
         return;
 

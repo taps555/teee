@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calculator, Eye, FileDown, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 import { designQuotationService } from '../services/designQuotationService';
 import { buildDocumentFilename } from '../services/authenticatedDocumentService';
 import { useDesignQuotations } from '../hooks/useDesignQuotations';
@@ -162,7 +162,7 @@ function DesignQuotationTab({ projectId, surveys = [], projectName = '' }) {
   };
 
   const handleDelete = async (quotation) => {
-    if (typeof window !== 'undefined' && !window.confirm(`Hapus penawaran desain tanggal ${new Date(quotation.quotationDate).toLocaleDateString('id-ID')}? Tindakan ini permanen.`)) return;
+    if (typeof window !== 'undefined' && !(await confirmDialog(`Hapus penawaran desain tanggal ${new Date(quotation.quotationDate).toLocaleDateString('id-ID')}? Tindakan ini permanen.`))) return;
     setDeletingId(quotation.id);
     try {
       await removeQuotation(quotation.id);

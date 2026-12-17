@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 import styles from '../styles/BackUpVolume.module.css';
 
 export default function ComplaintAddHeaderModal({ existingCategory, onClose, onSave }) {

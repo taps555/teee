@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import toast from "react-hot-toast";
+import { toast, confirmDialog } from '../components/ToastHost';
 import { joinOpnameSubconService } from "../services/joinOpnameSubconService";
 import { toInputDate } from "../services/utils";
 import {
@@ -187,10 +187,10 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
     };
   }, [projectId, workCategoryId, activeSubCategoryId, buildProgressInputs]);
 
-  const handleProjectChange = (e) => {
+  const handleProjectChange = async (e) => {
     if (
       unsavedChanges.size > 0 &&
-      !window.confirm("Ada pekerjaan yang belum disimpan! Yakin ingin pindah project?")
+      !(await confirmDialog("Ada pekerjaan yang belum disimpan! Yakin ingin pindah project?"))
     ) {
       return false;
     }
@@ -210,7 +210,7 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
     return true;
   };
 
-  const handleSelectCategory = (cat) => {
+  const handleSelectCategory = async (cat) => {
     if (!cat?.unlocked) {
       toast.error("SPK Subcon kategori ini belum di tandatangani", {
         id: "jo-subcon-locked",
@@ -220,7 +220,7 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
     if (cat.workCategoryId === workCategoryId) return;
     if (
       unsavedChanges.size > 0 &&
-      !window.confirm("Ada pekerjaan yang belum disimpan! Yakin ingin ganti kategori?")
+      !(await confirmDialog("Ada pekerjaan yang belum disimpan! Yakin ingin ganti kategori?"))
     ) {
       return;
     }
@@ -231,11 +231,11 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
     setScheduleFilter("ALL");
   };
 
-  const handleSelectSubCategory = (subCatId) => {
+  const handleSelectSubCategory = async (subCatId) => {
     if (subCatId === activeSubCategoryId) return;
     if (
       unsavedChanges.size > 0 &&
-      !window.confirm("Ada pekerjaan yang belum disimpan! Yakin ingin ganti subkategori?")
+      !(await confirmDialog("Ada pekerjaan yang belum disimpan! Yakin ingin ganti subkategori?"))
     ) {
       return;
     }
@@ -243,10 +243,10 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
     setUnsavedChanges(new Set());
   };
 
-  const handleDateChange = (e) => {
+  const handleDateChange = async (e) => {
     if (
       unsavedChanges.size > 0 &&
-      !window.confirm("Ada pekerjaan yang belum disimpan! Yakin ingin pindah tanggal?")
+      !(await confirmDialog("Ada pekerjaan yang belum disimpan! Yakin ingin pindah tanggal?"))
     ) {
       return;
     }
@@ -339,7 +339,7 @@ export function useJoinOpnameSubcon(initialProjectId, onProjectChange) {
 
   const handleDeletePhoto = async (item, photoUrl) => {
     if (!projectId || !selectedDate || !photoUrl) return;
-    if (!window.confirm("Yakin ingin menghapus foto ini?")) return;
+    if (!(await confirmDialog("Yakin ingin menghapus foto ini?"))) return;
 
     setBusyItems((prev) => ({ ...prev, [item.itemKey]: true }));
     try {

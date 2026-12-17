@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, PackagePlus, Send } from 'lucide-react';
 import { lapanganService } from '../services/lapanganService';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 
 /**
  * Ajukan pembelian habis pakai dari Item Tracking.

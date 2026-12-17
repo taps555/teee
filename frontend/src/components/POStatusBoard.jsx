@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Package, Truck, ChevronRight, Send, CheckCircle2, Clock, XCircle } from 'lucide-react';
 import { poService } from '../services/poService';
 import { purchasingService } from '../services/purchasingService';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 import styles from '../styles/POStatusBoard.module.css';
 
 const fmtRp = (n) =>

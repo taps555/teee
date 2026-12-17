@@ -16,7 +16,7 @@ import {
   ArrowRight,
   Tag,
 } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 import { taskService } from '../services/taskService';
 import { useProjects } from '../hooks/useProjects';
 import { useAuth } from '../hooks/useAuth';
@@ -256,7 +256,7 @@ const TaskBoardPage = () => {
 
   // Delete Task
   const handleDeleteTask = async (taskId) => {
-    if (!window.confirm('Yakin ingin menghapus tugas ini?')) return;
+    if (!(await confirmDialog('Yakin ingin menghapus tugas ini?'))) return;
     try {
       await taskService.deleteTask(taskId);
       setTasks((prev) => prev.filter((t) => t.id !== taskId));

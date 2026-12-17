@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { RefreshCw, Map, Link2, ExternalLink, Upload, X, Image as ImageIcon, Plus } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { toast } from '../components/ToastHost';
 import { useAuth } from '../hooks/useAuth';
 import { surveyService } from '../services/surveyService';
 import { compressImage } from '../utils/imageCompression';

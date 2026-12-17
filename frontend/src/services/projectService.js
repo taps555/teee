@@ -48,6 +48,12 @@ export const projectService = {
       body: JSON.stringify({ categories }),
     }),
 
+  // Duplikat project (hanya BV + RAB)
+  duplicate: (id) =>
+    fetchAPI(`/projects/${id}/duplicate`, {
+      method: 'POST',
+    }),
+
   // Delete project
   delete: (id) =>
     fetchAPI(`/projects/${id}`, {

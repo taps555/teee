@@ -20,7 +20,7 @@ import ProjectTableRow from "../components/ProjectTableRow";
 import CreateProjectModal from "../components/CreateProjectModal";
 import { useProjects } from "../hooks/useProjects";
 import { useAccess } from "../contexts/AccessContext";
-import toast from "react-hot-toast";
+import { toast, confirmDialog } from '../components/ToastHost';
 
 // ================================================================
 // KOMPONEN UTAMA DASHBOARD
@@ -36,6 +36,7 @@ const Dashboard = ({ onViewDetails, onCreateBv, onCreateSurvey }) => {
     loadingSurvey,
     error,
     refresh: loadProjects,
+    duplicateProject,
     deleteProject,
   } = useProjects({ withSurveyStatus: true });
 
@@ -55,7 +56,7 @@ const Dashboard = ({ onViewDetails, onCreateBv, onCreateSurvey }) => {
   // HANDLERS
   // ============================================================
   const handleDeleteProject = async (id, name) => {
-    if (!window.confirm(`Hapus proyek "${name}"?`)) return;
+    if (!(await confirmDialog(`Hapus proyek "${name}"?`))) return;
 
     toast.promise(deleteProject(id), {
       loading: "Menghapus proyek...",
@@ -64,6 +65,21 @@ const Dashboard = ({ onViewDetails, onCreateBv, onCreateSurvey }) => {
     }).catch((err) => {
       console.error(err);
     });
+  };
+
+  const handleDuplicateProject = async (id, name) => {
+    if (!(await confirmDialog(`Duplikat proyek "${name}"?\n\nHanya BV dan RAB yang disalin; modul lain mulai kosong.`))) return;
+
+    toast.promise(duplicateProject(id), {
+      loading: "Menduplikat proyek (BV + RAB)...",
+      success: (res) => {
+        const s = res?.summary;
+        return s
+          ? `Proyek diduplikat: ${s.rabItems} item RAB, ${s.bvItems} item BV.`
+          : "Proyek berhasil diduplikat!";
+      },
+      error: (err) => err?.message || "Gagal menduplikat proyek.",
+    }).catch((err) => console.error(err));
   };
 
   const openEditProjectModal = (project) => {
@@ -341,6 +357,7 @@ const Dashboard = ({ onViewDetails, onCreateBv, onCreateSurvey }) => {
                       onCreateSurvey={onCreateSurvey}
                       onCreateBv={onCreateBv}
                       onOpenEdit={openEditProjectModal}
+                      onDuplicate={canManageProject ? handleDuplicateProject : null}
                       onDelete={handleDeleteProject}
                     />
                   ))

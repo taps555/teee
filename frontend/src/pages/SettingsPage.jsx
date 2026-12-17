@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Camera, Download, KeyRound, Lock, RefreshCw, Save, ShieldCheck, SlidersHorizontal, Trash2, UserRound, Users } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 import { securityService } from '../services/securityService';
 import { projectService } from '../services/projectService';
 import '../styles/SettingsPage.css';
@@ -85,7 +85,7 @@ export default function SettingsPage({ currentUser, onUserUpdated }) {
       if (confirmUsername.trim().toLowerCase() !== String(entry.username).toLowerCase()) {
         return toast.error('Konfirmasi tidak cocok. Penghapusan dibatalkan.');
       }
-    } else if (!window.confirm(`Hapus user "${entry.name} (${entry.username})"? Tindakan ini tidak bisa dibatalkan.`)) {
+    } else if (!(await confirmDialog(`Hapus user "${entry.name} (${entry.username})"? Tindakan ini tidak bisa dibatalkan.`))) {
       return;
     }
     try {

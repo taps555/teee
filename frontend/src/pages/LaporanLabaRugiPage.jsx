@@ -26,7 +26,7 @@ import {
 import Header from '../components/Header';
 import glBankService from '../services/glBankService';
 import { projectService } from '../services/projectService';
-import toast from 'react-hot-toast';
+import { toast } from '../components/ToastHost';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });

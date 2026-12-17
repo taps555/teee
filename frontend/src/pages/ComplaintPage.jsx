@@ -9,7 +9,7 @@ import Bast2Modal from "../components/Bast2Modal";
 import ProjectSelector from "../components/ProjectSelector";
 import Header from "../components/Header";
 import { spkService } from "../services/spkService";
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 import { Image, FileText, CheckCircle, Clock } from 'lucide-react';
 import styles from '../styles/BackUpVolume.module.css';
 import "../styles/Complaint.css"; 
@@ -210,7 +210,7 @@ export default function ComplaintPage() {
   };
 
   const handleDeleteCategory = async (categoryId) => {
-    if (!window.confirm("Yakin ingin menghapus seluruh area daftar kerusakan ini?")) return;
+    if (!(await confirmDialog("Yakin ingin menghapus seluruh area daftar kerusakan ini?"))) return;
     try {
       const newCategories = complaintReport.categories.filter(cat => (cat.id || cat.order) !== categoryId);
       await saveComplaint(newCategories, {});
@@ -221,7 +221,7 @@ export default function ComplaintPage() {
   };
 
   const handleDeleteItem = async (categoryId, itemId) => {
-    if (!window.confirm("Yakin ingin menghapus defect ini?")) return;
+    if (!(await confirmDialog("Yakin ingin menghapus defect ini?"))) return;
     try {
       const newCategories = JSON.parse(JSON.stringify(complaintReport.categories));
       const catIndex = newCategories.findIndex(cat => (cat.id || cat.order) === categoryId);
@@ -266,7 +266,7 @@ export default function ComplaintPage() {
   };
 
   const handleDeleteBast2 = async (id) => {
-    if (!window.confirm("Yakin ingin menghapus dokumen BAST 2 ini?")) return;
+    if (!(await confirmDialog("Yakin ingin menghapus dokumen BAST 2 ini?"))) return;
     try {
       await complaintService.deleteBast2(id);
       toast.success("BAST 2 berhasil dihapus");

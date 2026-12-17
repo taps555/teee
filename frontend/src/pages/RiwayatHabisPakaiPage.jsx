@@ -9,7 +9,7 @@ import PurchaseOrderModal from '../components/PurchaseOrderModal';
 import { lapanganService } from '../services/lapanganService';
 import { projectService } from '../services/projectService';
 import { fileUrl } from '../services/api';
-import toast from 'react-hot-toast';
+import { toast } from '../components/ToastHost';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });

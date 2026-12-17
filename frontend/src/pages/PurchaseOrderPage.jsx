@@ -10,7 +10,7 @@ import { poService } from '../services/poService';
 import PurchaseOrderModal from '../components/PurchaseOrderModal';
 import SupplierModal from '../components/SupplierModal';
 import POFromRabPanel from '../components/POFromRabPanel';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 
 const fmtRp = (n) =>
   "Rp " + Number(n || 0).toLocaleString("id-ID", { maximumFractionDigits: 0 });
@@ -98,7 +98,7 @@ const PurchaseOrderPage = () => {
   };
 
   const handleCancelReject = async (id) => {
-    if (!window.confirm('Yakin ingin membatalkan penolakan PO ini? Status akan kembali menjadi Belum Approve.')) return;
+    if (!(await confirmDialog('Yakin ingin membatalkan penolakan PO ini? Status akan kembali menjadi Belum Approve.'))) return;
     toast.promise(cancelReject(id), {
       loading: 'Membatalkan penolakan...',
       success: 'Penolakan berhasil dibatalkan!',

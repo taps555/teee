@@ -20,7 +20,7 @@ import {
 import Header from '../components/Header';
 import { purchasingService } from '../services/purchasingService';
 import invoicePenjualanService from '../services/invoicePenjualanService';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
@@ -257,9 +257,9 @@ const PermintaanBayarPage = () => {
   // Single Approve Atasan
   const handleApproveAtasan = async (item) => {
     if (
-      !window.confirm(
+      !(await confirmDialog(
         `Setujui permintaan bayar invoice ${item.noPembayaran || item.id}? Tombol disbursement kas/bank akan aktif di Pembayaran Finance.`,
-      )
+      ))
     ) {
       return;
     }
@@ -309,9 +309,9 @@ const PermintaanBayarPage = () => {
   const handleBulkApprove = async () => {
     if (selectedIds.length === 0) return;
     if (
-      !window.confirm(
+      !(await confirmDialog(
         `Setujui ${selectedIds.length} permintaan bayar sekaligus? Seluruh invoice yang dipilih akan siap dikirim ke Kas/Bank oleh Finance.`,
-      )
+      ))
     ) {
       return;
     }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Search, Save, X, Plus, Trash2, RefreshCw, ArrowUp, ArrowDown } from 'lucide-react';
 import { workCategoryService } from '../services/workCategoryService';
-import { toast } from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 import HspkMasterTab from './HspkMasterTab';
 import { useAccess } from '../contexts/AccessContext';
 import '../styles/HspkEditorPage.css';
@@ -317,9 +317,9 @@ function HspkEditorPage() {
   };
 
   const deleteJob = async (job) => {
-    if (!window.confirm(`Hapus permanen item HSPK "${job.name}"?
+    if (!(await confirmDialog(`Hapus permanen item HSPK "${job.name}"?
 
-Item yang masih terikat ke BV/RAB akan ditolak.`)) return;
+Item yang masih terikat ke BV/RAB akan ditolak.`))) return;
     try {
       const res = await workCategoryService.removeJob(job.id);
       toast.success(res?.message || 'Item HSPK dihapus.');
@@ -333,9 +333,9 @@ Item yang masih terikat ke BV/RAB akan ditolak.`)) return;
 
   const deleteSelectedJobs = async () => {
     if (selectedJobs.length === 0) return;
-    if (!window.confirm(`Hapus permanen ${selectedJobs.length} item HSPK terpilih?
+    if (!(await confirmDialog(`Hapus permanen ${selectedJobs.length} item HSPK terpilih?
 
-Item yang masih terikat ke BV/RAB akan dilewati.`)) return;
+Item yang masih terikat ke BV/RAB akan dilewati.`))) return;
     try {
       const res = await workCategoryService.removeJobBulk(selectedJobs);
       const skipped = res?.data?.skipped?.length || 0;

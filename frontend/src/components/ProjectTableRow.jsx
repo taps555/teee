@@ -3,6 +3,7 @@ import {
   RefreshCw,
   Lock,
   Pencil,
+  Copy,
   Trash2,
   Eye,
   FileText,
@@ -52,6 +53,7 @@ const ProjectTableRow = ({
   onCreateSurvey,
   onCreateBv,
   onOpenEdit,
+  onDuplicate,
   onDelete,
 }) => {
   const bvDisabled = surveyChecking || !hasSurvey;
@@ -190,6 +192,17 @@ const ProjectTableRow = ({
             >
               <Pencil size={14} />
             </button>
+
+            {onDuplicate && (
+              <button
+                className="p-1.5 rounded-lg text-[#888] hover:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
+                onClick={() => onDuplicate(project.id, project.name)}
+                title="Duplikat Proyek (BV + RAB saja)"
+                type="button"
+              >
+                <Copy size={14} />
+              </button>
+            )}
 
             <button
               className="p-1.5 rounded-lg text-[#888] hover:text-rose-400 hover:bg-rose-500/10 transition-colors"

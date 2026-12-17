@@ -14,7 +14,7 @@ import {
   Check,
   Plus,
 } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../ToastHost';
 
 const ROLE_OPTIONS = [
   { value: 'PERENCANA', label: 'Seluruh Perencana' },
@@ -386,9 +386,9 @@ const TaskModal = ({
                               {onDeleteCategory && (
                                 <button
                                   type="button"
-                                  onClick={(e) => {
+                                  onClick={async (e) => {
                                     e.stopPropagation();
-                                    if (window.confirm(`Hapus kategori "${c.name}" dari daftar master?`)) {
+                                    if ((await confirmDialog(`Hapus kategori "${c.name}" dari daftar master?`))) {
                                       onDeleteCategory(c.id);
                                       if (categoryInput.toLowerCase() === c.name.toLowerCase()) {
                                         setCategoryInput('');

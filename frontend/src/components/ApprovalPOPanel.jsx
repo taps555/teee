@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle, XCircle, ChevronRight, Package } from 'lucide-react';
 import { poService } from '../services/poService';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 import styles from '../styles/ApprovalPOPanel.module.css';
 
 const fmtRp = (n) =>

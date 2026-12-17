@@ -5,7 +5,7 @@ import {
 } from 'date-fns';
 import { id } from 'date-fns/locale';
 import { Palette, Trash2, Edit2, Plus, Check, X, Calendar, Tag, AlertCircle } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from './ToastHost';
 import { timeScheduleService } from '../services/timeScheduleService';
 
 import DateInputDDMMYYYY, { formatDateDisplay } from './DateInputDDMMYYYY';
@@ -306,7 +306,7 @@ export default function TimeScheduleCalendar({ items = [], discipline, projectSt
 
   const handleDeleteColorRange = async (colorId) => {
     if (!colorEditor) return;
-    if (!window.confirm('Hapus rentang warna ini?')) return;
+    if (!(await confirmDialog('Hapus rentang warna ini?'))) return;
     try {
       await timeScheduleService.deleteItemScheduleColor(colorEditor.item.rabItemId, colorId);
       toast.success('Rentang warna berhasil dihapus.');

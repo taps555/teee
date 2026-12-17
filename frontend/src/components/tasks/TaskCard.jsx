@@ -15,7 +15,7 @@ import {
   User,
   Tag,
 } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { toast } from '../ToastHost';
 
 const PRIORITY_CONFIG = {
   URGENT: { label: 'Urgent', bg: 'bg-red-500/10', text: 'text-red-400', border: 'border-red-500/30' },

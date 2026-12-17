@@ -16,7 +16,7 @@ import DateInputDDMMYYYY, { formatDateDisplay } from "../components/DateInputDDM
 import { Image, Lock, Plus, Search, X } from "lucide-react";
 import "../styles/JoinOpname.css";
 import "../styles/TimeSchedulePage.css";
-import toast from "react-hot-toast";
+import { toast } from '../components/ToastHost';
 
 function JoinOpnameSubconPage({ initialProjectId = null, onProjectChange }) {
   const dailyTableWrapperRef = React.useRef(null);

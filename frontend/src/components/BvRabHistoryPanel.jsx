@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { X, History, Undo2, RefreshCw, AlertCircle } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from './ToastHost';
 import { useBvRabHistory } from '../hooks/useBvRabHistory';
 import styles from '../styles/BackUpVolume.module.css';
 
@@ -88,7 +88,7 @@ export default function BvRabHistoryPanel({ projectId, module, open, onClose, on
           ? `Pulihkan kembali ${count} item pekerjaan (“${entry.itemName || 'pekerjaan'}”) ke proyek?`
           : `Pulihkan kembali item “${entry.itemName || 'pekerjaan'}” ke proyek?`
       : `Batalkan perubahan terakhir pada “${entry.itemName || 'item'}”?`;
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await confirmDialog(confirmMsg))) return;
     try {
       await undo(entry.id);
       await onUndone?.();

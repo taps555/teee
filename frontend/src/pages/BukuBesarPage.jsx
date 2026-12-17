@@ -17,7 +17,7 @@ import {
   FileText,
 } from "lucide-react";
 import glBankService from "../services/glBankService";
-import toast from "react-hot-toast";
+import { toast, confirmDialog } from '../components/ToastHost';
 import { projectService } from "../services/projectService";
 import * as XLSX from "xlsx";
 
@@ -311,7 +311,7 @@ export default function BukuBesarPage() {
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm("Hapus transaksi ini?")) return;
+    if (!(await confirmDialog("Hapus transaksi ini?"))) return;
     try {
       await glBankService.deleteTransaksi(id);
       toast.success("Transaksi dihapus");
@@ -353,7 +353,7 @@ export default function BukuBesarPage() {
   };
 
   const handleTipeRekeningDelete = async (id) => {
-    if (!window.confirm("Hapus tipe rekening ini?")) return;
+    if (!(await confirmDialog("Hapus tipe rekening ini?"))) return;
     try {
       await glBankService.deleteTipeRekening(id);
       toast.success("Tipe rekening dihapus");
@@ -657,7 +657,7 @@ export default function BukuBesarPage() {
   };
 
   const handleRekeningDelete = async (id) => {
-    if (!window.confirm("Hapus rekening bank ini?")) return;
+    if (!(await confirmDialog("Hapus rekening bank ini?"))) return;
     try {
       await glBankService.deleteRekeningBank(id);
       toast.success("Rekening bank dihapus");

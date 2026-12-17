@@ -21,7 +21,7 @@ import { Pencil, Trash2, Plus, RefreshCw, Download, Eye, ChevronDown, History, C
 import BvRabHistoryPanel from '../components/BvRabHistoryPanel';
 import BvRabApprovalBar from '../components/BvRabApprovalBar';
 import { useUndoAction } from '../hooks/useUndoAction';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 
 // Konversi angka ke romawi (mendukung nilai berapa pun, bukan cuma 1-15).
 const toRoman = (value) => {
@@ -491,7 +491,7 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
         ? bvItems.some((item) => item.parentBvItemId === editItem.id)
         : false;
       if (requiresHeaderCategoryChangeConfirmation({ editItem, hasChildren, nextWorkCategoryId: workCategoryId })
-        && !window.confirm('Header ini memiliki suburaian. Mengubah kategori akan mengubah klasifikasi header dan turunannya. Lanjutkan?')) {
+        && !(await confirmDialog('Header ini memiliki suburaian. Mengubah kategori akan mengubah klasifikasi header dan turunannya. Lanjutkan?'))) {
         setSaving(false);
         return;
       }
@@ -600,14 +600,14 @@ function BvItemModal({ isOpen, onClose, projectId, groupId, parentBvItemId, pare
                 <label>{canChooseCategory ? 'Kategori proyek' : 'Kategori induk (diwariskan)'}</label>
                 <select
                   value={workCategoryId}
-                  onChange={(event) => {
+                  onChange={async (event) => {
                     if (!canChooseCategory) return;
                     const nextId = event.target.value;
                     if (requiresHeaderCategoryChangeConfirmation({
                       editItem,
                       hasChildren: bvItems.some((item) => item.parentBvItemId === editItem?.id),
                       nextWorkCategoryId: nextId,
-                    }) && !window.confirm('Header ini memiliki suburaian. Mengubah kategori akan mengubah klasifikasi header dan turunannya. Lanjutkan?')) {
+                    }) && !(await confirmDialog('Header ini memiliki suburaian. Mengubah kategori akan mengubah klasifikasi header dan turunannya. Lanjutkan?'))) {
                       return;
                     }
                     const changed = changeWorkCategory({ workCategoryId, workSubCategoryId }, nextId);
@@ -1341,7 +1341,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
       const groupObj = (flatGroups || []).find((g) => g?.id === groupId) || (groups || []).find((g) => g?.id === groupId);
       const groupName = groupObj?.name || 'Group';
       const msg = `Group ini beserta ${preview.subGroupCount} sub-group, ${preview.bvCount} item BV, dan ${preview.rabCount} item RAB di dalamnya akan terhapus. Lanjutkan?`;
-      if (!window.confirm(msg)) return;
+      if (!(await confirmDialog(msg))) return;
 
       const allBvItemIdsInGroup = [];
       const collectBvIds = (items) => {
@@ -1504,7 +1504,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
         return;
       }
       if (checkedIds.length === 0 || rabBusyMessage) return;
-    if (!window.confirm(`Link ${checkedIds.length} item terpilih ke RAB?`)) return;
+    if (!(await confirmDialog(`Link ${checkedIds.length} item terpilih ke RAB?`))) return;
 
     const action = runRabAction(
       `Menghubungkan ${checkedIds.length} item BV ke RAB...`,
@@ -1544,7 +1544,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     const confirmText = needLink.length > 0
       ? `Link ${needLink.length} item baru lalu sync ${checkedIds.length} item terpilih ke RAB?`
       : `Sync ${checkedIds.length} item terpilih ke RAB?`;
-    if (!window.confirm(confirmText)) return;
+    if (!(await confirmDialog(confirmText))) return;
 
     const action = runRabAction(
       `Menyinkronkan ${checkedIds.length} item BV dengan RAB...`,
@@ -1580,7 +1580,7 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
       return;
     }
     if (checkedIds.length === 0) return;
-    if (!window.confirm(`Duplikasi ${checkedIds.length} item terpilih beserta rincian dan turunannya?`)) return;
+    if (!(await confirmDialog(`Duplikasi ${checkedIds.length} item terpilih beserta rincian dan turunannya?`))) return;
 
     toast.promise(cloneBulk(checkedIds), {
       loading: 'Menduplikasi item BV...',
@@ -1826,9 +1826,9 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     }
 
     const movedCount = sourceItem.children?.length || 0;
-    if (movedCount > 0 && !window.confirm(
+    if (movedCount > 0 && !(await confirmDialog(
       `"${sourceItem.name}" memiliki ${movedCount} sub-item. Seluruh sub-item ikut pindah. Lanjutkan?`
-    )) return;
+    ))) return;
 
     const nextGroupId = targetItem.groupId || null;
     try {
@@ -2109,9 +2109,9 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     if (currentGroupId === nextGroupId && !sourceItem.parentBvItemId) return;
 
     const movedCount = sourceItem.children?.length || 0;
-    if (movedCount > 0 && !window.confirm(
+    if (movedCount > 0 && !(await confirmDialog(
       `"${sourceItem.name}" memiliki ${movedCount} sub-item. Seluruh sub-item ikut pindah. Lanjutkan?`
-    )) return;
+    ))) return;
 
     const orderedIds = [
       ...targetRows.filter((row) => row.id !== sourceId).map((row) => row.id),
@@ -2192,9 +2192,9 @@ export default function BackUpVolume({ initialProjectId = null, onProjectChange,
     if (!group || group.id === 'none') return;
     const totalRows = (bvByGroup[group.id] || []).length
       + (group.children || []).reduce((sum, sg) => sum + (bvByGroup[sg.id] || []).length, 0);
-    if (!window.confirm(
+    if (!(await confirmDialog(
       `Duplikasi group "${group.name}" beserta ${totalRows} baris BV dan rinciannya?\n\nHasil duplikat belum ter-link ke RAB.`
-    )) return;
+    ))) return;
 
     await runRabAction('Menduplikasi group...', async () => {
       try {

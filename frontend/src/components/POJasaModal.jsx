@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Save, AlertCircle, Layers, RefreshCw } from 'lucide-react';
 import styles from '../styles/PurchaseOrderModal.module.css';
 import { poService } from '../services/poService';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 
 const fmtNum = (n) => {
   const num = Number(n || 0);

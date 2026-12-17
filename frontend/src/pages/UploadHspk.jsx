@@ -3,7 +3,7 @@ import styles from '../styles/UploadHspk.module.css';
 import { UploadCloud, FileText, AlertCircle, RotateCcw, Trash2, Loader2, History, Package, FolderOpen, CheckSquare, Square } from 'lucide-react';
 import Header from '../components/Header';
 import { hspkService } from '../services/hspkService';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 
 function UploadHspk() {
   const [file, setFile] = useState(null);
@@ -74,10 +74,10 @@ function UploadHspk() {
   };
 
   const handleDeleteBatch = async (batch) => {
-    if (!window.confirm(
+    if (!(await confirmDialog(
       `Yakin hapus upload "${batch.filename}" (periode ${batch.period}${batch.workCategory ? ` · ${batch.workCategory.code}` : ''})?\n\n` +
       `Ini menghapus ${batch.jobTypeCount} AHSP dan komponennya. Item BV/RAB yang sudah dipakai tidak dihapus, hanya lepas tautan masternya.`
-    )) return;
+    ))) return;
     setDeletingId(batch.id);
     try {
       const res = await hspkService.deleteBatch(batch.id);

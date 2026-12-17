@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, MapPin, Save, AlertCircle } from 'lucide-react';
 import { lapanganService } from '../services/lapanganService';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 
 const toInputDate = (val) => {
   if (!val) return '';

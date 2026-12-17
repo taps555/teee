@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, UploadCloud, FileText, CheckCircle, Package } from 'lucide-react';
 import { lapanganService } from '../services/lapanganService';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 
 import { compressFiles } from '../utils/imageCompression';
 

@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, RefreshCw, Undo2, AlertTriangle, Check } from "lucide-react";
-import toast from "react-hot-toast";
+import { toast } from './ToastHost';
 import { rabService } from "../services/rabService";
 import styles from "../styles/RabBudgeting.module.css";
 

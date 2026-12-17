@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
 import { poService } from '../services/poService';
-import toast from 'react-hot-toast';
+import { toast } from '../components/ToastHost';
 
 export const useSupplier = () => {
   const [suppliers, setSuppliers] = useState([]);

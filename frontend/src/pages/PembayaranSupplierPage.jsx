@@ -4,7 +4,7 @@ import Header from '../components/Header';
 import { purchasingService } from '../services/purchasingService';
 import { poService } from '../services/poService';
 import glBankService from '../services/glBankService';
-import toast from 'react-hot-toast';
+import { toast } from '../components/ToastHost';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });

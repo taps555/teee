@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Search, Plus, Pencil, Trash2 } from 'lucide-react';
-import { toast } from 'react-hot-toast';
+import { toast, confirmDialog } from '../components/ToastHost';
 import { priceItemService } from '../services/priceItemService';
 import { workCategoryService } from '../services/workCategoryService';
 import './hspk-master.css';
@@ -138,7 +138,7 @@ export default function HspkMasterTab() {
   };
 
   const remove = async (row) => {
-    if (!window.confirm(`Hapus item "${row.name}" dari master?`)) return;
+    if (!(await confirmDialog(`Hapus item "${row.name}" dari master?`))) return;
     try {
       const res = await priceItemService.remove(row.id);
       toast.success(res?.message || 'Item master dihapus.');
@@ -156,9 +156,9 @@ export default function HspkMasterTab() {
 
   const removeSelected = async () => {
     if (selectedIds.length === 0) return;
-    if (!window.confirm(`Hapus ${selectedIds.length} item master terpilih?
+    if (!(await confirmDialog(`Hapus ${selectedIds.length} item master terpilih?
 
-Item yang masih dipakai komponen HSPK/RAB akan dilewati.`)) return;
+Item yang masih dipakai komponen HSPK/RAB akan dilewati.`))) return;
     try {
       const res = await priceItemService.removeBulk(selectedIds);
       const skipped = res?.data?.skipped?.length || 0;

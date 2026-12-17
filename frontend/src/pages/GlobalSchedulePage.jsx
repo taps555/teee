@@ -3,7 +3,7 @@ import { timeScheduleService } from "../services/timeScheduleService";
 import { joinOpnameService } from "../services/joinOpnameService";
 import { CalendarDays, X } from "lucide-react";
 import styles from "../styles/GlobalSchedulePage.module.css";
-import toast from "react-hot-toast";
+import { toast } from '../components/ToastHost';
 import Header from "../components/Header";
 
 const GlobalSchedulePage = () => {

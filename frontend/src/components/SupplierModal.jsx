@@ -3,7 +3,7 @@ import styles from '../styles/PurchaseOrderModal.module.css';
 import { X, Save, Building, Plus, Package, Eye, Trash2, Pencil, Search, ChevronLeft, ChevronRight, Filter, Wrench } from 'lucide-react';
 import { useSupplier } from '../hooks/useSupplier';
 import { poService } from '../services/poService';
-import toast from 'react-hot-toast';
+import { toast, confirmDialog } from './ToastHost';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
@@ -163,7 +163,7 @@ const SupplierModal = ({ onClose, onSuccess, isInline, masterMode = 'supplier' }
   };
 
   const handleDeleteSupplier = async (id) => {
-    if (!window.confirm("Hapus supplier ini?")) return;
+    if (!(await confirmDialog("Hapus supplier ini?"))) return;
     try {
       await poService.deleteSupplier(id);
       toast.success("Supplier dihapus");
@@ -216,7 +216,7 @@ const SupplierModal = ({ onClose, onSuccess, isInline, masterMode = 'supplier' }
   };
 
   const handleDeleteItem = async (id) => {
-    if (!window.confirm("Hapus item ini?")) return;
+    if (!(await confirmDialog("Hapus item ini?"))) return;
     try {
       await poService.deleteSupplierItem(id);
       toast.success("Item dihapus");
@@ -352,7 +352,7 @@ const SupplierModal = ({ onClose, onSuccess, isInline, masterMode = 'supplier' }
   };
 
   const handleDeleteJasa = async (row) => {
-    if (!window.confirm(`Hapus jasa ${row.nama}?`)) return;
+    if (!(await confirmDialog(`Hapus jasa ${row.nama}?`))) return;
     try {
       await poService.deleteJasa(row.id);
       toast.success('Master jasa dihapus');

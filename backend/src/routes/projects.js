@@ -10,6 +10,7 @@ const {
 const {
   deleteProjectWithSurveys,
 } = require("../services/projectDeletionService");
+const { duplicateProject } = require("../services/projectDuplicationService");
 const { attachProjectProgress } = require("../services/projectProgressService");
 const path = require("path");
 const fs = require("fs");
@@ -681,4 +682,31 @@ router.delete(
     }
   },
 );
+
+// POST /api/projects/:id/duplicate — duplikat project (hanya BV + RAB).
+router.post(
+  "/:id/duplicate",
+  verifyToken,
+  requireProjectManage,
+  async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      const result = await prisma.$transaction(
+        (tx) => duplicateProject(tx, id),
+        { timeout: 120000, maxWait: 15000 },
+      );
+      if (!result) {
+        return res.status(404).json({ error: "Project tidak ditemukan" });
+      }
+      return res.status(201).json({
+        message: "Project berhasil diduplikat (BV + RAB saja).",
+        project: result.project,
+        summary: result.summary,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 module.exports = router;

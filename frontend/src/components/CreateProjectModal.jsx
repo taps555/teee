@@ -4,7 +4,7 @@ import { X } from "lucide-react";
 import { hspkService } from "../services/hspkService";
 import { projectService } from "../services/projectService";
 import { workCategoryService } from "../services/workCategoryService";
-import toast from "react-hot-toast";
+import { toast } from './ToastHost';
 
 const CreateProjectModal = ({
   isOpen,

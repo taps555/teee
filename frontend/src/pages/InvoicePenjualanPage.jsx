@@ -17,7 +17,7 @@ import {
 import Header from '../components/Header';
 import { invoicePenjualanService } from '../services/invoicePenjualanService';
 import glBankService from '../services/glBankService';
-import toast from 'react-hot-toast';
+import { toast } from '../components/ToastHost';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });

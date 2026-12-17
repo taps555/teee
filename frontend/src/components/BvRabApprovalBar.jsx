@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import toast from 'react-hot-toast';
+import { toast } from './ToastHost';
 import { Check, GitCompare, LockKeyhole, RotateCcw, Send, X } from 'lucide-react';
 import { fetchAPI } from '../services/api';
 
