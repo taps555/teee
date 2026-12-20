@@ -2,6 +2,8 @@
 
 const { toRoman } = require("./romanNumeral");
 const {
+  toUtcDateKey,
+  utcDateFromKey,
   getJakartaTodayKey,
   computeItemScheduleTiming,
   formatScheduleTimingBadge,
@@ -61,6 +63,134 @@ function fillSolid(cell, argb) {
   cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb } };
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function round4(n) {
+  const v = Number(n || 0);
+  return Math.round(v * 10000) / 10000;
+}
+
+/**
+ * Nilai item yang dipakai sebagai basis bobot. Mengikuti Join Opname Client
+ * (RAP / `rapTotalPrice`), dengan fallback ke RAB bila RAP belum terisi.
+ */
+function itemValue(it) {
+  return Math.max(0, Number(it?.rapTotalPrice ?? it?.rabTotalPrice ?? 0) || 0);
+}
+
+function itemUnitValue(it) {
+  return Number(it?.rapUnitPrice ?? it?.rabUnitPrice ?? 0) || 0;
+}
+
+/**
+ * Ringkas timeline DailyProgress (efektif, sudah di-cap 100%) menjadi:
+ * - completionDateKey: tanggal pertama akumulasi mencapai 100%
+ * - lastProgressDateKey: tanggal terakhir ada progress > 0
+ */
+function summarizeProgressTimeline(entries = []) {
+  const sorted = [...(entries || [])]
+    .map((p) => ({
+      dateKey: toUtcDateKey(p?.date),
+      percent: Number(p?.progressPercent || 0),
+    }))
+    .filter((p) => p.dateKey)
+    .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+
+  let running = 0;
+  let completionDateKey = null;
+  let lastProgressDateKey = null;
+
+  for (const p of sorted) {
+    if (p.percent > 0) {
+      lastProgressDateKey = p.dateKey;
+      running += p.percent;
+      if (!completionDateKey && running >= 100) completionDateKey = p.dateKey;
+    }
+  }
+
+  return {
+    completionDateKey,
+    lastProgressDateKey,
+    totalPercent: round4(Math.min(100, Math.max(0, running))),
+  };
+}
+
+/**
+ * Rentang jadwal efektif satu item untuk perhitungan bobot rencana mingguan.
+ * - Item telat (selesai melewati endDate): rentang diperpanjang sampai minggu
+ *   tanggal selesainya, sehingga bobot dibagi ulang ke jumlah minggu yang baru.
+ * - Item telat yang belum selesai: rentang diperpanjang sampai minggu berjalan
+ *   (hari ini) agar bobot tidak menumpuk di minggu-minggu awal.
+ */
+function computeItemEffectiveWindow(it, todayKey = getJakartaTodayKey()) {
+  const tsStartKey = toUtcDateKey(it?.timeSchedule?.startDate);
+  const tsEndKey = toUtcDateKey(it?.timeSchedule?.endDate);
+  const timeline = summarizeProgressTimeline(it?.dailyProgress);
+
+  const base = {
+    startKey: tsStartKey,
+    endKey: tsEndKey,
+    tsStartKey,
+    tsEndKey,
+    isLate: false,
+    isActiveLate: false,
+    isCompletedLate: false,
+    timeline,
+  };
+
+  if (!tsStartKey || !tsEndKey) return base;
+
+  let endKey = tsEndKey;
+  let isActiveLate = false;
+  let isCompletedLate = false;
+
+  if (timeline.completionDateKey) {
+    if (timeline.completionDateKey > tsEndKey) {
+      endKey = timeline.completionDateKey;
+      isCompletedLate = true;
+    }
+  } else if (todayKey && todayKey > tsEndKey) {
+    isActiveLate = true;
+    endKey = todayKey;
+    if (timeline.lastProgressDateKey && timeline.lastProgressDateKey > endKey) {
+      endKey = timeline.lastProgressDateKey;
+    }
+  }
+
+  return {
+    ...base,
+    endKey,
+    isLate: isActiveLate || isCompletedLate,
+    isActiveLate,
+    isCompletedLate,
+  };
+}
+
+function buildWeeklyPeriods(minKey, maxKey) {
+  const periods = [];
+  if (!minKey || !maxKey || maxKey < minKey) return periods;
+
+  const endUtc = utcDateFromKey(maxKey).getTime();
+  let cursor = utcDateFromKey(minKey).getTime();
+  let index = 1;
+
+  while (cursor <= endUtc) {
+    const startDate = new Date(cursor);
+    const endDate = new Date(cursor + 6 * DAY_MS);
+    periods.push({
+      index,
+      label: `M${index}`,
+      start: startDate,
+      end: endDate,
+      startKey: toUtcDateKey(startDate),
+      endKey: toUtcDateKey(endDate),
+    });
+    cursor += 7 * DAY_MS;
+    index += 1;
+  }
+  return periods;
+}
+
 const medium = { style: "medium" };
 const thin = { style: "thin" };
 
@@ -92,62 +222,108 @@ function filterGroupsByDiscipline(groups, disc, targetSubCategoryId = null) {
   }).filter(Boolean);
 }
 
-function drawTable(ws, title, groups, project, periods, startRow, themeColor = "FFD9D9D9") {
+function drawTable(ws, title, groups, project, periods, startRow, themeColor = "FFD9D9D9", windowsByItemId = new Map()) {
   const allItems = [];
   groups.forEach((g) => {
     allItems.push(...g.items);
     (g.children || []).forEach((sg) => allItems.push(...sg.items));
   });
 
-  const totalContract = allItems.reduce((sum, it) => {
-    const isParent = allItems.some(child => child.bvItem?.parentBvItemId === it.bvItem?.id);
-    return isParent ? sum : sum + Number(it.rabTotalPrice || 0);
-  }, 0);
+  const todayKey = getJakartaTodayKey();
+
+  // Deteksi parent/leaf lengkap: relasi BV (parentBvItemId) + relasi RAB (parentId) + header only
+  const bvParentIds = new Set(allItems.map((it) => it.bvItem?.parentBvItemId).filter(Boolean));
+  const rabParentIds = new Set(allItems.map((it) => it.parentId).filter(Boolean));
+  const isParentItem = (it) =>
+    bvParentIds.has(it.bvItem?.id) || rabParentIds.has(it.id);
+  const isLeafItem = (it) => !isParentItem(it) && !it.isHeaderOnly;
+
+  // Basis bobot mengikuti Join Opname Client: nilai RAP (rapTotalPrice)
+  const totalContract = allItems
+    .filter(isLeafItem)
+    .reduce((sum, it) => sum + itemValue(it), 0);
 
   function weightOf(it) {
-    return totalContract > 0 ? (Number(it.rabTotalPrice) / totalContract) * 100 : 0;
+    if (!isLeafItem(it) || totalContract <= 0) return 0;
+    return (itemValue(it) / totalContract) * 100;
   }
-  
+
+  // Bobot rencana per minggu: dibagi rata ke minggu-minggu dalam rentang jadwal efektif
+  // (item telat memakai rentang yang sudah diperpanjang sampai minggu selesai).
   function periodWeightOf(it) {
     const weight = weightOf(it);
     const out = {};
-    const hasChildren = allItems.some(child => child.bvItem?.parentBvItemId === it.bvItem?.id);
-    if (it.timeSchedule && !hasChildren && weight > 0) {
-      const iStart = new Date(it.timeSchedule.startDate).setHours(0,0,0,0);
-      const iEnd = new Date(it.timeSchedule.endDate).setHours(23,59,59,999);
-      
-      const activePeriods = [];
-      periods.forEach(p => {
-        const pStart = p.start.getTime();
-        const pEnd = p.end.getTime();
-        if (Math.max(iStart, pStart) <= Math.min(iEnd, pEnd)) {
-          activePeriods.push(p.index);
-        }
-      });
-      
-      if (activePeriods.length > 0) {
-        const perWeek = weight / activePeriods.length;
-        activePeriods.forEach(idx => out[idx] = perWeek);
-      }
+    if (weight <= 0) return out;
+
+    const win = windowsByItemId.get(it.id) || computeItemEffectiveWindow(it, todayKey);
+    if (!win.startKey || !win.endKey) return out;
+
+    const activePeriods = periods.filter(
+      (p) => win.startKey <= p.endKey && win.endKey >= p.startKey,
+    );
+    if (activePeriods.length > 0) {
+      const perWeek = weight / activePeriods.length;
+      activePeriods.forEach((p) => { out[p.index] = perWeek; });
     }
     return out;
   }
 
-  const periodTotal = {};
-  periods.forEach(p => {
-    periodTotal[p.index] = allItems.reduce((sum, it) => sum + (periodWeightOf(it)[p.index] || 0), 0);
+  // Bobot realisasi per minggu dari Join Opname: weight * (progress minggu itu / 100)
+  function periodRealizationOf(it) {
+    const weight = weightOf(it);
+    const out = {};
+    if (weight <= 0) return out;
+
+    const entries = (it.dailyProgress || [])
+      .map((p) => ({ dateKey: toUtcDateKey(p?.date), percent: Number(p?.progressPercent || 0) }))
+      .filter((p) => p.dateKey && p.percent > 0);
+    if (entries.length === 0) return out;
+
+    periods.forEach((p) => {
+      const pctInPeriod = entries.reduce(
+        (sum, e) => (e.dateKey >= p.startKey && e.dateKey <= p.endKey ? sum + e.percent : sum),
+        0,
+      );
+      if (pctInPeriod > 0) out[p.index] = weight * (pctInPeriod / 100);
+    });
+    return out;
+  }
+
+  const leafItems = allItems.filter(isLeafItem);
+  const periodWeightsByItem = new Map();
+  const periodRealByItem = new Map();
+  leafItems.forEach((it) => {
+    periodWeightsByItem.set(it.id, periodWeightOf(it));
+    periodRealByItem.set(it.id, periodRealizationOf(it));
   });
-  
+
+  const periodTotal = {};
+  const periodReal = {};
+  periods.forEach((p) => {
+    periodTotal[p.index] = round4(
+      leafItems.reduce((sum, it) => sum + (periodWeightsByItem.get(it.id)?.[p.index] || 0), 0),
+    );
+    periodReal[p.index] = round4(
+      leafItems.reduce((sum, it) => sum + (periodRealByItem.get(it.id)?.[p.index] || 0), 0),
+    );
+  });
+
   let cum = 0;
   const cumulativeTotal = {};
-  periods.forEach(p => {
+  periods.forEach((p) => {
     cum += periodTotal[p.index];
-    cumulativeTotal[p.index] = cum;
+    cumulativeTotal[p.index] = round4(cum);
+  });
+
+  let cumReal = 0;
+  const cumulativeReal = {};
+  periods.forEach((p) => {
+    cumReal += periodReal[p.index];
+    cumulativeReal[p.index] = round4(cumReal);
   });
 
   const lastPeriodCol = weekCol((periods.length || 1) + 1);
   const statusCol = lastPeriodCol;
-  const todayKey = getJakartaTodayKey();
 
   // ---- HEADER PROJECT INFO ----
   ws.mergeCells(`B${startRow}:C${startRow + 7}`);
@@ -253,7 +429,7 @@ function drawTable(ws, title, groups, project, periods, startRow, themeColor = "
 
   const writeItem = (it, num, hasChildren, isChild = false) => {
     const weight = weightOf(it);
-    const pWeight = periodWeightOf(it);
+    const pWeight = periodWeightsByItem.get(it.id) || {};
 
     ws.getCell(`B${r}`).value = num;
     ws.getCell(`B${r}`).alignment = { horizontal: "center" };
@@ -275,9 +451,9 @@ function drawTable(ws, title, groups, project, periods, startRow, themeColor = "
       ws.getCell(`E${r}`).alignment = { horizontal: "center" };
       ws.getCell(`F${r}`).value = Number(it.volume);
       fmt2(ws.getCell(`F${r}`));
-      ws.getCell(`G${r}`).value = Number(it.rabUnitPrice);
+      ws.getCell(`G${r}`).value = itemUnitValue(it);
       fmtRp(ws.getCell(`G${r}`));
-      ws.getCell(`H${r}`).value = Number(it.rabTotalPrice);
+      ws.getCell(`H${r}`).value = itemValue(it);
       fmtRp(ws.getCell(`H${r}`));
       ws.getCell(`I${r}`).value = weight;
       fmtPct(ws.getCell(`I${r}`));
@@ -321,20 +497,27 @@ function drawTable(ws, title, groups, project, periods, startRow, themeColor = "
     r++;
 
     const allItemsInGroup = [...group.items, ...(group.children || []).flatMap((sub) => sub.items)];
-    const parentIds = new Set(allItemsInGroup.map((it) => it.bvItem?.parentBvItemId).filter(Boolean));
+    const bvParentIdsInGroup = new Set(allItemsInGroup.map((it) => it.bvItem?.parentBvItemId).filter(Boolean));
+    const rabParentIdsInGroup = new Set(allItemsInGroup.map((it) => it.parentId).filter(Boolean));
     const itemIdsInGroup = new Set(allItemsInGroup.map((it) => it.bvItem?.id).filter(Boolean));
+    const rabItemIdsInGroup = new Set(allItemsInGroup.map((it) => it.id));
+    const isChildInGroup = (it) =>
+      !!(it.bvItem?.parentBvItemId && itemIdsInGroup.has(it.bvItem.parentBvItemId)) ||
+      !!(it.parentId && rabItemIdsInGroup.has(it.parentId));
+    const hasChildrenInGroup = (it) =>
+      bvParentIdsInGroup.has(it.bvItem?.id) || rabParentIdsInGroup.has(it.id);
 
     let n = 1;
     let groupTotal = 0;
 
     for (let i = 0; i < group.items.length; i++) {
       const it = group.items[i];
-      const isChild = !!(it.bvItem?.parentBvItemId && itemIdsInGroup.has(it.bvItem.parentBvItemId));
-      const hasChildren = parentIds.has(it.bvItem?.id);
+      const isChild = isChildInGroup(it);
+      const hasChildren = hasChildrenInGroup(it);
       writeItem(it, isChild ? "" : n++, hasChildren, isChild);
-      if (!hasChildren) groupTotal += Number(it.rabTotalPrice);
+      if (!hasChildren) groupTotal += itemValue(it);
       const nextItem = group.items[i + 1];
-      if (isChild && (!nextItem || !nextItem.bvItem?.parentBvItemId || !itemIdsInGroup.has(nextItem.bvItem.parentBvItemId))) r++; 
+      if (isChild && (!nextItem || !isChildInGroup(nextItem))) r++; 
     }
 
     for (const sub of group.children || []) {
@@ -344,12 +527,12 @@ function drawTable(ws, title, groups, project, periods, startRow, themeColor = "
       r++;
       for (let i = 0; i < sub.items.length; i++) {
         const it = sub.items[i];
-        const isChild = !!(it.bvItem?.parentBvItemId && itemIdsInGroup.has(it.bvItem.parentBvItemId));
-        const hasChildren = parentIds.has(it.bvItem?.id);
+        const isChild = isChildInGroup(it);
+        const hasChildren = hasChildrenInGroup(it);
         writeItem(it, isChild ? "" : n++, hasChildren, isChild);
-        if (!hasChildren) groupTotal += Number(it.rabTotalPrice);
+        if (!hasChildren) groupTotal += itemValue(it);
         const nextItem = sub.items[i + 1];
-        if (isChild && (!nextItem || !nextItem.bvItem?.parentBvItemId || !itemIdsInGroup.has(nextItem.bvItem.parentBvItemId))) r++; 
+        if (isChild && (!nextItem || !isChildInGroup(nextItem))) r++; 
       }
     }
     r++;
@@ -376,27 +559,58 @@ function drawTable(ws, title, groups, project, periods, startRow, themeColor = "
   ws.getRow(r).font = { bold: true };
   r++;
 
-  const summaryRows = [
-    ["BOBOT RENCANA", (p) => periodTotal[p.index], "FFFFE599"],
-    ["AKUMULASI BOBOT RENCANA", (p) => cumulativeTotal[p.index], "FF9FC5E8"],
-    ["BOBOT REALISASI", () => 0, "FFB6D7A8"],
-    ["AKUMULASI BOBOT REALISASI", () => 0, "FFF9CB9C"],
-    ["DEVIASI", (p) => 0 - cumulativeTotal[p.index], "FFFFFFFF"],
-  ];
+  const rPlan = r;
+  const rCumPlan = r + 1;
+  const rReal = r + 2;
+  const rCumReal = r + 3;
+  const rDev = r + 4;
 
-  summaryRows.forEach(([label, valueFn, argb]) => {
-    ws.getCell(`C${r}`).value = label;
-    ws.getRow(r).font = { bold: true };
-    ["C", "D", "E", "F", "G", "H", "I"].forEach((col) => fillSolid(ws.getCell(`${col}${r}`), argb));
-    ws.mergeCells(`C${r}:I${r}`);
+  const writeSummaryRow = (rowIdx, label, argb, cellValueFn) => {
+    ws.getCell(`C${rowIdx}`).value = label;
+    ws.getRow(rowIdx).font = { bold: true };
+    ["C", "D", "E", "F", "G", "H", "I"].forEach((col) => fillSolid(ws.getCell(`${col}${rowIdx}`), argb));
+    ws.mergeCells(`C${rowIdx}:I${rowIdx}`);
     periods.forEach((p) => {
-      const cell = ws.getCell(`${weekCol(p.index)}${r}`);
-      cell.value = valueFn(p);
+      const col = weekCol(p.index);
+      const cell = ws.getCell(`${col}${rowIdx}`);
+      const val = cellValueFn(p, col);
+      cell.value = val && typeof val === "object" && "formula" in val
+        ? { formula: val.formula, result: val.result }
+        : val;
       fmt2(cell);
       fillSolid(cell, argb);
     });
-    r++;
-  });
+  };
+
+  // BOBOT RENCANA — bobot rencana per minggu dari jadwal (item telat sudah dibagi ulang)
+  writeSummaryRow(rPlan, "BOBOT RENCANA", "FFFFE599", (p) => round4(periodTotal[p.index] || 0));
+
+  // AKUMULASI BOBOT RENCANA — formula Excel + cached result
+  writeSummaryRow(rCumPlan, "AKUMULASI BOBOT RENCANA", "FF9FC5E8", (p, col) => ({
+    formula: p.index === 1
+      ? `${col}${rPlan}`
+      : `${weekCol(p.index - 1)}${rCumPlan}+${col}${rPlan}`,
+    result: round4(cumulativeTotal[p.index] || 0),
+  }));
+
+  // BOBOT REALISASI — hasil hitung dari Join Opname per minggu
+  writeSummaryRow(rReal, "BOBOT REALISASI", "FFB6D7A8", (p) => round4(periodReal[p.index] || 0));
+
+  // AKUMULASI BOBOT REALISASI — formula Excel + cached result (carry-forward di minggu kosong)
+  writeSummaryRow(rCumReal, "AKUMULASI BOBOT REALISASI", "FFF9CB9C", (p, col) => ({
+    formula: p.index === 1
+      ? `${col}${rReal}`
+      : `${weekCol(p.index - 1)}${rCumReal}+${col}${rReal}`,
+    result: round4(cumulativeReal[p.index] || 0),
+  }));
+
+  // DEVIASI — standar Kurva S: Akumulasi Realisasi - Akumulasi Rencana
+  writeSummaryRow(rDev, "DEVIASI", "FFFFFFFF", (p, col) => ({
+    formula: `${col}${rCumReal}-${col}${rCumPlan}`,
+    result: round4((cumulativeReal[p.index] || 0) - (cumulativeTotal[p.index] || 0)),
+  }));
+
+  r = rDev + 1;
 
   for (let row = hr + 3; row < lastItemRow; row++) {
     colRange("B", lastPeriodCol).forEach((col) => {
@@ -504,41 +718,37 @@ async function buildTimeScheduleSheet(
     it.dailyProgress = eff.entries;
   }
 
-  let minDate = project.startDate ? new Date(project.startDate) : null;
-  let maxDate = minDate ? new Date(minDate) : null;
-  allItems.forEach(it => {
-    if (it.timeSchedule) {
-       const s = new Date(it.timeSchedule.startDate);
-       const e = new Date(it.timeSchedule.endDate);
-       if (!minDate || s < minDate) minDate = new Date(s);
-       if (!maxDate || e > maxDate) maxDate = new Date(e);
-    }
+  const todayKey = getJakartaTodayKey();
+
+  // Rentang jadwal efektif per item (item telat sudah diperpanjang sampai minggu selesai)
+  const windowsByItemId = new Map();
+  allItems.forEach((it) => {
+    windowsByItemId.set(it.id, computeItemEffectiveWindow(it, todayKey));
   });
 
-  if (!minDate) {
-    minDate = new Date();
-    minDate.setHours(0,0,0,0);
-  }
-  if (!maxDate) {
-    maxDate = new Date(minDate);
-    maxDate.setDate(maxDate.getDate() + 30);
-  }
-  minDate.setHours(0,0,0,0);
-  maxDate.setHours(23,59,59,999);
+  // Rentang minggu global: jadwal proyek + jadwal efektif item + tanggal realisasi JO
+  let minKey = toUtcDateKey(project.startDate);
+  let maxKey = minKey || null;
 
-  const periods = [];
-  let curr = new Date(minDate);
-  let i = 1;
-  while (curr <= maxDate) {
-    const start = new Date(curr);
-    start.setHours(0,0,0,0);
-    const end = new Date(curr);
-    end.setDate(end.getDate() + 6);
-    end.setHours(23,59,59,999);
-    periods.push({ index: i, label: `M${i}`, start, end });
-    curr.setDate(curr.getDate() + 7);
-    i++;
+  const expandRange = (key) => {
+    if (!key) return;
+    if (!minKey || key < minKey) minKey = key;
+    if (!maxKey || key > maxKey) maxKey = key;
+  };
+
+  allItems.forEach((it) => {
+    const win = windowsByItemId.get(it.id);
+    expandRange(win.startKey);
+    expandRange(win.endKey);
+    (it.dailyProgress || []).forEach((p) => expandRange(toUtcDateKey(p.date)));
+  });
+
+  if (!minKey) minKey = todayKey;
+  if (!maxKey) {
+    maxKey = toUtcDateKey(new Date(utcDateFromKey(minKey).getTime() + 30 * DAY_MS));
   }
+
+  const periods = buildWeeklyPeriods(minKey, maxKey);
 
   // Draw Tables
   let nextRow = 2;
@@ -548,12 +758,12 @@ async function buildTimeScheduleSheet(
     const title = targetSubCategoryCode
       ? `PROJECT TIME SCHEDULE - ${targetDiscipline} (${targetSubCategoryCode})`
       : `PROJECT TIME SCHEDULE - ${targetDiscipline}`;
-    nextRow = drawTable(ws, title, subGroups, project, periods, nextRow, "FFCCE5FF");
+    nextRow = drawTable(ws, title, subGroups, project, periods, nextRow, "FFCCE5FF", windowsByItemId);
     nextRow += 5;
   } else if (targetDiscipline === 'ALL' || targetDiscipline === 'GENERAL') {
     const generalGroups = filterGroupsByDiscipline(allGroupsRaw, 'GENERAL');
     if (generalGroups.length > 0 || targetDiscipline === 'GENERAL') {
-      nextRow = drawTable(ws, "PROJECT TIME SCHEDULE - GENERAL", generalGroups, project, periods, nextRow, "FFD9D9D9");
+      nextRow = drawTable(ws, "PROJECT TIME SCHEDULE - GENERAL", generalGroups, project, periods, nextRow, "FFD9D9D9", windowsByItemId);
       nextRow += 5; 
     }
   }
@@ -569,14 +779,14 @@ async function buildTimeScheduleSheet(
         const code = cat.code.toUpperCase();
         const groups = filterGroupsByDiscipline(allGroupsRaw, code);
         if (groups.length > 0) {
-          nextRow = drawTable(ws, `PROJECT TIME SCHEDULE - ${code}`, groups, project, periods, nextRow, "FFCCE5FF");
+          nextRow = drawTable(ws, `PROJECT TIME SCHEDULE - ${code}`, groups, project, periods, nextRow, "FFCCE5FF", windowsByItemId);
           nextRow += 5;
         }
       }
     } else {
       const groups = filterGroupsByDiscipline(allGroupsRaw, targetDiscipline);
       if (groups.length > 0 || targetDiscipline !== 'ALL') {
-        nextRow = drawTable(ws, `PROJECT TIME SCHEDULE - ${targetDiscipline}`, groups, project, periods, nextRow, "FFCCE5FF"); 
+        nextRow = drawTable(ws, `PROJECT TIME SCHEDULE - ${targetDiscipline}`, groups, project, periods, nextRow, "FFCCE5FF", windowsByItemId); 
         nextRow += 5;
       }
     }
@@ -602,4 +812,9 @@ async function buildTimeScheduleSheet(
   });
 }
 
-module.exports = { buildTimeScheduleSheet };
+module.exports = {
+  buildTimeScheduleSheet,
+  buildWeeklyPeriods,
+  computeItemEffectiveWindow,
+  summarizeProgressTimeline,
+};

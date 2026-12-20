@@ -206,3 +206,16 @@ test("buildDailySummary computes dailyWeight, cumulativeWeight, itemCount, and p
     },
   );
 });
+
+test("resolveEffectiveDailyProgress caps legacy DailyProgress cumulative at 100% chronologically", () => {
+  const ctx = { byProject: new Map() };
+  const res = resolveEffectiveDailyProgress(ctx, "proj-1", "rab-legacy-cap", [
+    { date: new Date("2026-11-03T00:00:00.000Z"), progressPercent: 70, photoUrls: [] },
+    { date: new Date("2026-11-01T00:00:00.000Z"), progressPercent: 60, photoUrls: [] },
+    { date: new Date("2026-11-05T00:00:00.000Z"), progressPercent: 30, photoUrls: [] },
+  ]);
+  assert.deepEqual(
+    res.entries.map((e) => e.progressPercent),
+    [60, 40, 0],
+  );
+});
