@@ -14,7 +14,7 @@ function appendUniquePhotos(target, seen, urls) {
 }
 
 function normalizeLegacyEntries(legacyDailyProgress = []) {
-  return [...(legacyDailyProgress || [])]
+  const sorted = [...(legacyDailyProgress || [])]
     .filter(Boolean)
     .map((p) => {
       const dateKey = toUtcDateKey(p?.date);
@@ -29,8 +29,21 @@ function normalizeLegacyEntries(legacyDailyProgress = []) {
         _dateKey: dateKey || "",
       };
     })
-    .sort((a, b) => a._dateKey.localeCompare(b._dateKey))
-    .map(({ _dateKey, ...entry }) => entry);
+    .sort((a, b) => a._dateKey.localeCompare(b._dateKey));
+
+  // Capping kumulatif maks 100% per item secara kronologis (samakan dengan jalur subcon)
+  let runningTotal = 0;
+  return sorted.map(({ _dateKey, ...entry }) => {
+    let pct = Math.max(0, entry.progressPercent);
+    if (runningTotal + pct > 100) {
+      pct = Math.max(0, 100 - runningTotal);
+    }
+    runningTotal += pct;
+    return {
+      ...entry,
+      progressPercent: Math.round(pct * 10000) / 10000,
+    };
+  });
 }
 
 /**
