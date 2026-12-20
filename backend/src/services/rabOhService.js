@@ -10,12 +10,19 @@ const DEFAULT_OH_DEFINITIONS = Object.freeze([
   Object.freeze({ id: "profit", name: "Laba", kind: "PROFIT" }),
 ]);
 
+// Persen OH disimpan 2 desimal (sama dengan kolom Decimal(5,2) & step input
+// 0.01). Tanpa pembulatan, konversi pecahan master (mis. 0.081989 x 100)
+// menyisakan ekor floating point yang tampil sebagai 4+ angka di belakang koma.
+function roundPercent(value) {
+  return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+}
+
 function finitePercent(value, field) {
   const number = Number(value ?? 0);
   if (!Number.isFinite(number) || number < 0 || number > MAX_PERCENT) {
     throw new TypeError(`${field} harus berupa angka valid antara 0 dan ${MAX_PERCENT}.`);
   }
-  return number;
+  return roundPercent(number);
 }
 
 function normalizeOhComponents(raw) {
@@ -78,24 +85,26 @@ function alignOhComponents(ohComponents, definitions, existing = {}) {
 function resolveOhBreakdown(input = {}, existing = {}) {
   if (Object.prototype.hasOwnProperty.call(input, "ohComponents")) {
     const ohComponents = normalizeOhComponents(input.ohComponents);
-    const operationalPercent = ohComponents.filter((c) => c.kind === "OPERATIONAL").reduce((s, c) => s + c.percent, 0);
-    const wastePercent = ohComponents.filter((c) => c.kind === "WASTE").reduce((s, c) => s + c.percent, 0);
-    const profitPercent = ohComponents.filter((c) => c.kind === "PROFIT").reduce((s, c) => s + c.percent, 0);
+    const sumKind = (kind) => roundPercent(ohComponents.filter((c) => c.kind === kind).reduce((s, c) => s + c.percent, 0));
     return {
-      operationalPercent,
-      wastePercent,
-      profitPercent,
-      overheadPercent: ohComponents.reduce((s, c) => s + c.percent, 0),
+      operationalPercent: sumKind("OPERATIONAL"),
+      wastePercent: sumKind("WASTE"),
+      profitPercent: sumKind("PROFIT"),
+      overheadPercent: roundPercent(ohComponents.reduce((s, c) => s + c.percent, 0)),
       ohComponents,
     };
   }
 
   if (Array.isArray(existing.ohComponents)) {
     const ohComponents = normalizeOhComponents(existing.ohComponents);
-    const operationalPercent = ohComponents.filter((c) => c.kind === "OPERATIONAL").reduce((s, c) => s + c.percent, 0);
-    const wastePercent = ohComponents.filter((c) => c.kind === "WASTE").reduce((s, c) => s + c.percent, 0);
-    const profitPercent = ohComponents.filter((c) => c.kind === "PROFIT").reduce((s, c) => s + c.percent, 0);
-    return { operationalPercent, wastePercent, profitPercent, overheadPercent: ohComponents.reduce((s, c) => s + c.percent, 0), ohComponents };
+    const sumKind = (kind) => roundPercent(ohComponents.filter((c) => c.kind === kind).reduce((s, c) => s + c.percent, 0));
+    return {
+      operationalPercent: sumKind("OPERATIONAL"),
+      wastePercent: sumKind("WASTE"),
+      profitPercent: sumKind("PROFIT"),
+      overheadPercent: roundPercent(ohComponents.reduce((s, c) => s + c.percent, 0)),
+      ohComponents,
+    };
   }
 
   const hasBreakdown = ["operationalPercent", "wastePercent", "profitPercent"].some((key) => input[key] !== undefined);
@@ -106,7 +115,7 @@ function resolveOhBreakdown(input = {}, existing = {}) {
   const operationalPercent = finitePercent(input.operationalPercent !== undefined ? input.operationalPercent : existing.operationalPercent, "Operasional (%)");
   const wastePercent = finitePercent(input.wastePercent !== undefined ? input.wastePercent : existing.wastePercent, "Waste anggaran (%)");
   const profitPercent = finitePercent(input.profitPercent !== undefined ? input.profitPercent : existing.profitPercent, "Laba/Profit (%)");
-  return { operationalPercent, wastePercent, profitPercent, overheadPercent: operationalPercent + wastePercent + profitPercent };
+  return { operationalPercent, wastePercent, profitPercent, overheadPercent: roundPercent(operationalPercent + wastePercent + profitPercent) };
 }
 
 function calculateRabOh(rapUnitPrice, volume, breakdown) {

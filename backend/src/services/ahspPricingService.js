@@ -33,8 +33,15 @@ function finiteBvPrice(value, field, { min = 0, max = FINITE_LIMITS.money } = {}
   return number;
 }
 
+function roundPercent(value) {
+  return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+}
+
+// Master AHSP menyimpan overhead sebagai pecahan (mis. 0.081989 = 8,1989%).
+// Kalikan 100 lalu bulatkan ke 2 desimal; tanpa pembulatan hasilnya
+// 8.198900000000001 dan ikut tersimpan ke ohComponents.
 function normalizeAhspOverhead(value) {
-  return finiteBvPrice(Number(value ?? 0) * 100, "Overhead", {
+  return finiteBvPrice(roundPercent(Number(value ?? 0) * 100), "Overhead", {
     max: FINITE_LIMITS.overhead,
   });
 }
@@ -48,7 +55,7 @@ function normalizeOhBreakdown(input = {}) {
   const pick = (key) => {
     const raw = input[key];
     if (raw === undefined || raw === null || raw === "") return null;
-    return finiteBvPrice(raw, "Overhead", { max: FINITE_LIMITS.overhead });
+    return finiteBvPrice(roundPercent(raw), "Overhead", { max: FINITE_LIMITS.overhead });
   };
 
   const operational = pick("operationalPercent");
