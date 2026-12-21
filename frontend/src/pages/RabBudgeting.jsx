@@ -2263,6 +2263,7 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
               </p>
 
               <div className={styles["rab-view-grid"]}>
+                <div className={styles["rab-view-kv"]}><span>Satuan</span><b>{it.paymentUnit || "-"}</b></div>
                 <div className={styles["rab-view-kv"]}><span>Grade</span><b>{it.grade || "-"}</b></div>
                 <div className={styles["rab-view-kv"]}><span>Spesifikasi</span><b>{it.specification || "-"}</b></div>
                 <div className={styles["rab-view-kv"]}><span>Kategori</span><b>{it.workCategory?.name || it.category || "-"}</b></div>
