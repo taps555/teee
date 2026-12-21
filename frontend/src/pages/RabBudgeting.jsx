@@ -14,6 +14,7 @@ import {
   Tag,
   History,
   Info,
+  Eye,
 } from "lucide-react";
 import BvRabHistoryPanel from "../components/BvRabHistoryPanel";
 import RabSyncMasterModal from "../components/RabSyncMasterModal";
@@ -255,6 +256,10 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
   // State untuk Edit Individual + detail breakdown OH
   const [editModal, setEditModal] = useState(null);
   const [ohDetailItem, setOhDetailItem] = useState(null);
+  // Mode terkunci (sudah kirim ke Finance) atau tanpa izin kelola: data tetap
+  // bisa dilihat read-only lewat ikon mata per baris dan per group.
+  const [viewItem, setViewItem] = useState(null);
+  const [viewGroup, setViewGroup] = useState(null);
   const [ohEditDrafts, setOhEditDrafts] = useState({});
   const [masterSyncModal, setMasterSyncModal] = useState(null);
   // Sinkron harga master (bahan/alat/jasa) → RAB: modal pilih komponen + undo.
@@ -647,6 +652,22 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
           bahanTargetIdx: null,
         });
   };
+
+  // Lihat detail baris read-only (tanpa input / simpan).
+  const openViewItem = async (item, itemNumber = "") => {
+    setViewItem({ item, itemNumber, components: [], loading: !item.isHeaderOnly });
+    if (item.isHeaderOnly) return;
+    try {
+      const res = await fetchAPI(`/rab-items/${item.id}/components`);
+      const rows = res?.components || res?.data?.components || [];
+      setViewItem((prev) => (prev && prev.item.id === item.id ? { ...prev, components: rows, loading: false } : prev));
+    } catch (err) {
+      toast.error(err?.message || "Gagal memuat komponen item.");
+      setViewItem((prev) => (prev && prev.item.id === item.id ? { ...prev, components: [], loading: false } : prev));
+    }
+  };
+
+  const openViewGroup = (group) => setViewGroup(group);
 
   const projectOhDefinitions = useMemo(() => {
     const fromProject = visibleAllItems.find((item) => Array.isArray(item.ohDefinitions))?.ohDefinitions;
@@ -1969,6 +1990,8 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                       onDeleteGroup={canEditRap ? handleDeleteGroup : null}
                       onEditItem={canEditRap ? openEdit : null}
                       onDeleteItem={canEditRap ? deleteItem : null}
+                      onViewGroup={!canEditRap ? openViewGroup : null}
+                      onViewItem={!canEditRap ? openViewItem : null}
                       onUpdateOverhead={canEditOverhead ? handleUpdateOverhead : null}
                       onUpdateOhComponent={canEditOverhead ? handleUpdateOhComponent : null}
                       onSaveOhDraft={canEditOverhead ? handleSaveOhDraft : null}
@@ -2213,6 +2236,185 @@ const RabBudgeting = ({ initialProjectId = null, onBack, onProjectChange, onBack
                     onClick={() => { setOhDetailItem(null); openEdit(it, ohDetailItem.itemNumber); }}
                   >Ubah OVH</button>
                 )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ================= MODAL LIHAT BARIS (READ-ONLY) ================= */}
+      {viewItem && (() => {
+        const it = viewItem.item;
+        const rapUnit = Number(it.rapUnitPrice || 0);
+        const vol = Number(it.volume || 0);
+        const rapTotal = Number(it.rapTotalPrice ?? rapUnit * vol);
+        const source = getItemSource(it);
+        const comps = Array.isArray(viewItem.components) ? viewItem.components : [];
+        const compTotal = comps.reduce((sum, c) => sum + Number(c.lineTotal || 0), 0);
+        const sectionLabel = (value) => (value === "UPAH" ? "Jasa" : value === "ALAT" ? "Alat" : "Bahan");
+        return (
+          <div className={styles["rab-modal-overlay"]} onClick={() => setViewItem(null)}>
+            <div className={styles["rab-modal"]} onClick={(e) => e.stopPropagation()}>
+              <h3>{it.name}</h3>
+              <p className={styles["rab-edit-meta"]}>
+                {it.paymentUnit || "-"} · Vol: {vol.toFixed(2)} · Baris {viewItem.itemNumber}
+                {" · "}
+                <span className={[styles["rab-src"], styles[source.key]].join(" ")}>{source.label}</span>
+              </p>
+
+              <div className={styles["rab-view-grid"]}>
+                <div className={styles["rab-view-kv"]}><span>Grade</span><b>{it.grade || "-"}</b></div>
+                <div className={styles["rab-view-kv"]}><span>Spesifikasi</span><b>{it.specification || "-"}</b></div>
+                <div className={styles["rab-view-kv"]}><span>Kategori</span><b>{it.workCategory?.name || it.category || "-"}</b></div>
+              </div>
+
+              <table className={styles["rab-oh-detail-table"]} style={{ marginTop: "12px" }}>
+                <tbody>
+                  <tr className={styles["rab-oh-detail-total"]}>
+                    <td>RAP satuan</td>
+                    <td className={styles["rab-mono"]} style={{ textAlign: "right" }}>{fmtRp(rapUnit)}</td>
+                    <td>RAP total</td>
+                    <td className={styles["rab-mono"]} style={{ textAlign: "right" }}>{fmtRp(rapTotal)}</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              {viewItem.loading ? (
+                <p className={styles["rab-form-hint"]}>Memuat rincian komponen...</p>
+              ) : comps.length > 0 && (
+                <>
+                  <p className={styles["rab-view-sec"]}>Rincian Bahan, Alat, dan Jasa</p>
+                  <div className={styles["rab-view-table-wrap"]}>
+                    <table className={styles["rab-view-table"]}>
+                      <thead>
+                        <tr>
+                          <th className={styles["rab-view-left"]}>Jenis</th>
+                          <th className={styles["rab-view-left"]}>Nama</th>
+                          <th className={styles["rab-view-center"]}>Satuan</th>
+                          <th>Koef./Qty</th>
+                          <th>Harga Satuan</th>
+                          <th>Subtotal</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {comps.map((c) => (
+                          <tr key={c.id}>
+                            <td className={styles["rab-view-left"]}>{sectionLabel(c.section)}</td>
+                            <td className={styles["rab-view-left"]}>{c.name}</td>
+                            <td className={styles["rab-view-center"]}>{c.unit}</td>
+                            <td className={styles["rab-mono"]}>{Number(c.coefficient || 0).toLocaleString("id-ID", { maximumFractionDigits: 4 })}</td>
+                            <td className={styles["rab-mono"]}>{fmtRp(c.unitPrice)}</td>
+                            <td className={styles["rab-mono"]}>{fmtRp(c.lineTotal)}</td>
+                          </tr>
+                        ))}
+                        <tr className={styles["rab-oh-detail-total"]}>
+                          <td className={styles["rab-view-left"]} colSpan={5}>Modal ({comps.length} baris)</td>
+                          <td className={styles["rab-mono"]}>{fmtRp(compTotal)}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+
+              <div className={styles["rab-modal-actions"]}>
+                <button className={styles["rab-btn"]} onClick={() => setViewItem(null)} type="button">Tutup</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ================= MODAL LIHAT GROUP (READ-ONLY) ================= */}
+      {viewGroup && (() => {
+        const collectGroupRows = (node, depth) => {
+          const rows = [];
+          const own = node.items || [];
+          const parents = own.filter((it) => !it.parentId);
+          const childrenByParent = new Map();
+          for (const it of own) {
+            if (!it.parentId) continue;
+            if (!childrenByParent.has(it.parentId)) childrenByParent.set(it.parentId, []);
+            childrenByParent.get(it.parentId).push(it);
+          }
+          parents.forEach((parent, idx) => {
+            const kids = childrenByParent.get(parent.id) || [];
+            rows.push({ item: parent, isParent: true, hasChildren: kids.length > 0, number: String(idx + 1) });
+            kids.forEach((kid, kidIdx) => {
+              rows.push({ item: kid, isParent: false, hasChildren: false, number: `${idx + 1}.${kidIdx + 1}` });
+            });
+          });
+          for (const child of node.children || []) {
+            rows.push({ sectionTitle: child.name, depth: depth + 1 });
+            rows.push(...collectGroupRows(child, depth + 1));
+          }
+          return rows;
+        };
+        const rows = collectGroupRows(viewGroup, 0);
+        const leaves = rows.filter((row) => row.item && !row.hasChildren && !row.item.isHeaderOnly);
+        const totalRapGroup = leaves.reduce((sum, row) => sum + Number(row.item.rapTotalPrice || 0), 0);
+        return (
+          <div className={styles["rab-modal-overlay"]} onClick={() => setViewGroup(null)}>
+            <div className={styles["rab-modal"]} onClick={(e) => e.stopPropagation()}>
+              <h3>{viewGroup.reference ? `${viewGroup.reference} · ${viewGroup.name}` : viewGroup.name}</h3>
+              <p className={styles["rab-edit-meta"]}>Ringkasan group · {leaves.length} baris pekerjaan</p>
+
+              <div className={styles["rab-view-cards"]}>
+                <div className={styles["rab-view-card"]}>
+                  <span>Total RAP</span>
+                  <b>{fmtRp(totalRapGroup)}</b>
+                </div>
+              </div>
+
+              <div className={styles["rab-view-table-wrap"]}>
+                <table className={styles["rab-view-table"]}>
+                  <thead>
+                    <tr>
+                      <th className={styles["rab-view-center"]}>No</th>
+                      <th className={styles["rab-view-left"]}>Uraian Pekerjaan</th>
+                      <th className={styles["rab-view-center"]}>Satuan</th>
+                      <th>Volume</th>
+                      <th>Harga RAP</th>
+                      <th>Total RAP</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((row, index) => {
+                      if (row.sectionTitle) {
+                        return (
+                          <tr key={`sec-${index}`} className={styles["rab-view-section-row"]}>
+                            <td colSpan={6}>{row.sectionTitle}</td>
+                          </tr>
+                        );
+                      }
+                      const it = row.item;
+                      if (row.hasChildren || it.isHeaderOnly) {
+                        return (
+                          <tr key={it.id} className={styles["rab-view-parent-row"]}>
+                            <td className={[styles["rab-view-center"], styles["rab-mono"]].join(" ")}>{row.number}</td>
+                            <td className={styles["rab-view-left"]}>{it.name}</td>
+                            <td colSpan={4}></td>
+                          </tr>
+                        );
+                      }
+                      const isChild = row.number.includes(".");
+                      return (
+                        <tr key={it.id}>
+                          <td className={[styles["rab-view-center"], styles["rab-mono"]].join(" ")}>{row.number}</td>
+                          <td className={[styles["rab-view-left"], isChild ? styles["rab-view-child-name"] : ""].filter(Boolean).join(" ")}>{it.name}</td>
+                          <td className={styles["rab-view-center"]}>{it.paymentUnit || "-"}</td>
+                          <td className={styles["rab-mono"]}>{Number(it.volume || 0).toLocaleString("id-ID", { maximumFractionDigits: 4 })}</td>
+                          <td className={styles["rab-mono"]}>{fmtRp(it.rapUnitPrice)}</td>
+                          <td className={styles["rab-mono"]}>{fmtRp(it.rapTotalPrice)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className={styles["rab-modal-actions"]}>
+                <button className={styles["rab-btn"]} onClick={() => setViewGroup(null)} type="button">Tutup</button>
               </div>
             </div>
           </div>
@@ -2819,6 +3021,8 @@ function RabGroupNode({
   onDeleteGroup,
   onEditItem,
   onDeleteItem,
+  onViewGroup,
+  onViewItem,
   onUpdateOverhead,
   onUpdateOhComponent,
   onSaveOhDraft,
@@ -2856,6 +3060,11 @@ function RabGroupNode({
           </span>
         )}
         <span className={styles["rab-group-subtotal"]}>{fmtRp(subtotal)}</span>
+        {onViewGroup && (
+          <button className={[styles["rab-btn"], styles["rab-btn-small"]].join(" ")} onClick={() => onViewGroup(group)} type="button" title="Lihat data group">
+            <Eye size={14} />
+          </button>
+        )}
         {onDeleteGroup && (
           <button className={[styles["rab-btn"], styles["rab-btn-small"], styles["rab-btn-danger"]].join(" ")} onClick={() => onDeleteGroup(group.id)} type="button" title="Hapus group">
             <Trash2 size={14} />
@@ -2868,6 +3077,7 @@ function RabGroupNode({
           parentNum={group.reference || "1"}
           onEdit={onEditItem}
           onDelete={onDeleteItem}
+          onViewItem={onViewItem}
           onUpdateOverhead={onUpdateOverhead}
           onUpdateOhComponent={onUpdateOhComponent}
           onSaveOhDraft={onSaveOhDraft}
@@ -2897,6 +3107,8 @@ function RabGroupNode({
           onDeleteGroup={onDeleteGroup}
           onEditItem={onEditItem}
           onDeleteItem={onDeleteItem}
+          onViewGroup={onViewGroup}
+          onViewItem={onViewItem}
           onUpdateOverhead={onUpdateOverhead}
           onUpdateOhComponent={onUpdateOhComponent}
           onSaveOhDraft={onSaveOhDraft}
@@ -2919,7 +3131,7 @@ function RabGroupNode({
   );
 }
 
-function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, onUpdateOhComponent, onSaveOhDraft, ohDrafts, setOhDrafts, onSaveSpec, specDrafts, setSpecDrafts, ohDefinitions, onShowOhDetail, canEditRap, canEditOverhead, budgetMode, isSuperAdmin, selectedItemIds, onToggleSelect, visibleAllItems, onToggleAll }) {
+function RabItemsTable({ items, parentNum, onEdit, onDelete, onViewItem, onUpdateOverhead, onUpdateOhComponent, onSaveOhDraft, ohDrafts, setOhDrafts, onSaveSpec, specDrafts, setSpecDrafts, ohDefinitions, onShowOhDetail, canEditRap, canEditOverhead, budgetMode, isSuperAdmin, selectedItemIds, onToggleSelect, visibleAllItems, onToggleAll }) {
   const parents = (items || []).filter((it) => !it.parentId);
   const childrenByParent = useMemo(() => {
     const map = new Map();
@@ -3170,6 +3382,16 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onUpdateOverhead, o
           </td>
         )}
         <td className={styles["rab-row-actions"]}>
+          {onViewItem && !hasChildren && (
+            <button
+              className={[styles["rab-btn"], styles["rab-btn-small"]].join(" ")}
+              onClick={() => onViewItem(item, itemNumber)}
+              type="button"
+              title="Lihat detail baris"
+            >
+              <Eye size={14} />
+            </button>
+          )}
           {onEdit && !hasChildren && (
             <button
               className={[styles["rab-btn"], styles["rab-btn-small"]].join(" ")}

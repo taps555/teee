@@ -508,6 +508,19 @@
   scrollbar-gutter: stable;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
+  /* Semua kartu group dipaksa selebar kartu terlebar supaya saat tabel
+     di-scroll ke kanan tidak ada celah kosong di kanan kartu yang lebih
+     pendek. */
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
+  align-content: start;
+  justify-items: stretch;
+}
+
+/* Kartu group sebagai item grid: lebar ikut track (kartu terlebar), bukan
+   max-content masing-masing, supaya tidak ada celah di kanan saat scroll. */
+.rab-tree-plate > .rab-group-block {
+  width: auto;
 }
 
 .rab-tree-plate::-webkit-scrollbar {
@@ -1946,4 +1959,109 @@
 
 @media (max-width: 720px) {
   .sync-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+
+/* =========================================================
+   MODAL LIHAT (READ-ONLY) — ikon mata saat RAB terkunci
+========================================================= */
+.rab-view-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.rab-view-kv {
+  border: 1px solid var(--rab-border-soft);
+  border-radius: 9px;
+  padding: 8px 11px;
+  background: var(--rab-surface-alt);
+}
+.rab-view-kv span {
+  display: block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--rab-muted);
+  margin-bottom: 3px;
+}
+.rab-view-kv b {
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-word;
+}
+.rab-view-sec {
+  margin: 14px 0 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--rab-muted);
+}
+.rab-view-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.rab-view-card {
+  border: 1px solid var(--rab-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--rab-surface-alt);
+}
+.rab-view-card span {
+  display: block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--rab-muted);
+  margin-bottom: 4px;
+}
+.rab-view-card b {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 15px;
+  color: var(--rab-gold-bright);
+}
+.rab-view-card-hero { border-color: rgba(201, 162, 75, 0.55); }
+.rab-view-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--rab-border-soft);
+  border-radius: 9px;
+}
+.rab-view-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.rab-view-table th {
+  text-align: right;
+  padding: 8px 10px;
+  color: var(--rab-muted);
+  font-weight: 600;
+  font-size: 11px;
+  border-bottom: 1px solid var(--rab-border-soft);
+  white-space: nowrap;
+}
+.rab-view-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--rab-border-soft);
+  text-align: right;
+  white-space: nowrap;
+}
+.rab-view-table tr:last-child td { border-bottom: none; }
+.rab-view-table .rab-view-left { text-align: left; white-space: normal; }
+.rab-view-table .rab-view-center { text-align: center; }
+.rab-view-table .rab-view-child-name { padding-left: 24px; }
+.rab-view-table .rab-view-parent-row td {
+  font-weight: 700;
+  background: rgba(201, 162, 75, 0.05);
+}
+.rab-view-table .rab-view-section-row td {
+  font-weight: 700;
+  color: var(--rab-gold-bright);
+  text-align: left;
+  background: rgba(201, 162, 75, 0.04);
+}
+@media (max-width: 760px) {
+  .rab-view-grid, .rab-view-cards { grid-template-columns: 1fr; }
 }
