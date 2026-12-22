@@ -1,8 +1,15 @@
+-- Migration: Pengajuan Tagihan (Pelaksana)
+-- Idempotent: aman dijalankan walau ensureSchemaColumns() di backend sudah
+-- lebih dulu membuat enum/tabel/kolom saat container boot.
+
 -- CreateEnum
-CREATE TYPE "SumberTagihan" AS ENUM ('MANUAL', 'PENGAJUAN_TAGIHAN');
+DO $$ BEGIN
+  CREATE TYPE "SumberTagihan" AS ENUM ('MANUAL', 'PENGAJUAN_TAGIHAN');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- CreateTable
-CREATE TABLE "label_tagihan" (
+CREATE TABLE IF NOT EXISTS "label_tagihan" (
     "id" TEXT NOT NULL,
     "nama" TEXT NOT NULL,
     "isDefault" BOOLEAN NOT NULL DEFAULT false,
@@ -14,31 +21,41 @@ CREATE TABLE "label_tagihan" (
 );
 
 -- CreateIndex
-CREATE UNIQUE INDEX "label_tagihan_nama_key" ON "label_tagihan"("nama");
+CREATE UNIQUE INDEX IF NOT EXISTS "label_tagihan_nama_key" ON "label_tagihan"("nama");
 
 -- AlterTable (additive: data lama otomatis sumber = MANUAL)
 ALTER TABLE "InvoiceOperasional"
-ADD COLUMN "sumber" "SumberTagihan" NOT NULL DEFAULT 'MANUAL',
-ADD COLUMN "namaPengajuan" TEXT,
-ADD COLUMN "labelTagihanId" TEXT,
-ADD COLUMN "labelNama" TEXT,
-ADD COLUMN "pengajuId" TEXT,
-ADD COLUMN "buktiInvoiceUrl" TEXT,
-ADD COLUMN "buktiGambar" JSONB,
-ADD COLUMN "rejectReason" TEXT,
-ADD COLUMN "rejectedById" TEXT,
-ADD COLUMN "rejectedAt" TIMESTAMP(3),
-ADD COLUMN "submittedAt" TIMESTAMP(3),
-ADD COLUMN "financeClearedAt" TIMESTAMP(3);
+ADD COLUMN IF NOT EXISTS "sumber" "SumberTagihan" NOT NULL DEFAULT 'MANUAL',
+ADD COLUMN IF NOT EXISTS "namaPengajuan" TEXT,
+ADD COLUMN IF NOT EXISTS "labelTagihanId" TEXT,
+ADD COLUMN IF NOT EXISTS "labelNama" TEXT,
+ADD COLUMN IF NOT EXISTS "pengajuId" TEXT,
+ADD COLUMN IF NOT EXISTS "buktiInvoiceUrl" TEXT,
+ADD COLUMN IF NOT EXISTS "buktiGambar" JSONB,
+ADD COLUMN IF NOT EXISTS "rejectReason" TEXT,
+ADD COLUMN IF NOT EXISTS "rejectedById" TEXT,
+ADD COLUMN IF NOT EXISTS "rejectedAt" TIMESTAMP(3),
+ADD COLUMN IF NOT EXISTS "submittedAt" TIMESTAMP(3),
+ADD COLUMN IF NOT EXISTS "financeClearedAt" TIMESTAMP(3);
 
 -- AddForeignKey
-ALTER TABLE "InvoiceOperasional" ADD CONSTRAINT "InvoiceOperasional_labelTagihanId_fkey" FOREIGN KEY ("labelTagihanId") REFERENCES "label_tagihan"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "InvoiceOperasional" ADD CONSTRAINT "InvoiceOperasional_labelTagihanId_fkey"
+    FOREIGN KEY ("labelTagihanId") REFERENCES "label_tagihan"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
--- AddForeignKey
-ALTER TABLE "InvoiceOperasional" ADD CONSTRAINT "InvoiceOperasional_pengajuId_fkey" FOREIGN KEY ("pengajuId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "InvoiceOperasional" ADD CONSTRAINT "InvoiceOperasional_pengajuId_fkey"
+    FOREIGN KEY ("pengajuId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
--- AddForeignKey
-ALTER TABLE "InvoiceOperasional" ADD CONSTRAINT "InvoiceOperasional_rejectedById_fkey" FOREIGN KEY ("rejectedById") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "InvoiceOperasional" ADD CONSTRAINT "InvoiceOperasional_rejectedById_fkey"
+    FOREIGN KEY ("rejectedById") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- Seed 10 label default Pengajuan Tagihan (idempotent)
 INSERT INTO "label_tagihan" ("id", "nama", "isDefault", "urutan", "createdAt", "updatedAt") VALUES
