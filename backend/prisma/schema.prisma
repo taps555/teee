@@ -974,6 +974,7 @@ model SpkContract {
   startDate             DateTime?
   endDate               DateTime?
   bankData              Json
+  documentText          Json?
   notes                 String?                 @db.Text
   retentionPercent      Decimal                 @default(0) @db.Decimal(5, 2)
   retentionAmount       Decimal                 @default(0) @db.Decimal(18, 2)

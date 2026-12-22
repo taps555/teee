@@ -19,7 +19,7 @@ const {
   normalizeSpkNumberInput,
 } = require('../../services/spkService');
 const { renderSpkClientPdf, safeSpkPdfFilename } = require('../../services/spkClientPdfService');
-const { renderSpkSubconPdf, safeSpkSubconPdfFilename } = require('../../services/spkSubconPdfService');
+const { renderSpkSubconPdf, safeSpkSubconPdfFilename, listSubconTextBlocks, normalizeSubconTextInput, SUBCON_TEXT_PLACEHOLDERS } = require('../../services/spkSubconPdfService');
 const { unlinkSubconPhotoFiles } = require('../../services/joinOpnameSubconService');
 const { terbilangRupiah } = require('../../lib/terbilang');
 
@@ -641,6 +641,44 @@ router.get('/spk-contracts/:id/pdf/:mode(view|download)', async (req, res) => {
   } catch (error) {
     console.error('Render SPK PDF error:', error);
     return res.status(500).json({ error: 'Gagal membuat PDF SPK.' });
+  }
+});
+
+// Teks SPK Subcon yang bisa diedit user sebelum terbit. Setelah TERBIT teks
+// dibekukan: GET masih bisa dibaca, PUT ditolak.
+router.get('/spk-contracts/:id/document-text', async (req, res) => {
+  try {
+    const contract = await prisma.spkContract.findUnique({ where: { id: req.params.id } });
+    if (!contract) return res.status(404).json({ error: 'SPK tidak ditemukan.' });
+    if (contract.type !== 'SUBCON') return res.status(400).json({ error: 'Teks hanya tersedia untuk SPK SUBCON.' });
+    res.json({
+      editable: contract.status === 'DRAFT',
+      blocks: listSubconTextBlocks(contract),
+      placeholders: SUBCON_TEXT_PLACEHOLDERS,
+    });
+  } catch (error) {
+    console.error('Get SPK text error:', error);
+    res.status(500).json({ error: 'Gagal memuat teks SPK.' });
+  }
+});
+
+router.put('/spk-contracts/:id/document-text', async (req, res) => {
+  try {
+    const existing = await prisma.spkContract.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: 'SPK tidak ditemukan.' });
+    if (existing.type !== 'SUBCON') return res.status(400).json({ error: 'Teks hanya tersedia untuk SPK SUBCON.' });
+    if (existing.status !== 'DRAFT') return res.status(400).json({ error: 'Teks SPK hanya bisa diubah saat status DRAFT.' });
+    let documentText;
+    try {
+      documentText = normalizeSubconTextInput(req.body?.text);
+    } catch (validationError) {
+      return res.status(400).json({ error: validationError.message });
+    }
+    const updated = await prisma.spkContract.update({ where: { id: existing.id }, data: { documentText } });
+    res.json({ editable: true, blocks: listSubconTextBlocks(updated) });
+  } catch (error) {
+    console.error('Update SPK text error:', error);
+    res.status(500).json({ error: 'Gagal menyimpan teks SPK.' });
   }
 });
 

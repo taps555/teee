@@ -72,4 +72,13 @@ export const spkService = {
 
   getPdfDownload: (contractId) =>
     authenticatedPdfRequest(`${API_ORIGIN}/api/spk-contracts/${contractId}/pdf/download`),
+
+  getDocumentText: (contractId) =>
+    fetchAPI(`/spk-contracts/${contractId}/document-text`),
+
+  saveDocumentText: (contractId, text) =>
+    fetchAPI(`/spk-contracts/${contractId}/document-text`, {
+      method: 'PUT',
+      body: JSON.stringify({ text }),
+    }),
 };

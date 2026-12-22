@@ -6,13 +6,8 @@ const PDFDocument = require("pdfkit");
 const { normalizeStoredSpkParties } = require("./spkService");
 const { terbilangRupiah } = require("../lib/terbilang");
 
-/* ------------------------------------------------------------------ */
-/* Konstanta style (sama dengan spkClientPdfService)                   */
-/* ------------------------------------------------------------------ */
-
 const LOGO_PATH = path.join(__dirname, "../assets/spk-client-logo.png");
 
-// Body = Times New Roman. Judul, heading pasal, kop, tanda tangan = sans bold.
 const SERIF = {
   normal: "Times-Roman",
   bold: "Times-Bold",
@@ -32,8 +27,6 @@ const COMPANY = {
   email: "djp.incon@gmail.com",
 };
 
-// SPK Subcon: peran dibalik dari SPK Client.
-// PIHAK PERTAMA = PT Dives (pemberi tugas), PIHAK KEDUA = subcon (penerima tugas).
 const ROLE = {
   client: {
     label: "PIHAK PERTAMA",
@@ -47,7 +40,6 @@ const ROLE = {
   },
 };
 
-// Lampiran Pasal 1, persis seperti contoh dokumen Subcon.
 const SCOPE_DOCUMENTS = [
   "Surat Perjanjian Kontrak Kerja",
   "Dokumen Teknis (Gambar Kerja 2D dan 3D)",
@@ -57,16 +49,175 @@ const SCOPE_DOCUMENTS = [
   "Time Schedule.",
 ];
 
-// Jam kerja Pasal 2: ketentuan operasional lokasi proyek (tetap, sesuai contoh).
 const WORK_HOURS = [
   ["Hari Kerja", "Senin - Minggu (Lembur sertakan harinya). Apabila waktu yang diberikan sedikit."],
   ["Jam Istirahat", "12.00 - 13.00 (Durasi 1 jam)"],
   ["Jam Lembur", "18.00 - 00.00 & 00.01 - 07.00 (Waktu Indonesia Setempat)"],
 ];
 
-/* ------------------------------------------------------------------ */
-/* Util data                                                           */
-/* ------------------------------------------------------------------ */
+// Blok teks yang bisa diedit per SPK (hanya saat status DRAFT). Placeholder
+// {nama} diisi otomatis dari data form saat PDF dibuat, jadi teks tetap sinkron.
+const SUBCON_TEXT_BLOCKS = [
+  { key: "title", label: "Judul dokumen", default: "SURAT PERJANJIAN KONTRAK KERJA" },
+  { key: "intro", label: "Pembuka", default: "Pada hari ini {tanggal_surat}, bertempat di {perusahaan} yang beralamat di {alamat_perusahaan} telah diadakan penandatanganan Surat Perjanjian Kerja, antara :" },
+  { key: "closing_both", label: "Penutup identitas", default: "Dengan ini kedua belah pihak menyatakan untuk saling mengikatkan diri mengadakan perjanjian kerja." },
+  { key: "closing_rules", label: "Pengantar pasal", default: "Pelaksanaan pekerjaan untuk selanjutnya diatur dengan syarat dan ketentuan sebagai berikut :" },
+  { key: "p1_intro", label: "Pasal 1 - Lingkup pekerjaan", default: "**PIHAK PERTAMA** memberikan tugas kepada **PIHAK KEDUA** untuk melaksanakan {nama_proyek} yang berlokasi di {lokasi_proyek} dengan sebaik-baiknya sesuai dokumen kontrak berikut yang menjadi satu kesatuan tidak terpisahkan :" },
+  { key: "p1_scope", label: "Pasal 1 - Daftar lampiran (satu baris satu item)", multiline: true, default: SCOPE_DOCUMENTS.join("\n") },
+  { key: "p1_note", label: "Pasal 1 - Catatan lampiran", default: "**PIHAK KEDUA** wajib memparaf dan menandatangani semua lampiran sebagai tanda setuju. Pekerjaan di luar lampiran dianggap change order dan wajib ada SPK tertulis dari DIREKTUR {perusahaan}." },
+  { key: "p2_intro", label: "Pasal 2 - Waktu pelaksanaan", default: "Waktu untuk pelaksanaan **{durasi_hari} hari kalender**, terhitung mulai **{tanggal_mulai}** sampai dengan **{tanggal_selesai}**. Ketentuan waktu operasional yang harus dipatuhi adalah sebagai berikut (Optional Sesuai Jam Kerja Lokasi Proyek) :" },
+  { key: "p2_hours", label: "Pasal 2 - Jam kerja (satu baris satu item)", multiline: true, default: WORK_HOURS.map(([label, value]) => `**${label}** : ${value}`).join("\n") },
+  { key: "p3_1", label: "Pasal 3 - RFI", default: "**PIHAK KEDUA** wajib mengajukan Request for Information / RFI secara tertulis via WA atau Email jika ada gambar/spek yang ambigu, konflik atau tidak jelas. Pekerjaan yang dikerjakan tanpa approval RFI dari **PIHAK PERTAMA** dianggap risiko **PIHAK KEDUA** dan wajib dibongkar + ganti bahan tanpa biaya tambahan ke {perusahaan}." },
+  { key: "p3_2", label: "Pasal 3 - Foto harian", default: "**PIHAK KEDUA** wajib menyertakan pagi jam 08.00 foto kehadiran dan progress kerja dan sore jam 17.00 foto hasil kerja dan keadaan lapangan via grub WA project sebagai bukti harian." },
+  { key: "p3_3", label: "Pasal 3 - Larangan putus kontrak", default: "**PIHAK KEDUA** tidak diperkenankan untuk memutus kontrak kerja secara sepihak jika tidak ingin mendapatkan sanksi. SANKSI YANG DIKENAKAN BERUPA SANKSI RINGAN, SEDANG, HINGGA SANKSI BERAT." },
+  { key: "p3_4", label: "Pasal 3 - Kebersihan area kerja", default: "Setiap pekerja WAJIB menjaga kebersihan area kerja masing-masing setiap hari selesai bekerja, puing-puing sampah dikumpulkan menjadi satu di setiap tempat yang ditunjuk dan harus dibuang keluar dari lokasi pekerjaan setiap tiga hari sekali agar tidak menciptakan lingkungan yang kotor. Apabila tidak menaati peraturan tersebut pekerja tidak diperbolehkan melanjutkan pekerjaan dan **PIHAK PERTAMA** berhak memutuskan kontrak tersebut secara sepihak. Pekerja diwajibkan untuk mematuhi protokol keselamatan dan keamanan yang berlaku di lingkungan perusahaan." },
+  { key: "p3_5", label: "Pasal 3 - Foto awal dan akhir", default: "Foto Awal Kerja dan Akhir Kerja." },
+  { key: "p4_body", label: "Pasal 4 - Biaya pelaksanaan", default: "Biaya pelaksanaan pekerjaan untuk proyek tersebut sebesar **{nilai_lengkap}**. Nilai kontrak disetujui oleh **KEDUA BELAH PIHAK** dan mengikat, dapat berubah apabila terdapat adendum yang sudah disetujui dan ADENDUM KONTRAK KERJA tersebut akan diproses." },
+  { key: "p5_intro", label: "Pasal 5 - Pengantar pembayaran", default: "Prosedur pembayaran **PIHAK PERTAMA** pada **PIHAK KEDUA** akan dilakukan secara bertahap sesuai dengan termin progress yang disepakati bersama sebagai berikut :" },
+  { key: "p5_termin2", label: "Pasal 5 - Termin I dan seterusnya (satu baris satu item)", multiline: true, default: [
+    "Termin progress dihitung berdasarkan hasil JOIN OPNAME di lapangan yang telah dicek dan disepakati bersama pada saat opname di lapangan, progress akan dinilai setiap 1 minggu pada hari Sabtu. Dihitung sampai dengan batas masa pelaksanaan kontrak kerja.",
+    "Pembayaran dilakukan setiap hari Sabtu.",
+    "Setiap item pekerjaan yang telah dikerjakan oleh **PIHAK KEDUA** wajib dinyatakan selesai dan ditandatangani oleh **PIHAK PERTAMA** melalui Berita Acara Join Opname harian atau mingguan sebelum dapat dihitung sebagai progress pekerjaan. Tanpa tanda tangan + stempel **PIHAK PERTAMA** maka item pekerjaan tersebut tidak dapat diakui progressnya dan tidak dapat ditagihkan.",
+  ].join("\n") },
+  { key: "p5_retensi", label: "Pasal 5 - Retensi", default: "Pembayaran retensi {retensi_persen}% ({retensi_nominal}) dari nilai kontrak ditahan oleh **PIHAK PERTAMA** sebagai jaminan pemeliharaan. Pembayaran retensi dapat diajukan 1 bulan dari tanggal serah terima proyek." },
+  { key: "p5_pembayaran", label: "Pasal 5 - Pembayaran", default: "Setiap pembayaran akan dilakukan setiap hari Sabtu dan sesuai progres yang masuk. Terhitung 7 hari setelah laporan joint opname masuk." },
+  { key: "p6_intro", label: "Pasal 6 - Pengantar force majeure", default: "Yang dimaksud dengan FORCE MAJEURE adalah berbagai keadaan yang mengganggu kelancaran pelaksanaan proyek seperti:" },
+  { key: "p6_items", label: "Pasal 6 - Daftar force majeure (satu baris satu item)", multiline: true, default: [
+    "Bencana alam (gempa bumi, tanah longsor, angin topan, banjir, kebakaran, wabah/keadaan darurat (covid, dll) yang bisa menyebabkan terganggunya jalannya proses konstruksi.",
+    "**PIHAK KEDUA** diharuskan memberitahu pada **PIHAK PERTAMA** tentang gangguan yang dimaksud beserta kendala dan akibat yang ditimbulkan paling lambat 2x24 jam terhitung sejak peristiwa tersebut terjadi, jika tidak maka akan dianggap tidak terjadi force majeure.",
+    "Dalam keadaan yang disebutkan dalam pasal 6 poin 1, maka **KEDUA BELAH PIHAK** bisa bermusyawarah untuk kesepakatan dalam memutuskan keberlanjutan proyek.",
+  ].join("\n") },
+  { key: "p7_a", label: "Pasal 7 - Jalur komunikasi resmi (satu baris satu item)", multiline: true, default: [
+    "Semua instruksi, revisi pekerjaan, perubahan lingkup dan koordinasi teknis hanya sah apabila disampaikan melalui Project Manager / Kontraktor Utama.",
+    "**PIHAK KEDUA** dilarang menerima instruksi langsung dari pemilik / pengguna / owner / klien tanpa sepengetahuan dan persetujuan tertulis dari **PIHAK PERTAMA**.",
+  ].join("\n") },
+  { key: "p7_b", label: "Pasal 7 - Larangan transaksi belakang (satu baris satu item)", multiline: true, default: [
+    "Mandor / tukang yang bersangkutan akan di BLACKLIST permanen dari seluruh proyek **PIHAK PERTAMA**.",
+    "**PIHAK PERTAMA** berhak tidak membayar sisa pekerjaan yang ada.",
+    "Sisa Retensi akan dipotong / ditahan oleh **PIHAK PERTAMA**.",
+  ].join("\n") },
+  { key: "p7_c", label: "Pasal 7 - Lingkup jasa kontraktor (satu baris satu item)", multiline: true, default: [
+    "Yang dibayarkan klien kepada Kontraktor bukan hanya jasa eksekusi fisik, tetapi meliputi : Manajemen Proyek, Quality Control, Jaminan Mutu, Kepastian Hukum, Perencanaan Waktu dan Tanggung Jawab Risiko.",
+    "Dengan adanya pasal ini, kedua belah pihak sepakat untuk mematuhi etika profesional demi kelancaran dan keamanan proyek.",
+  ].join("\n") },
+  { key: "p8_1", label: "Pasal 8 - Denda keterlambatan", default: "Apabila **PIHAK KEDUA** tidak sanggup memenuhi kesepakatan yang tercantum pada pasal 2 yaitu waktu pelaksanaan melebihi waktu yang disepakati bersama, maka **PIHAK PERTAMA** akan memberi sanksi berupa DENDA KETERLAMBATAN sebesar 1% (Satu Persen) dari nilai kontrak untuk setiap hari keterlambatan. Keterlambatan pelaksanaan proyek dapat ditolerir apabila terjadi force majeure sesuai pasal 6." },
+  { key: "p8_2a", label: "Pasal 8 - Mangkir (A)", default: "A. Apabila **PIHAK KEDUA** tidak melakukan kegiatan pekerjaan lebih dari 2 hari kerja berturut-turut tanpa pemberitahuan tertulis dan persetujuan dari **PIHAK PERTAMA**, maka dianggap mangkir." },
+  { key: "p8_2b", label: "Pasal 8 - Mangkir (B)", default: "B. Apabila **PIHAK KEDUA** meninggalkan lokasi pekerjaan sebelum mencapai 100% dan BAST ditandatangani, maka dianggap wanprestasi." },
+  { key: "p8_2c", label: "Pasal 8 - Mangkir (C)", default: "C. Atas kejadian pada ayat I dan II, **PIHAK PERTAMA** berhak :" },
+  { key: "p8_2_items", label: "Pasal 8 - Hak PIHAK PERTAMA (satu baris satu item)", multiline: true, default: [
+    "Memutuskan SPK ini secara sepihak tanpa perlu surat peringatan terlebih dahulu.",
+    "Menunjuk **PIHAK KETIGA** / Subcon Pengganti untuk menyelesaikan sisa pekerjaan.",
+    "Menyita material, peralatan dan perlengkapan **PIHAK KEDUA** yang ada di lokasi sebagai jaminan penyelesaian.",
+  ].join("\n") },
+  { key: "p8_3a", label: "Pasal 8 - Konsekuensi keuangan (A)", default: "A. Akibat pemutusan pada ayat 2, **PIHAK KEDUA** dengan ini melepaskan seluruh haknya untuk menuntut pembayaran termin, sisa pekerjaan, retensi, maupun klaim lainnya." },
+  { key: "p8_3b", label: "Pasal 8 - Konsekuensi keuangan (B)", default: "B. **PIHAK PERTAMA** hanya akan melakukan perhitungan akhir terhadap pekerjaan yang sudah terbukti selesai 100% dan disetujui." },
+  { key: "p8_3c", label: "Pasal 8 - Konsekuensi keuangan (C)", default: "C. Dari hasil perhitungan **PIHAK PERTAMA** menunjukkan **PIHAK KEDUA** masih memiliki kekurangan / kerugian, maka **PIHAK KEDUA** wajib membayar kekurangan tersebut dalam waktu 3 hari kalender." },
+  { key: "p8_4", label: "Pasal 8 - Sanksi tambahan dan blacklist (satu baris satu item)", multiline: true, default: [
+    "**PIHAK KEDUA** yang melakukan pelanggaran pada ayat 2 dan 3 dikenakan sanksi BLACKLIST permanen dan tidak akan diikutsertakan dalam tender / proyek **PIHAK PERTAMA**.",
+    "Nama **PIHAK KEDUA** dan penanggung jawabnya dapat disebarluaskan ke asosiasi / rekanan **PIHAK PERTAMA** sebagai subcon tidak bonafid.",
+  ].join("\n") },
+  { key: "p9_penutup", label: "Pasal 9 - Penutup", default: "Surat Perjanjian ini mulai berlaku terhitung sejak ditandatangani oleh kedua belah pihak di Surabaya pada hari, tanggal, bulan, dan tahun seperti tersebut di atas, yang dibuat rangkap 2 (Dua) dan Penawaran terlampir yang berkekuatan hukum yang sama, dimana lembar pertama (asli) dan lembar kedua dibubuhi materai secukupnya." },
+  { key: "spk_title", label: "Halaman SPK - Judul", default: "SURAT PERINTAH KERJA (SPK)" },
+  { key: "spk_intro", label: "Halaman SPK - Pengantar", default: "Yang bertanda tangan di bawah ini :" },
+  { key: "spk_assign_client", label: "Halaman SPK - Penunjukan oleh PIHAK PERTAMA", default: "Bertindak untuk dan atas nama **{perusahaan}** selanjutnya disebut **PIHAK PERTAMA** (PEMBERI TUGAS) dengan ini telah menunjuk/memberikan pekerjaan kepada :" },
+  { key: "spk_assign_vendor", label: "Halaman SPK - Pernyataan PIHAK KEDUA", default: "Bertindak sebagai **PENYEDIA JASA** selanjutnya disebut **PIHAK KEDUA** (PENYEDIA JASA / PENERIMA TUGAS)." },
+  { key: "spk_lead", label: "Halaman SPK - Pengantar ketentuan", default: "Untuk melaksanakan pekerjaan dengan memperhatikan beberapa ketentuan sebagai berikut :" },
+  { key: "spk_closing", label: "Halaman SPK - Penutup", default: "Demikian Surat Perintah Kerja ini dibuat dengan sebenar-benarnya untuk dapat dipergunakan sebagaimana mestinya." },
+];
+
+const SUBCON_TEXT_PLACEHOLDERS = [
+  ["{tanggal_surat}", "hari dan tanggal surat"],
+  ["{perusahaan}", "nama perusahaan"],
+  ["{alamat_perusahaan}", "alamat perusahaan"],
+  ["{nama_proyek}", "nama proyek"],
+  ["{lokasi_proyek}", "lokasi proyek"],
+  ["{durasi_hari}", "jumlah hari kerja"],
+  ["{tanggal_mulai}", "tanggal mulai"],
+  ["{tanggal_selesai}", "tanggal selesai"],
+  ["{nilai_kontrak}", "nilai kontrak (Rp)"],
+  ["{nilai_terbilang}", "nilai kontrak tertulis"],
+  ["{nilai_lengkap}", "nilai kontrak + tertulis"],
+  ["{retensi_persen}", "persen retensi"],
+  ["{retensi_nominal}", "nominal retensi"],
+];
+
+function subconTextOverrides(contract) {
+  const raw = contract && contract.documentText;
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+}
+
+function fillText(text, vars) {
+  return String(text ?? "").replace(/\{([a-z_]+)\}/g, (match, key) =>
+    Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : match,
+  );
+}
+
+function splitTextLines(text) {
+  return String(text ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+// Teks efektif (override SPK atau default) dengan placeholder sudah diisi.
+function resolveSubconTexts(contract, vars) {
+  const overrides = subconTextOverrides(contract);
+  const out = {};
+  for (const block of SUBCON_TEXT_BLOCKS) {
+    const custom = typeof overrides[block.key] === "string" ? overrides[block.key] : "";
+    const raw = custom.trim() ? custom : block.default;
+    out[block.key] = fillText(raw, vars);
+  }
+  return out;
+}
+
+// Daftar blok untuk editor di aplikasi (teks apa adanya, placeholder belum diisi).
+function listSubconTextBlocks(contract) {
+  const overrides = subconTextOverrides(contract);
+  return SUBCON_TEXT_BLOCKS.map((block) => {
+    const custom = typeof overrides[block.key] === "string" ? overrides[block.key] : "";
+    return {
+      key: block.key,
+      label: block.label,
+      multiline: Boolean(block.multiline),
+      defaultText: block.default,
+      text: custom.trim() ? custom : block.default,
+    };
+  });
+}
+
+// Aturan pengeditan teks supaya tidak asal ubah:
+// 1. maksimal 4000 karakter per blok;
+// 2. placeholder (mis. {nilai_lengkap}) yang ada di template wajib dipertahankan;
+// 3. penanda tebal ** dan miring __ harus berpasangan;
+// 4. teks kosong = kembali ke template (dianggap reset, bukan disimpan kosong).
+function normalizeSubconTextInput(input) {
+  const blocks = new Map(SUBCON_TEXT_BLOCKS.map((block) => [block.key, block]));
+  const result = {};
+  if (!input || typeof input !== "object" || Array.isArray(input)) return result;
+  for (const [key, value] of Object.entries(input)) {
+    const block = blocks.get(key);
+    if (!block || typeof value !== "string") continue;
+    const text = value.replace(/\r\n/g, "\n");
+    if (text.length > 4000) {
+      throw new Error(`Teks "${block.label}" terlalu panjang (maksimal 4000 karakter).`);
+    }
+    if (!text.trim()) continue;
+    const required = [...new Set(block.default.match(/\{[a-z_]+\}/g) || [])];
+    const missing = required.filter((code) => !text.includes(code));
+    if (missing.length) {
+      throw new Error(`Teks "${block.label}" wajib memuat placeholder: ${missing.join(", ")}.`);
+    }
+    if ((text.match(/\*\*/g) || []).length % 2 !== 0) {
+      throw new Error(`Penanda tebal ** pada "${block.label}" tidak berpasangan.`);
+    }
+    if ((text.match(/__/g) || []).length % 2 !== 0) {
+      throw new Error(`Penanda miring __ pada "${block.label}" tidak berpasangan.`);
+    }
+    result[key] = text;
+  }
+  return result;
+}
 
 function asNumber(value) {
   const number = Number(value);
@@ -170,7 +321,6 @@ function getDocumentParties(contract, source) {
   return normalizeStoredSpkParties("SUBCON", contract.partyData, source);
 }
 
-// "BCA 4700157488 ( Lazuardi Iman )"
 function getBankLine(bankData) {
   const data = bankData || {};
   const bank = data.bankName || data.namaBank || data.bank;
@@ -182,10 +332,6 @@ function getBankLine(bankData) {
   const main = [bank, accountNumber].filter(Boolean).join(" ");
   return `${main}${accountName ? ` ( ${accountName} )` : ""}`.trim();
 }
-
-/* ------------------------------------------------------------------ */
-/* Util layout                                                         */
-/* ------------------------------------------------------------------ */
 
 function serifFont({ bold = false, italic = false } = {}) {
   if (bold && italic) return SERIF.boldItalic;
@@ -209,12 +355,13 @@ function tokenize(text, { bold, italic }) {
   const words = [];
   let pendingSpace = false;
   String(text)
-    .split(/(\*\*[^*]+\*\*)/)
+    .split(/(\*\*[^*]+\*\*|__[^_]+__)/)
     .filter(Boolean)
     .forEach((part) => {
-      const isBold = part.startsWith('**') && part.endsWith('**');
-      const content = isBold ? part.slice(2, -2) : part;
-      const font = serifFont({ bold: bold || isBold, italic });
+      const isBold = part.startsWith("**") && part.endsWith("**");
+      const isItalic = !isBold && part.startsWith("__") && part.endsWith("__");
+      const content = isBold || isItalic ? part.slice(2, -2) : part;
+      const font = serifFont({ bold: bold || isBold, italic: italic || isItalic });
       for (const chunk of content.match(/[ \t\r\n]+|[^ \t\r\n]+/g) || []) {
         if (/^[ \t\r\n]+$/.test(chunk)) {
           pendingSpace = true;
@@ -350,37 +497,81 @@ function clauseHeading(doc, number, title) {
   doc.y += 5;
 }
 
-/* ------------------------------------------------------------------ */
-/* Komponen halaman                                                    */
-/* ------------------------------------------------------------------ */
-
 function drawHeader(doc) {
   const { left, width } = contentBox(doc);
-  const textX = left + 170;
-  const textWidth = width - 170;
   doc.save();
-  if (fs.existsSync(LOGO_PATH)) {
-    doc.image(LOGO_PATH, left, 22, { fit: [150, 54] });
-  }
   doc.fillColor(INK);
-  const line = (text, y, font) =>
-    doc.font(font).fontSize(10).text(text, textX, y, {
-      width: textWidth,
-      align: "right",
-      lineBreak: false,
+  let y = 16;
+
+  if (fs.existsSync(LOGO_PATH)) {
+    const img = doc.openImage(LOGO_PATH);
+    const logoHeight = 46;
+    const logoWidth = (img.width / img.height) * logoHeight;
+    doc.image(LOGO_PATH, left + (width - logoWidth) / 2, y, {
+      width: logoWidth,
+      height: logoHeight,
     });
-  line(COMPANY.name, 24, SANS.bold);
-  line(COMPANY.address, 37, SANS.normal);
-  line(COMPANY.phone, 50, SANS.normal);
-  line(COMPANY.email, 63, SANS.normal);
+    y += logoHeight + 8;
+  }
+
+  const centered = (text, font, size, gap) => {
+    doc
+      .font(font)
+      .fontSize(size)
+      .fillColor(INK)
+      .text(text, left, y, { width, align: "center", lineBreak: false });
+    y += gap;
+  };
+
+  centered(COMPANY.name, SERIF.bold, 16, 20);
+  const addressLine = `${COMPANY.address.replace(/,?\s*Surabaya\s*$/i, "")}, Telp.${COMPANY.phone.replace(/\D/g, "")}`;
+  centered(addressLine, SERIF.normal, 11, 14);
+  centered("Surabaya", SERIF.normal, 11, 12);
+
   doc
     .strokeColor(INK)
     .lineWidth(2)
-    .moveTo(left, 84)
-    .lineTo(left + width, 84)
+    .moveTo(left, y)
+    .lineTo(left + width, y)
     .stroke();
   doc.restore();
   doc.x = left;
+  doc.y = doc.page.margins.top;
+}
+
+/**
+ * Kotak paraf dua pihak di pojok kanan bawah: SATU kotak luar berbanding
+ * 3:1 dengan satu garis pemisah vertikal di tengah (dua kolom sama lebar),
+ * tanpa label — mengikuti contoh dari pemilik sistem (sama seperti SPK Client).
+ * Dipakai di semua halaman kecuali halaman terakhir (tanda tangan penuh).
+ */
+const PARAF_WIDTH = 96;
+const PARAF_HEIGHT = 32;
+
+function parafBoxGeometry(pageWidth, pageHeight, margins) {
+  const width = PARAF_WIDTH;
+  const height = PARAF_HEIGHT;
+  const x = pageWidth - margins.right - width;
+  const y = pageHeight - 34 - height;
+  return { x, y, width, height, dividerX: x + width / 2 };
+}
+
+function drawParafBoxes(doc) {
+  const { x, y, width, height, dividerX } = parafBoxGeometry(
+    doc.page.width,
+    doc.page.height,
+    doc.page.margins,
+  );
+
+  doc.save();
+  doc.lineWidth(0.8).strokeColor(INK);
+  doc.rect(x, y, width, height).stroke();
+  doc
+    .moveTo(dividerX, y)
+    .lineTo(dividerX, y + height)
+    .stroke();
+  doc.restore();
+  doc.x = doc.page.margins.left;
   doc.y = doc.page.margins.top;
 }
 
@@ -396,7 +587,6 @@ function drawDraftWatermark(doc) {
   doc.restore();
 }
 
-// Baris "Label : isi" dengan kolom label sejajar.
 function fieldRow(doc, label, value, options = {}) {
   const { labelWidth = 110, gap = 2 } = options;
   ensureSpace(doc, 20);
@@ -412,7 +602,6 @@ function fieldRow(doc, label, value, options = {}) {
   doc.y += gap;
 }
 
-// Blok identitas pihak: Nama / No. KTP / Alamat, lalu baris peran.
 function identity(doc, party, role) {
   const entries = [
     ["Nama", party.name || "-"],
@@ -428,59 +617,51 @@ function identity(doc, party, role) {
   });
 }
 
-// Baris termin: "o  DP        : 50% : Rp. 18.250.000"
-function termRow(doc, label, value) {
-  ensureSpace(doc, 24);
+// Baris termin rata kiri dengan kolom ":" sejajar (label di-pad selebar
+// label terpanjang). Format:
+// - DP 20%          : Rp. 5.891.800
+// - Termin 1 70%    : Rp. 20.621.300, -teks "teks2 miring"
+function drawTermLine(doc, labelText, valueText, labelColWidth) {
+  ensureSpace(doc, 26);
   const { left, width } = contentBox(doc);
-  const markerX = left + LIST_INDENT + 12;
-  const labelX = markerX + 16;
-  const labelWidth = 90;
   const y = doc.y;
-  doc
-    .font(SERIF.normal)
-    .fontSize(BODY_SIZE)
-    .fillColor(INK)
-    .text("o", markerX, y, { width: 14, lineBreak: false });
-  doc
-    .font(SERIF.boldItalic)
-    .text(String(label), labelX, y, { width: labelWidth, lineBreak: false });
-  doc.text(`: ${value}`, labelX + labelWidth, y, {
-    width: width - (labelX - left) - labelWidth,
-    lineGap: 2,
+  const colonX = left + labelColWidth;
+  writeRich(doc, labelText, left, y, { align: "left", width: labelColWidth });
+  writeRich(doc, `: ${valueText}`, colonX, y, {
+    align: "left",
+    width: width - (colonX - left),
   });
   doc.x = left;
   doc.y += 3;
 }
 
-// Termin dari form + DP + retensi, mengikuti gaya contoh dokumen Subcon.
 function drawTerms(doc, terms, retentionPercent, retentionAmount, dpPercent = 0, dpAmount = 0) {
+  const rows = [];
+  const addRow = (label, percent, amount, due, milestone) => {
+    const labelText = `- ${clean(label)} ${asNumber(percent)}%`;
+    const valueText = `${rp(amount)}${due ? `, -${clean(due)}` : ""}${milestone ? ` __"${clean(milestone)}__` : ""}`;
+    rows.push({ labelText, valueText });
+  };
   if (asNumber(dpAmount) > 0 || asNumber(dpPercent) > 0) {
-    termRow(
-      doc,
-      "DP",
-      `${asNumber(dpPercent)}% : ${rp(dpAmount)}`,
-    );
+    addRow("DP", dpPercent, dpAmount);
   }
-  const rows = [...(terms || [])].sort(
+  const sorted = [...(terms || [])].sort(
     (a, b) => asNumber(a.order) - asNumber(b.order),
   );
-  rows.forEach((term) => {
-    const detail = [term.dueDescription, term.milestone]
-      .filter(Boolean)
-      .join("; ");
-    termRow(
-      doc,
-      term.label,
-      `${asNumber(term.percent)}% : ${rp(term.amount)}${detail ? ` ${detail}` : ""}`,
-    );
+  sorted.forEach((term) => {
+    addRow(term.label, term.percent, term.amount, term.dueDescription, term.milestone);
   });
   if (asNumber(retentionPercent) > 0) {
-    termRow(
-      doc,
-      "Retensi",
-      `${asNumber(retentionPercent)}% : ${rp(retentionAmount)}`,
-    );
+    addRow("Retensi", retentionPercent, retentionAmount);
   }
+
+  doc.font(SERIF.normal).fontSize(BODY_SIZE);
+  const labelColWidth = rows.reduce(
+    (max, row) => Math.max(max, doc.widthOfString(row.labelText)),
+    0,
+  ) + 14;
+
+  rows.forEach((row) => drawTermLine(doc, row.labelText, row.valueText, labelColWidth));
   doc.y += 3;
 }
 
@@ -525,10 +706,6 @@ function signatureBlocks(doc, { client, vendor }, issueDate) {
   doc.y = y + 140;
 }
 
-/* ------------------------------------------------------------------ */
-/* Dokumen 2: Surat Perintah Kerja                                     */
-/* ------------------------------------------------------------------ */
-
 function renderSuratPerintahKerja(doc, context) {
   const {
     client,
@@ -541,6 +718,7 @@ function renderSuratPerintahKerja(doc, context) {
     durationDays,
     startDate,
     bankData,
+    T,
   } = context;
 
   doc.addPage();
@@ -550,7 +728,7 @@ function renderSuratPerintahKerja(doc, context) {
     .font(SANS.bold)
     .fontSize(14)
     .fillColor(INK)
-    .text("SURAT PERINTAH KERJA (SPK)", left, doc.y, {
+    .text(T.spk_title, left, doc.y, {
       width,
       align: "center",
       underline: true,
@@ -563,7 +741,7 @@ function renderSuratPerintahKerja(doc, context) {
   fieldRow(doc, "Lokasi", projectLocation, { labelWidth: 110 });
   doc.y += 8;
 
-  paragraph(doc, "Yang bertanda tangan di bawah ini :", {
+  paragraph(doc, T.spk_intro, {
     align: "left",
     gap: 6,
   });
@@ -571,10 +749,7 @@ function renderSuratPerintahKerja(doc, context) {
   fieldRow(doc, "Jabatan", client.position || "-", { labelWidth: 110 });
   fieldRow(doc, "Alamat", client.address || "-", { labelWidth: 110 });
   doc.y += 4;
-  paragraph(
-    doc,
-    `Bertindak untuk dan atas nama **${COMPANY.name}** selanjutnya disebut **${ROLE.client.label}** (${ROLE.client.term}) dengan ini telah menunjuk/memberikan pekerjaan kepada :`,
-  );
+  paragraph(doc, T.spk_assign_client);
   doc.y += 2;
   fieldRow(
     doc,
@@ -584,15 +759,8 @@ function renderSuratPerintahKerja(doc, context) {
   );
   fieldRow(doc, "Alamat", vendor.address || "-", { labelWidth: 110 });
   doc.y += 4;
-  paragraph(
-    doc,
-    `Bertindak sebagai **PENYEDIA JASA** selanjutnya disebut **${ROLE.vendor.label}** (${ROLE.vendor.term}).`,
-  );
-  paragraph(
-    doc,
-    "Untuk melaksanakan pekerjaan dengan memperhatikan beberapa ketentuan sebagai berikut :",
-    { align: "left" },
-  );
+  paragraph(doc, T.spk_assign_vendor);
+  paragraph(doc, T.spk_lead, { align: "left" });
 
   fieldRow(doc, "1) Jenis Pekerjaan", projectName, { labelWidth: 140 });
   fieldRow(doc, "2) Harga Kesepakatan", rp(value), { labelWidth: 140 });
@@ -608,18 +776,11 @@ function renderSuratPerintahKerja(doc, context) {
   fieldRow(doc, "5) Awal Pekerjaan", dateId(startDate), { labelWidth: 140 });
   doc.y += 8;
 
-  paragraph(
-    doc,
-    "Demikian Surat Perintah Kerja ini dibuat dengan sebenar-benarnya untuk dapat dipergunakan sebagaimana mestinya.",
-  );
+  paragraph(doc, T.spk_closing);
 
   doc.y += 12;
   signatureBlocks(doc, { client, vendor }, issueDate);
 }
-
-/* ------------------------------------------------------------------ */
-/* Render                                                              */
-/* ------------------------------------------------------------------ */
 
 function renderSpkSubconPdf(contract) {
   if (!contract || contract.type !== "SUBCON") {
@@ -629,7 +790,7 @@ function renderSpkSubconPdf(contract) {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: "A4",
-      margins: { top: 104, right: 71, bottom: 62, left: 71 },
+      margins: { top: 128, right: 71, bottom: 62, left: 71 },
       bufferPages: true,
       compress: false,
       info: { Title: "SPK Subcon" },
@@ -641,11 +802,8 @@ function renderSpkSubconPdf(contract) {
 
     const snapshot = getDocumentSource(contract);
     const parties = getDocumentParties(contract, snapshot);
-    // firstParty = PT Dives (pemberi tugas), secondParty = subcon.
     const client = parties.firstParty;
     const vendor = parties.secondParty;
-    const C = ROLE.client.label;
-    const V = ROLE.vendor.label;
 
     const value = asNumber(snapshot.contractValue ?? contract.contractValue);
     const words = clean(
@@ -681,17 +839,31 @@ function renderSpkSubconPdf(contract) {
       snapshot.projectLocation || vendor.address || "-",
     );
     const valueText = `${rp(value)} (${words})`;
+    const T = resolveSubconTexts(contract, {
+      tanggal_surat: dateWithDayId(issueDate),
+      perusahaan: COMPANY.name,
+      alamat_perusahaan: COMPANY.address,
+      nama_proyek: projectName,
+      lokasi_proyek: projectLocation,
+      durasi_hari: durationDays,
+      tanggal_mulai: dateId(startDate),
+      tanggal_selesai: dateId(endDate),
+      nilai_kontrak: rp(value),
+      nilai_terbilang: words,
+      nilai_lengkap: valueText,
+      retensi_persen: asNumber(retentionPercent),
+      retensi_nominal: rp(retentionAmount),
+    });
 
     doc.on("pageAdded", () => drawHeader(doc));
     drawHeader(doc);
     const { left, width } = contentBox(doc);
 
-    /* Judul + nomor */
     doc
       .font(SANS.bold)
       .fontSize(14)
       .fillColor(INK)
-      .text("SURAT PERJANJIAN KONTRAK KERJA", left, doc.y, {
+      .text(T.title, left, doc.y, {
         width,
         align: "center",
         underline: true,
@@ -710,182 +882,86 @@ function renderSpkSubconPdf(contract) {
       .text(number, left, doc.y, { width, align: "center" });
     doc.y += 12;
 
-    /* Pembuka + identitas kedua pihak */
-    paragraph(
-      doc,
-      `Pada hari ini ${dateWithDayId(issueDate)}, bertempat di ${COMPANY.name} yang beralamat di ${COMPANY.address} telah diadakan penandatanganan Surat Perjanjian Kerja, antara :`,
-      { align: "left" },
-    );
+    paragraph(doc, T.intro, { align: "left" });
     identity(doc, client, ROLE.client);
     identity(doc, vendor, ROLE.vendor);
-    paragraph(
-      doc,
-      "Dengan ini kedua belah pihak menyatakan untuk saling mengikatkan diri mengadakan perjanjian kerja.",
-    );
-    paragraph(
-      doc,
-      "Pelaksanaan pekerjaan untuk selanjutnya diatur dengan syarat dan ketentuan sebagai berikut :",
-      { align: "left" },
-    );
+    paragraph(doc, T.closing_both);
+    paragraph(doc, T.closing_rules, { align: "left" });
 
-    /* PASAL 1 */
     clauseHeading(doc, 1, "LINGKUP PEKERJAAN");
-    paragraph(
-      doc,
-      `${C} memberikan tugas kepada ${V} untuk melaksanakan ${projectName} yang berlokasi di ${projectLocation} dengan sebaik-baiknya sesuai dokumen kontrak berikut yang menjadi satu kesatuan tidak terpisahkan :`,
-    );
-    SCOPE_DOCUMENTS.forEach((item, index) => {
+    paragraph(doc, T.p1_intro);
+    splitTextLines(T.p1_scope).forEach((item, index) => {
       listItem(doc, `${index + 1}.`, clean(item), { gap: 2 });
     });
     doc.y += 4;
-    paragraph(
-      doc,
-      `${V} wajib memparaf dan menandatangani semua lampiran sebagai tanda setuju. Pekerjaan di luar lampiran dianggap change order dan wajib ada SPK tertulis dari DIREKTUR ${COMPANY.name}.`,
-    );
+    paragraph(doc, T.p1_note);
 
-    /* PASAL 2 */
     clauseHeading(doc, 2, "WAKTU PELAKSANAAN PEKERJAAN");
-    paragraph(
-      doc,
-      `Waktu untuk pelaksanaan **${durationDays} hari kalender**, terhitung mulai **${dateId(startDate)}** sampai dengan **${dateId(endDate)}**. Ketentuan waktu operasional yang harus dipatuhi adalah sebagai berikut (Optional Sesuai Jam Kerja Lokasi Proyek) :`,
-    );
-    WORK_HOURS.forEach(([label, value], index) => {
-      listItem(doc, `${index + 1}.`, `**${label}** : ${clean(value)}`, {
-        gap: 3,
-      });
+    paragraph(doc, T.p2_intro);
+    splitTextLines(T.p2_hours).forEach((line, index) => {
+      listItem(doc, `${index + 1}.`, clean(line), { gap: 3 });
     });
     doc.y += 4;
 
-    /* PASAL 3 */
     clauseHeading(doc, 3, "PELAKSANAAN PEKERJAAN");
-    paragraph(
-      doc,
-      `${V} wajib mengajukan Request for Information / RFI secara tertulis via WA atau Email jika ada gambar/spek yang ambigu, konflik atau tidak jelas. Pekerjaan yang dikerjakan tanpa approval RFI dari ${C} dianggap risiko ${V} dan wajib dibongkar + ganti bahan tanpa biaya tambahan ke ${COMPANY.name}.`,
-    );
-    paragraph(
-      doc,
-      `${V} wajib menyertakan pagi jam 08.00 foto kehadiran dan progress kerja dan sore jam 17.00 foto hasil kerja dan keadaan lapangan via grub WA project sebagai bukti harian.`,
-    );
-    paragraph(
-      doc,
-      `${V} tidak diperkenankan untuk memutus kontrak kerja secara sepihak jika tidak ingin mendapatkan sanksi. SANKSI YANG DIKENAKAN BERUPA SANKSI RINGAN, SEDANG, HINGGA SANKSI BERAT.`,
-    );
-    paragraph(
-      doc,
-      "Setiap pekerja WAJIB menjaga kebersihan area kerja masing-masing setiap hari selesai bekerja, puing-puing sampah dikumpulkan menjadi satu di setiap tempat yang ditunjuk dan harus dibuang keluar dari lokasi pekerjaan setiap tiga hari sekali agar tidak menciptakan lingkungan yang kotor. Apabila tidak menaati peraturan tersebut pekerja tidak diperbolehkan melanjutkan pekerjaan dan PIHAK PERTAMA berhak memutuskan kontrak tersebut secara sepihak. Pekerja diwajibkan untuk mematuhi protokol keselamatan dan keamanan yang berlaku di lingkungan perusahaan.",
-    );
-    paragraph(doc, "Foto Awal Kerja dan Akhir Kerja.", { align: "left" });
+    paragraph(doc, T.p3_1);
+    paragraph(doc, T.p3_2);
+    paragraph(doc, T.p3_3);
+    paragraph(doc, T.p3_4);
+    paragraph(doc, T.p3_5, { align: "left" });
 
-    /* PASAL 4 */
     clauseHeading(doc, 4, "BIAYA PELAKSANAAN");
-    paragraph(
-      doc,
-      `Biaya pelaksanaan pekerjaan untuk proyek tersebut sebesar **${valueText}**. Nilai kontrak disetujui oleh KEDUA BELAH PIHAK dan mengikat, dapat berubah apabila terdapat adendum yang sudah disetujui dan ADENDUM KONTRAK KERJA tersebut akan diproses.`,
-    );
+    paragraph(doc, T.p4_body);
 
-    /* PASAL 5 */
     clauseHeading(doc, 5, "PROSEDUR PENAGIHAN DAN PEMBAYARAN");
-    paragraph(
-      doc,
-      `Prosedur pembayaran ${C} pada ${V} akan dilakukan secara bertahap sesuai dengan termin progress yang disepakati bersama sebagai berikut :`,
-    );
+    paragraph(doc, T.p5_intro);
     paragraph(doc, "**1. TERMIN BY PROGRESS**", { align: "left", gap: 4 });
     drawTerms(doc, terms, retentionPercent, retentionAmount, dpPercent, dpAmount);
     paragraph(doc, "**2. TERMIN I DAN SETERUSNYA**", {
       align: "left",
       gap: 4,
     });
-    numbered(doc, [
-      "Termin progress dihitung berdasarkan hasil JOIN OPNAME di lapangan yang telah dicek dan disepakati bersama pada saat opname di lapangan, progress akan dinilai setiap 1 minggu pada hari Sabtu. Dihitung sampai dengan batas masa pelaksanaan kontrak kerja.",
-      "Pembayaran dilakukan setiap hari Sabtu.",
-      `Setiap item pekerjaan yang telah dikerjakan oleh ${V} wajib dinyatakan selesai dan ditandatangani oleh ${C} melalui Berita Acara Join Opname harian atau mingguan sebelum dapat dihitung sebagai progress pekerjaan. Tanpa tanda tangan + stempel ${C} maka item pekerjaan tersebut tidak dapat diakui progressnya dan tidak dapat ditagihkan.`,
-    ]);
+    numbered(doc, splitTextLines(T.p5_termin2));
     paragraph(doc, "**3. RETENSI**", { align: "left", gap: 4 });
-    paragraph(
-      doc,
-      `Pembayaran retensi ${asNumber(retentionPercent)}% (${rp(retentionAmount)}) dari nilai kontrak ditahan oleh ${C} sebagai jaminan pemeliharaan. Pembayaran retensi dapat diajukan 1 bulan dari tanggal serah terima proyek.`,
-    );
+    paragraph(doc, T.p5_retensi);
     paragraph(doc, "**4. PEMBAYARAN**", { align: "left", gap: 4 });
-    paragraph(
-      doc,
-      "Setiap pembayaran akan dilakukan setiap hari Sabtu dan sesuai progres yang masuk. Terhitung 7 hari setelah laporan joint opname masuk.",
-    );
+    paragraph(doc, T.p5_pembayaran);
     if (notes) paragraph(doc, `Catatan: ${clean(notes)}`);
 
-    /* PASAL 6 */
     clauseHeading(doc, 6, "FORCE MAJEURE");
-    paragraph(
-      doc,
-      "Yang dimaksud dengan FORCE MAJEURE adalah berbagai keadaan yang mengganggu kelancaran pelaksanaan proyek seperti:",
-      { align: "left" },
-    );
-    numbered(doc, [
-      "Bencana alam (gempa bumi, tanah longsor, angin topan, banjir, kebakaran, wabah/keadaan darurat (covid, dll) yang bisa menyebabkan terganggunya jalannya proses konstruksi.",
-      `${V} diharuskan memberitahu pada ${C} tentang gangguan yang dimaksud beserta kendala dan akibat yang ditimbulkan paling lambat 2x24 jam terhitung sejak peristiwa tersebut terjadi, jika tidak maka akan dianggap tidak terjadi force majeure.`,
-      "Dalam keadaan yang disebutkan dalam pasal 6 poin 1, maka KEDUA BELAH PIHAK bisa bermusyawarah untuk kesepakatan dalam memutuskan keberlanjutan proyek.",
-    ]);
+    paragraph(doc, T.p6_intro, { align: "left" });
+    numbered(doc, splitTextLines(T.p6_items));
 
-    /* PASAL 7 */
     clauseHeading(
       doc,
       7,
       "SISTEM KOMUNIKASI SATU PINTU & LARANGAN TRANSAKSI LANGSUNG",
     );
     paragraph(doc, "**I. JALUR KOMUNIKASI RESMI**", { align: "left", gap: 4 });
-    numbered(doc, [
-      "Semua instruksi, revisi pekerjaan, perubahan lingkup dan koordinasi teknis hanya sah apabila disampaikan melalui Project Manager / Kontraktor Utama.",
-      `${V} dilarang menerima instruksi langsung dari pemilik / pengguna / owner / klien tanpa sepengetahuan dan persetujuan tertulis dari ${C}.`,
-    ]);
+    numbered(doc, splitTextLines(T.p7_a));
     paragraph(doc, "**II. LARANGAN TRANSAKSI BELAKANG & SANKSI**", {
       align: "left",
       gap: 4,
     });
-    numbered(doc, [
-      `Mandor / tukang yang bersangkutan akan di BLACKLIST permanen dari seluruh proyek ${C}.`,
-      `${C} berhak tidak membayar sisa pekerjaan yang ada.`,
-      `Sisa Retensi akan dipotong / ditahan oleh ${C}.`,
-    ]);
+    numbered(doc, splitTextLines(T.p7_b));
     paragraph(doc, "**III. PENJELASAN LINGKUP JASA KONTRAKTOR**", {
       align: "left",
       gap: 4,
     });
-    numbered(doc, [
-      "Yang dibayarkan klien kepada Kontraktor bukan hanya jasa eksekusi fisik, tetapi meliputi : Manajemen Proyek, Quality Control, Jaminan Mutu, Kepastian Hukum, Perencanaan Waktu dan Tanggung Jawab Risiko.",
-      "Dengan adanya pasal ini, kedua belah pihak sepakat untuk mematuhi etika profesional demi kelancaran dan keamanan proyek.",
-    ]);
+    numbered(doc, splitTextLines(T.p7_c));
 
-    /* PASAL 8 */
     clauseHeading(doc, 8, "SANKSI - SANKSI");
     paragraph(doc, "**I. DENDA KETERLAMBATAN**", { align: "left", gap: 4 });
-    paragraph(
-      doc,
-      `Apabila ${V} tidak sanggup memenuhi kesepakatan yang tercantum pada pasal 2 yaitu waktu pelaksanaan melebihi waktu yang disepakati bersama, maka ${C} akan memberi sanksi berupa DENDA KETERLAMBATAN sebesar 1% (Satu Persen) dari nilai kontrak untuk setiap hari keterlambatan. Keterlambatan pelaksanaan proyek dapat ditolerir apabila terjadi force majeure sesuai pasal 6.`,
-    );
+    paragraph(doc, T.p8_1);
     paragraph(
       doc,
       "**II. MANGKIR KERJA / TIDAK KOOPERATIF / MENINGGALKAN PEKERJAAN**",
       { align: "left", gap: 4 },
     );
-    paragraph(
-      doc,
-      `A. Apabila ${V} tidak melakukan kegiatan pekerjaan lebih dari 2 hari kerja berturut-turut tanpa pemberitahuan tertulis dan persetujuan dari ${C}, maka dianggap mangkir.`,
-      { indent: LIST_INDENT, align: "left", gap: 3 },
-    );
-    paragraph(
-      doc,
-      "B. Apabila PIHAK KEDUA meninggalkan lokasi pekerjaan sebelum mencapai 100% dan BAST ditandatangani, maka dianggap wanprestasi.",
-      { indent: LIST_INDENT, align: "left", gap: 3 },
-    );
-    paragraph(
-      doc,
-      "C. Atas kejadian pada ayat I dan II, PIHAK PERTAMA berhak :",
-      { indent: LIST_INDENT, align: "left", gap: 3 },
-    );
-    [
-      "Memutuskan SPK ini secara sepihak tanpa perlu surat peringatan terlebih dahulu.",
-      "Menunjuk PIHAK KETIGA / Subcon Pengganti untuk menyelesaikan sisa pekerjaan.",
-      "Menyita material, peralatan dan perlengkapan PIHAK KEDUA yang ada di lokasi sebagai jaminan penyelesaian.",
-    ].forEach((text, index) => {
+    paragraph(doc, T.p8_2a, { indent: LIST_INDENT, align: "left", gap: 3 });
+    paragraph(doc, T.p8_2b, { indent: LIST_INDENT, align: "left", gap: 3 });
+    paragraph(doc, T.p8_2c, { indent: LIST_INDENT, align: "left", gap: 3 });
+    splitTextLines(T.p8_2_items).forEach((text, index) => {
       listItem(doc, `${String.fromCharCode(97 + index)}.`, text, {
         indent: LIST_INDENT + 14,
         gap: 2,
@@ -895,42 +971,22 @@ function renderSpkSubconPdf(contract) {
       align: "left",
       gap: 4,
     });
-    paragraph(
-      doc,
-      "A. Akibat pemutusan pada ayat 2, PIHAK KEDUA dengan ini melepaskan seluruh haknya untuk menuntut pembayaran termin, sisa pekerjaan, retensi, maupun klaim lainnya.",
-      { indent: LIST_INDENT, align: "left", gap: 3 },
-    );
-    paragraph(
-      doc,
-      "B. PIHAK PERTAMA hanya akan melakukan perhitungan akhir terhadap pekerjaan yang sudah terbukti selesai 100% dan disetujui.",
-      { indent: LIST_INDENT, align: "left", gap: 3 },
-    );
-    paragraph(
-      doc,
-      "C. Dari hasil perhitungan PIHAK PERTAMA menunjukkan PIHAK KEDUA masih memiliki kekurangan / kerugian, maka PIHAK KEDUA wajib membayar kekurangan tersebut dalam waktu 3 hari kalender.",
-      { indent: LIST_INDENT, align: "left", gap: 3 },
-    );
+    paragraph(doc, T.p8_3a, { indent: LIST_INDENT, align: "left", gap: 3 });
+    paragraph(doc, T.p8_3b, { indent: LIST_INDENT, align: "left", gap: 3 });
+    paragraph(doc, T.p8_3c, { indent: LIST_INDENT, align: "left", gap: 3 });
     paragraph(doc, "**IV. SANKSI TAMBAHAN & BLACKLIST**", {
       align: "left",
       gap: 4,
     });
-    numbered(doc, [
-      "PIHAK KEDUA yang melakukan pelanggaran pada ayat 2 dan 3 dikenakan sanksi BLACKLIST permanen dan tidak akan diikutsertakan dalam tender / proyek PIHAK PERTAMA.",
-      "Nama PIHAK KEDUA dan penanggung jawabnya dapat disebarluaskan ke asosiasi / rekanan PIHAK PERTAMA sebagai subcon tidak bonafid.",
-    ]);
+    numbered(doc, splitTextLines(T.p8_4));
 
-    /* PASAL 9: selalu satu halaman dengan tanda tangan */
     ensureSpace(doc, 270);
     clauseHeading(doc, 9, "PENUTUP");
-    paragraph(
-      doc,
-      "Surat Perjanjian ini mulai berlaku terhitung sejak ditandatangani oleh kedua belah pihak di Surabaya pada hari, tanggal, bulan, dan tahun seperti tersebut di atas, yang dibuat rangkap 2 (Dua) dan Penawaran terlampir yang berkekuatan hukum yang sama, dimana lembar pertama (asli) dan lembar kedua dibubuhi materai secukupnya.",
-    );
+    paragraph(doc, T.p9_penutup);
 
     doc.y += 12;
     signatureBlocks(doc, { client, vendor }, issueDate);
 
-    /* Dokumen 2: Surat Perintah Kerja */
     renderSuratPerintahKerja(doc, {
       client,
       vendor,
@@ -942,10 +998,12 @@ function renderSpkSubconPdf(contract) {
       durationDays,
       startDate,
       bankData,
+      T,
     });
 
-    /* Footer + watermark di semua halaman */
+    /* Watermark + kotak paraf di semua halaman (footer teks dihapus) */
     const range = doc.bufferedPageRange();
+    const lastIndex = range.start + range.count - 1;
     for (
       let index = range.start;
       index < range.start + range.count;
@@ -953,19 +1011,10 @@ function renderSpkSubconPdf(contract) {
     ) {
       doc.switchToPage(index);
       if (contract.status === "DRAFT") drawDraftWatermark(doc);
-      const savedBottom = doc.page.margins.bottom;
-      doc.page.margins.bottom = 0;
-      doc
-        .font(SERIF.normal)
-        .fontSize(9)
-        .fillColor("#666666")
-        .text(
-          `SPK Subcon \u2022 ${number} \u2022 Halaman ${index + 1} dari ${range.count}`,
-          left,
-          doc.page.height - 38,
-          { width, align: "center", lineBreak: false },
-        );
-      doc.page.margins.bottom = savedBottom;
+      // Halaman terakhir memakai blok tanda tangan penuh, jadi tanpa paraf.
+      if (index !== lastIndex) {
+        drawParafBoxes(doc);
+      }
     }
 
     doc.end();
@@ -975,6 +1024,10 @@ function renderSpkSubconPdf(contract) {
 module.exports = {
   renderSpkSubconPdf,
   safeSpkSubconPdfFilename,
+  listSubconTextBlocks,
+  normalizeSubconTextInput,
+  SUBCON_TEXT_PLACEHOLDERS,
   rupiah,
   dateId,
+  parafBoxGeometry,
 };

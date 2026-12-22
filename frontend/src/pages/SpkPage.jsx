@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Download, Eye, FileText, Plus, RefreshCw, Save, Send, ShieldCheck, Trash2, XCircle } from 'lucide-react';
-import { toast } from '../components/ToastHost';
+import { toast, confirmDialog } from '../components/ToastHost';
 import ProjectSelector from '../components/ProjectSelector';
 import { useProjects } from '../hooks/useProjects';
 import { spkService } from '../services/spkService';
@@ -86,6 +86,7 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
   const [discountMode, setDiscountMode] = useState('NOMINAL'); // NOMINAL | PERCENT
   const [contractValueInput, setContractValueInput] = useState('');
   const [cancelModal, setCancelModal] = useState(null); // { contract, reason, confirmed, submitting }
+  const [textModal, setTextModal] = useState(null); // { contract, loading, saving, editable, blocks, placeholders }
 
   // Master rekening bank untuk Pasal 3 (hanya dipakai SPK Client).
   useEffect(() => {
@@ -605,6 +606,74 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
     }
   };
 
+  const openTextEditor = async (contract) => {
+    setTextModal({ contract, loading: true, saving: false, editable: false, blocks: [], placeholders: [] });
+    try {
+      const data = await spkService.getDocumentText(contract.id);
+      setTextModal({
+        contract,
+        loading: false,
+        saving: false,
+        editable: data.editable !== false,
+        blocks: data.blocks || [],
+        placeholders: data.placeholders || [],
+      });
+    } catch (error) {
+      setTextModal(null);
+      toast.error(error.message || 'Gagal memuat teks SPK.');
+    }
+  };
+
+  const updateTextBlock = (key, value) => setTextModal((prev) => (prev
+    ? { ...prev, blocks: prev.blocks.map((block) => (block.key === key ? { ...block, text: value } : block)) }
+    : prev));
+
+  const resetTextBlock = (key) => setTextModal((prev) => (prev
+    ? { ...prev, blocks: prev.blocks.map((block) => (block.key === key ? { ...block, text: block.defaultText } : block)) }
+    : prev));
+
+  // Aturan yang sama dengan server: cegah teks diubah sembarangan.
+  const validateTextBlocks = (blocks) => {
+    for (const block of blocks) {
+      const text = String(block.text || '');
+      if (text.length > 4000) return `Teks "${block.label}" terlalu panjang (maksimal 4000 karakter).`;
+      if (block.text !== block.defaultText && !text.trim()) {
+        return `Teks "${block.label}" tidak boleh dikosongkan. Pakai "Reset ke template" untuk mengembalikan.`;
+      }
+      const required = [...new Set(String(block.defaultText || '').match(/\{[a-z_]+\}/g) || [])];
+      const missing = required.filter((code) => !text.includes(code));
+      if (missing.length) return `Teks "${block.label}" wajib memuat placeholder: ${missing.join(', ')}.`;
+      if ((text.match(/\*\*/g) || []).length % 2 !== 0) return `Penanda tebal ** pada "${block.label}" tidak berpasangan.`;
+      if ((text.match(/__/g) || []).length % 2 !== 0) return `Penanda miring __ pada "${block.label}" tidak berpasangan.`;
+    }
+    return null;
+  };
+
+  const saveText = async () => {
+    if (!textModal) return;
+    const validationError = validateTextBlocks(textModal.blocks);
+    if (validationError) return toast.error(validationError);
+    const changed = textModal.blocks.filter((block) => block.text !== block.defaultText);
+    if (!changed.length) return toast.error('Tidak ada perubahan teks untuk disimpan.');
+    const confirmed = await confirmDialog(
+      `Simpan perubahan teks SPK (${changed.length} blok diubah)? Perubahan hanya berlaku untuk SPK ini selama status DRAFT.`,
+    );
+    if (!confirmed) return;
+    setTextModal((prev) => ({ ...prev, saving: true }));
+    try {
+      const text = {};
+      for (const block of textModal.blocks) {
+        if (block.text !== block.defaultText && String(block.text || '').trim()) text[block.key] = block.text;
+      }
+      const data = await spkService.saveDocumentText(textModal.contract.id, text);
+      setTextModal((prev) => (prev ? { ...prev, saving: false, blocks: data.blocks || prev.blocks } : prev));
+      toast.success('Teks SPK tersimpan.');
+    } catch (error) {
+      setTextModal((prev) => (prev ? { ...prev, saving: false } : prev));
+      toast.error(error.message || 'Gagal menyimpan teks SPK.');
+    }
+  };
+
   const issue = async (contractId) => {
     try {
       await spkService.issueSpk(contractId);
@@ -956,12 +1025,13 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
 
                   <div className="spk-table-scroll">
                     <table className="spk-term-table">
-                      <thead><tr><th>Termin</th><th>Persen</th><th>Nominal</th><th>Jatuh tempo / milestone</th><th /></tr></thead>
+                      <thead><tr><th>Termin</th><th>Persen</th><th>Nominal</th><th>Jatuh tempo / teks</th><th>Catatan miring (teks2)</th><th /></tr></thead>
                       <tbody>{terms.map((term, index) => <tr key={term.id || `term-${index}`}>
                         <td><input className="spk-input" value={term.label} onChange={(event) => updateTerm(index, 'label', event.target.value)} /></td>
                         <td><input type="number" min="0" max="100" step="0.01" className="spk-input" value={term.percent} onChange={(event) => updateTerm(index, 'percent', event.target.value)} /></td>
                         <td className="spk-term-money">{money(term.amount)}</td>
                         <td><input className="spk-input" value={term.dueDescription} placeholder="Contoh: setelah progres 50%" onChange={(event) => updateTerm(index, 'dueDescription', event.target.value)} /></td>
+                        <td><input className="spk-input" value={term.milestone} placeholder="Teks tambahan, dicetak miring" onChange={(event) => updateTerm(index, 'milestone', event.target.value)} /></td>
                         <td><button type="button" className="spk-btn icon danger" aria-label={`Hapus ${term.label}`} onClick={() => setTerms((current) => rebalanceOnRemoveTerm({ terms: current, index, dpPercent: dpPercentValue, retentionPercent, contractValue, allowDp: type === 'SUBCON' }))} disabled={terms.length === 1}><Trash2 size={14} /></button></td>
                       </tr>)}</tbody>
                     </table>
@@ -1046,6 +1116,7 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                     <button type="button" className="spk-btn" onClick={() => viewPdf(contract)}><Eye size={14} /> {contract.status === 'DRAFT' ? 'Pratinjau PDF' : 'Lihat PDF'}</button>
                     <button type="button" className="spk-btn" onClick={() => downloadPdf(contract)}><Download size={14} /> Unduh PDF</button>
                     {contract.status === 'DRAFT' && <button type="button" className="spk-btn" onClick={() => startEdit(contract)}><FileText size={14} /> Ubah</button>}
+                    {contract.status === 'DRAFT' && contract.type === 'SUBCON' && <button type="button" className="spk-btn" onClick={() => openTextEditor(contract)}><FileText size={14} /> Edit Teks</button>}
                     {contract.status === 'DRAFT' && <button type="button" className="spk-btn primary" onClick={() => issue(contract.id)}><Send size={14} /> Terbitkan</button>}
                     {contract.spkNumber && contract.status !== 'DIBATALKAN' && numberEdit.id !== contract.id && <button type="button" className="spk-btn" onClick={() => setNumberEdit({ id: contract.id, value: contract.spkNumber })}><FileText size={14} /> Ubah nomor</button>}
                     {contract.status === 'TERBIT' && <button type="button" className="spk-btn" onClick={() => sign(contract.id)}><ShieldCheck size={14} /> Tandai ditandatangani</button>}
@@ -1120,6 +1191,75 @@ export default function SpkPage({ initialProjectId = null, type: initialType = '
                 onClick={confirmCancelSubcon}
               >
                 {cancelModal.submitting ? 'Memproses...' : 'Ya, Batalkan & Hapus Data JO Subcon'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {textModal && (
+        <div
+          className="spk-modal-backdrop"
+          onClick={() => !textModal.saving && setTextModal(null)}
+        >
+          <div className="spk-modal-card" style={{ maxWidth: 920 }} onClick={(e) => e.stopPropagation()}>
+            <div className="spk-modal-header">
+              <div>
+                <div className="spk-eyebrow">Edit Isi Teks SPK Subcon</div>
+                <h3>{textModal.contract.spkNumber || 'Draf / belum bernomor'}</h3>
+              </div>
+            </div>
+            <div className="spk-modal-body">
+              {textModal.loading ? (
+                <div className="spk-inline-empty">Memuat teks...</div>
+              ) : (
+                <>
+                  <div className="spk-notice">
+                    Teks bisa diubah hanya saat status DRAFT. Tulis <strong>**kata**</strong> untuk teks tebal dan <strong>__kata__</strong> untuk miring.
+                    Placeholder yang diisi otomatis dari form saat PDF dibuat wajib dipertahankan:{' '}
+                    {textModal.placeholders.map(([code, desc]) => `${code} = ${desc}`).join(', ')}.
+                    <br />
+                    Aturan: teks tidak boleh dikosongkan, placeholder wajib ada, penanda ** dan __ harus berpasangan, maksimal 4000 karakter per blok.
+                  </div>
+                  <div style={{ display: 'grid', gap: 12, maxHeight: '52vh', overflowY: 'auto', paddingRight: 4 }}>
+                    {textModal.blocks.map((block) => (
+                      <label key={block.key} className="spk-field">
+                        <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <span>{block.label}</span>
+                          {block.text !== block.defaultText && (
+                            <button
+                              type="button"
+                              className="spk-btn"
+                              onClick={(e) => { e.preventDefault(); resetTextBlock(block.key); }}
+                              disabled={textModal.saving || !textModal.editable}
+                            >
+                              Reset ke template
+                            </button>
+                          )}
+                        </span>
+                        <textarea
+                          className="spk-input"
+                          rows={block.multiline ? Math.min(8, Math.max(2, String(block.text || '').split('\n').length)) : 2}
+                          value={block.text}
+                          onChange={(e) => updateTextBlock(block.key, e.target.value)}
+                          disabled={textModal.saving || !textModal.editable}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="spk-modal-footer">
+              <button type="button" className="spk-btn" onClick={() => setTextModal(null)} disabled={textModal.saving}>
+                Tutup
+              </button>
+              <button
+                type="button"
+                className="spk-btn primary"
+                onClick={saveText}
+                disabled={textModal.saving || textModal.loading || !textModal.editable}
+              >
+                {textModal.saving ? 'Menyimpan...' : 'Simpan Teks'}
               </button>
             </div>
           </div>

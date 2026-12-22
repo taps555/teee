@@ -104,5 +104,7 @@ test("renders Subcon PDF with separate DP field in uncompressed stream", async (
   assert.equal(pdf.subarray(0, 4).toString(), "%PDF");
   const parsed = await pdfParse(pdf);
   const text = String(parsed.text || "").replace(/\s+/g, " ");
-  assert.match(text, /DP\s*:\s*25%\s*:\s*Rp\.\s*9\.125\.000/);
+  // Format baru Pasal 5: rata kiri, awalan "-", tidak bold, teks jatuh tempo pakai ", -teks".
+  assert.match(text, /-\s*DP\s*25%\s*:\s*Rp\.\s*9\.125\.000/);
+  assert.match(text, /-\s*Termin\s*1\s*65%\s*:\s*Rp\.\s*23\.725\.000\s*,\s*-Progress\s*100%/);
 });
