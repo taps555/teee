@@ -16,12 +16,15 @@ import {
   DollarSign,
   RefreshCw,
   Info,
+  Eye,
 } from 'lucide-react';
 import Header from '../components/Header';
 import { purchasingService } from '../services/purchasingService';
 import glBankService from '../services/glBankService';
 import invoicePenjualanService from '../services/invoicePenjualanService';
 import { toast, confirmDialog } from '../components/ToastHost';
+import BuktiPreviewModal from '../components/BuktiPreviewModal';
+import { parseBuktiGambar } from '../utils/buktiHelper';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
@@ -82,6 +85,8 @@ const PembayaranFinancePage = () => {
 
   // Detail Modal
   const [detailModalItem, setDetailModalItem] = useState(null);
+  // Preview bukti pengajuan tagihan
+  const [previewRow, setPreviewRow] = useState(null);
 
   const fetchPembayarans = useCallback(async () => {
     setLoading(true);
@@ -866,6 +871,17 @@ const PembayaranFinancePage = () => {
                               </div>
                             )}
 
+                            {item.isOperasional &&
+                              item.sumber === 'PENGAJUAN_TAGIHAN' &&
+                              (item.buktiInvoiceUrl || parseBuktiGambar(item.buktiGambar).length > 0) && (
+                                <button
+                                  onClick={() => setPreviewRow(item)}
+                                  className="text-[11px] text-purple-300 hover:text-purple-200 transition-colors flex items-center gap-1"
+                                >
+                                  <Eye size={12} /> Lihat Bukti
+                                </button>
+                              )}
+
                             <button
                               onClick={() => setDetailModalItem(item)}
                               className="text-[11px] text-[#888] hover:text-[#d4af37] transition-colors mt-0.5"
@@ -1329,6 +1345,9 @@ const PembayaranFinancePage = () => {
           </div>
         </div>
       )}
+
+      {/* PREVIEW BUKTI PENGAJUAN TAGIHAN (tidak auto-open) */}
+      <BuktiPreviewModal row={previewRow} onClose={() => setPreviewRow(null)} />
     </div>
   );
 };

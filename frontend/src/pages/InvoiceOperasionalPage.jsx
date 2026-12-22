@@ -13,32 +13,15 @@ import {
   Printer,
   Pencil,
   Eye,
-  FileText,
-  Image as ImageIcon,
 } from 'lucide-react';
 import Header from '../components/Header';
 import { invoicePenjualanService } from '../services/invoicePenjualanService';
 import glBankService from '../services/glBankService';
 import { toast } from '../components/ToastHost';
-import { fileUrl } from '../services/api';
+import BuktiPreviewModal from '../components/BuktiPreviewModal';
+import { parseBuktiGambar } from '../utils/buktiHelper';
 
 const isPengajuanRow = (row) => row?.sumber === 'PENGAJUAN_TAGIHAN';
-
-const parseBuktiGambar = (value) => {
-  if (!value) return [];
-  if (Array.isArray(value)) return value.filter((v) => typeof v === 'string' && v);
-  if (typeof value === 'string') {
-    try {
-      const parsed = JSON.parse(value);
-      return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string' && v) : [];
-    } catch {
-      return [];
-    }
-  }
-  return [];
-};
-
-const isPdfUrl = (url) => /\.pdf($|\?)/i.test(String(url || ''));
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
@@ -739,72 +722,7 @@ function InvoiceOperasionalPage() {
       )}
 
       {/* PREVIEW BUKTI (tidak auto-open) */}
-      {previewRow && (
-        <div
-          className="fixed inset-0 bg-black/80 z-[210] flex items-center justify-center p-4"
-          onClick={() => setPreviewRow(null)}
-        >
-          <div
-            className="bg-[#14120e] border border-[#2a2a2a] rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-4 border-b border-[#2a2a2a] flex items-center justify-between sticky top-0 bg-[#14120e]">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Eye size={18} className="text-[#d4af37]" />
-                Preview Bukti — {previewRow.namaPengajuan || previewRow.noInvoice}
-              </h3>
-              <button className="text-[#888] hover:text-white" onClick={() => setPreviewRow(null)}>
-                <X size={20} />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-5">
-              <div>
-                <p className="text-xs text-[#888] mb-2 flex items-center gap-1">
-                  <FileText size={13} /> Bukti Invoice
-                </p>
-                {previewRow.buktiInvoiceUrl ? (
-                  isPdfUrl(previewRow.buktiInvoiceUrl) ? (
-                    <iframe
-                      title="Bukti Invoice"
-                      src={fileUrl(previewRow.buktiInvoiceUrl)}
-                      className="w-full h-[60vh] rounded-xl border border-[#2a2a2a] bg-white"
-                    />
-                  ) : (
-                    <img
-                      src={fileUrl(previewRow.buktiInvoiceUrl)}
-                      alt="Bukti Invoice"
-                      className="max-h-[60vh] rounded-xl border border-[#2a2a2a]"
-                    />
-                  )
-                ) : (
-                  <p className="text-xs text-[#666]">Tidak ada bukti invoice.</p>
-                )}
-              </div>
-
-              <div>
-                <p className="text-xs text-[#888] mb-2 flex items-center gap-1">
-                  <ImageIcon size={13} /> Bukti Gambar ({parseBuktiGambar(previewRow.buktiGambar).length})
-                </p>
-                {parseBuktiGambar(previewRow.buktiGambar).length > 0 ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {parseBuktiGambar(previewRow.buktiGambar).map((url) => (
-                      <img
-                        key={url}
-                        src={fileUrl(url)}
-                        alt="Bukti Gambar"
-                        className="w-full h-36 object-cover rounded-xl border border-[#2a2a2a]"
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-[#666]">Tidak ada bukti gambar.</p>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <BuktiPreviewModal row={previewRow} onClose={() => setPreviewRow(null)} />
     </div>
   );
 }

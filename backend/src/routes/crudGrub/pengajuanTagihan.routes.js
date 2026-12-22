@@ -327,6 +327,61 @@ router.get("/pengajuan-tagihan", async (req, res) => {
   }
 });
 
+const INBOX_SELECT = {
+  id: true,
+  noInvoice: true,
+  namaPengajuan: true,
+  labelNama: true,
+  jumlahTagihan: true,
+  projectId: true,
+  project: { select: { id: true, name: true } },
+  financeClearedAt: true,
+  approvalStatus: true,
+  createdAt: true,
+};
+
+// Inbox Finance: pengajuan PENDING (dipisah clear/belum clear di frontend)
+router.get("/pengajuan-tagihan/inbox-finance", async (req, res) => {
+  try {
+    if (!hasRole(req, ["OWNER", "FINANCE", "ADMIN"])) {
+      return denyRole(res, ["OWNER", "FINANCE", "ADMIN"]);
+    }
+
+    const rows = await prisma.invoiceOperasional.findMany({
+      where: { sumber: "PENGAJUAN_TAGIHAN", approvalStatus: "PENDING" },
+      select: INBOX_SELECT,
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+
+    res.json(rows);
+  } catch (error) {
+    console.error("Inbox finance pengajuan tagihan error:", error);
+    res.status(500).json({ error: "Gagal mengambil inbox finance pengajuan tagihan." });
+  }
+});
+
+// Inbox Atasan: pengajuan APPROVED_FINANCE menunggu approval tingkat 2
+router.get("/pengajuan-tagihan/inbox-atasan", async (req, res) => {
+  try {
+    if (!hasRole(req, ["OWNER", "ADMIN"])) {
+      return denyRole(res, ["OWNER", "ADMIN"]);
+    }
+
+    const rows = await prisma.invoiceOperasional.findMany({
+      where: { sumber: "PENGAJUAN_TAGIHAN", approvalStatus: "APPROVED_FINANCE" },
+      select: INBOX_SELECT,
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+
+    res.json(rows);
+  } catch (error) {
+    console.error("Inbox atasan pengajuan tagihan error:", error);
+    res.status(500).json({ error: "Gagal mengambil inbox atasan pengajuan tagihan." });
+  }
+});
+
 router.get("/pengajuan-tagihan/:id", async (req, res) => {
   try {
     const row = await prisma.invoiceOperasional.findFirst({

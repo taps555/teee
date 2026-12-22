@@ -9,17 +9,15 @@ import {
   Eye,
   Pencil,
   Trash2,
-  FileText,
-  Image as ImageIcon,
-  X,
 } from 'lucide-react';
 import Header from '../components/Header';
 import { useAuth } from '../hooks/useAuth';
 import { useProjects } from '../hooks/useProjects';
 import { pengajuanTagihanService } from '../services/pengajuanTagihanService';
 import PengajuanTagihanModal from '../components/PengajuanTagihanModal';
+import BuktiPreviewModal from '../components/BuktiPreviewModal';
+import { parseBuktiGambar } from '../utils/buktiHelper';
 import { toast, confirmDialog } from '../components/ToastHost';
-import { fileUrl } from '../services/api';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
@@ -55,22 +53,6 @@ const STATUS_META = {
     dot: 'bg-red-400',
   },
 };
-
-const parseBuktiGambar = (value) => {
-  if (!value) return [];
-  if (Array.isArray(value)) return value.filter((v) => typeof v === 'string' && v);
-  if (typeof value === 'string') {
-    try {
-      const parsed = JSON.parse(value);
-      return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string' && v) : [];
-    } catch {
-      return [];
-    }
-  }
-  return [];
-};
-
-const isPdfUrl = (url) => /\.pdf($|\?)/i.test(String(url || ''));
 
 export default function PengajuanTagihanPage() {
   const { user } = useAuth();
@@ -198,8 +180,6 @@ export default function PengajuanTagihanPage() {
     await loadLabels();
   };
 
-  const previewGambar = parseBuktiGambar(previewRow?.buktiGambar);
-
   return (
     <div className="min-h-screen bg-[#0c0b09] text-[#f2ead9]">
       <Header />
@@ -216,10 +196,10 @@ export default function PengajuanTagihanPage() {
               Invoice Operasional untuk dilengkapi Finance lalu melewati 2 tahap approval.
             </p>
           </div>
-          <div className="flex items-center gap-2 self-start md:self-auto">
+          <div className="flex flex-wrap items-center gap-2 self-start md:self-auto w-full md:w-auto">
             <button
               onClick={loadRows}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl border border-[#2a2a2a] bg-[#14120e] hover:border-[#d4af37]/60 transition-all text-sm"
+              className="flex-1 md:flex-none justify-center flex items-center gap-2 px-4 py-2 rounded-xl border border-[#2a2a2a] bg-[#14120e] hover:border-[#d4af37]/60 transition-all text-sm"
             >
               <RefreshCw size={16} className={loading ? 'animate-spin text-[#d4af37]' : 'text-[#888]'} />
               Segarkan
@@ -227,7 +207,7 @@ export default function PengajuanTagihanPage() {
             {canManage && (
               <button
                 onClick={openCreate}
-                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#d4af37] text-[#0c0b09] font-semibold text-sm hover:bg-[#e3be4d] transition-all"
+                className="flex-1 md:flex-none justify-center flex items-center gap-2 px-4 py-2 rounded-xl bg-[#d4af37] text-[#0c0b09] font-semibold text-sm hover:bg-[#e3be4d] transition-all"
               >
                 <Plus size={16} /> Buat Pengajuan
               </button>
@@ -264,11 +244,11 @@ export default function PengajuanTagihanPage() {
         </div>
 
         {/* FILTERS */}
-        <div className="flex flex-wrap items-center gap-3 mb-4">
-          <div className="flex items-center bg-[#1a1814] p-1 rounded-xl border border-[#2e2a22]">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 mb-4">
+          <div className="flex w-full sm:w-auto items-center justify-center bg-[#1a1814] p-1 rounded-xl border border-[#2e2a22]">
             <button
               onClick={() => setScope('all')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+              className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                 scope === 'all' ? 'bg-[#d4af37] text-black font-semibold' : 'text-[#888] hover:text-white'
               }`}
             >
@@ -276,7 +256,7 @@ export default function PengajuanTagihanPage() {
             </button>
             <button
               onClick={() => setScope('mine')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+              className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                 scope === 'mine' ? 'bg-[#d4af37] text-black font-semibold' : 'text-[#888] hover:text-white'
               }`}
             >
@@ -287,7 +267,7 @@ export default function PengajuanTagihanPage() {
           <select
             value={filterProject}
             onChange={(e) => setFilterProject(e.target.value)}
-            className="bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2 text-sm"
+            className="flex-1 min-w-[140px] sm:flex-none bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2 text-sm"
           >
             <option value="all">Semua Project</option>
             {projects.map((p) => (
@@ -300,7 +280,7 @@ export default function PengajuanTagihanPage() {
           <select
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)}
-            className="bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2 text-sm"
+            className="flex-1 min-w-[140px] sm:flex-none bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2 text-sm"
           >
             <option value="all">Semua Status</option>
             <option value="PENDING">Menunggu Finance</option>
@@ -309,7 +289,7 @@ export default function PengajuanTagihanPage() {
             <option value="REJECTED">Ditolak</option>
           </select>
 
-          <div className="relative flex-1 min-w-[200px]">
+          <div className="relative w-full sm:flex-1 sm:w-auto sm:min-w-[200px]">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#666]" />
             <input
               value={search}
@@ -320,10 +300,10 @@ export default function PengajuanTagihanPage() {
           </div>
         </div>
 
-        {/* TABLE */}
-        <div className="bg-[#14120e] border border-[#23211d] rounded-2xl overflow-hidden">
+        {/* TABLE (desktop) */}
+        <div className="hidden md:block bg-[#14120e] border border-[#23211d] rounded-2xl overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[900px] text-sm">
               <thead>
                 <tr className="bg-[#1a1814] text-[#888] uppercase text-[11px] tracking-wider">
                   <th className="px-4 py-3 text-left">Pengajuan</th>
@@ -437,6 +417,99 @@ export default function PengajuanTagihanPage() {
             </table>
           </div>
         </div>
+
+        {/* CARD LIST (mobile) */}
+        <div className="md:hidden space-y-3">
+          {loading ? (
+            <div className="text-center py-10 text-[#777] text-sm bg-[#14120e] border border-[#23211d] rounded-2xl">
+              Memuat data...
+            </div>
+          ) : filteredRows.length === 0 ? (
+            <div className="text-center py-10 text-[#777] text-sm bg-[#14120e] border border-[#23211d] rounded-2xl">
+              Belum ada pengajuan tagihan.
+            </div>
+          ) : (
+            filteredRows.map((row) => {
+              const meta = STATUS_META[row.approvalStatus] || STATUS_META.PENDING;
+              const hasBukti =
+                Boolean(row.buktiInvoiceUrl) || parseBuktiGambar(row.buktiGambar).length > 0;
+              return (
+                <div
+                  key={row.id}
+                  className="bg-[#14120e] border border-[#23211d] rounded-2xl p-4 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-white break-words">
+                        {row.namaPengajuan || '-'}
+                      </div>
+                      <div className="text-[11px] text-[#777]">
+                        {row.noInvoice} • {fmtTgl(row.tanggal)}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 inline-flex px-2.5 py-1 rounded-full border text-[10px] font-semibold ${meta.badge}`}
+                    >
+                      {meta.label}
+                    </span>
+                  </div>
+
+                  <div className="text-xs text-[#ddd]">{row.project?.name || '-'}</div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex px-2 py-0.5 rounded-md text-[11px] bg-[#23201b] text-[#d4af37] border border-[#4a4231] max-w-[60%] truncate">
+                      {row.labelNama || row.jenisBiaya || '-'}
+                    </span>
+                    <span className="text-emerald-300 font-semibold text-sm">
+                      {fmtRp(row.jumlahTagihan)}
+                    </span>
+                  </div>
+
+                  {row.pengaju?.name && (
+                    <div className="text-[10px] text-[#888]">
+                      Pengaju: <span className="text-[#d4af37]">{row.pengaju.name}</span>
+                    </div>
+                  )}
+
+                  {row.approvalStatus === 'REJECTED' && row.rejectReason && (
+                    <div className="text-[11px] text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-2.5 py-1.5">
+                      Alasan ditolak: {row.rejectReason}
+                    </div>
+                  )}
+
+                  {(hasBukti || (row.approvalStatus === 'REJECTED' && canManage)) && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {hasBukti && (
+                        <button
+                          onClick={() => setPreviewRow(row)}
+                          className="px-3 py-1.5 rounded-lg border border-purple-500/40 text-purple-300 text-xs font-semibold"
+                        >
+                          <Eye size={13} className="inline mr-1" /> Lihat Bukti
+                        </button>
+                      )}
+                      {row.approvalStatus === 'REJECTED' && canManage && (
+                        <>
+                          <button
+                            onClick={() => openEdit(row)}
+                            className="px-3 py-1.5 rounded-lg border border-[#d4af37]/50 text-[#d4af37] text-xs font-semibold"
+                          >
+                            <Pencil size={13} className="inline mr-1" /> Edit
+                          </button>
+                          <button
+                            onClick={() => handleDelete(row)}
+                            className="px-3 py-1.5 rounded-lg border border-red-500/40 text-red-300 text-xs font-semibold"
+                          >
+                            <Trash2 size={13} className="inline mr-1" /> Hapus
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
       </div>
 
       {/* MODAL BUAT / EDIT */}
@@ -452,72 +525,7 @@ export default function PengajuanTagihanPage() {
       />
 
       {/* MODAL PREVIEW BUKTI (tidak auto-open) */}
-      {previewRow && (
-        <div
-          className="fixed inset-0 bg-black/80 z-[210] flex items-center justify-center p-4"
-          onClick={() => setPreviewRow(null)}
-        >
-          <div
-            className="bg-[#14120e] border border-[#2a2a2a] rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-4 border-b border-[#2a2a2a] flex items-center justify-between sticky top-0 bg-[#14120e]">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Eye size={18} className="text-[#d4af37]" />
-                Preview Bukti — {previewRow.namaPengajuan || previewRow.noInvoice}
-              </h3>
-              <button className="text-[#888] hover:text-white" onClick={() => setPreviewRow(null)}>
-                <X size={20} />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-5">
-              <div>
-                <p className="text-xs text-[#888] mb-2 flex items-center gap-1">
-                  <FileText size={13} /> Bukti Invoice
-                </p>
-                {previewRow.buktiInvoiceUrl ? (
-                  isPdfUrl(previewRow.buktiInvoiceUrl) ? (
-                    <iframe
-                      title="Bukti Invoice"
-                      src={fileUrl(previewRow.buktiInvoiceUrl)}
-                      className="w-full h-[60vh] rounded-xl border border-[#2a2a2a] bg-white"
-                    />
-                  ) : (
-                    <img
-                      src={fileUrl(previewRow.buktiInvoiceUrl)}
-                      alt="Bukti Invoice"
-                      className="max-h-[60vh] rounded-xl border border-[#2a2a2a]"
-                    />
-                  )
-                ) : (
-                  <p className="text-xs text-[#666]">Tidak ada bukti invoice.</p>
-                )}
-              </div>
-
-              <div>
-                <p className="text-xs text-[#888] mb-2 flex items-center gap-1">
-                  <ImageIcon size={13} /> Bukti Gambar ({previewGambar.length})
-                </p>
-                {previewGambar.length > 0 ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {previewGambar.map((url) => (
-                      <img
-                        key={url}
-                        src={fileUrl(url)}
-                        alt="Bukti Gambar"
-                        className="w-full h-36 object-cover rounded-xl border border-[#2a2a2a]"
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-[#666]">Tidak ada bukti gambar.</p>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <BuktiPreviewModal row={previewRow} onClose={() => setPreviewRow(null)} />
     </div>
   );
 }

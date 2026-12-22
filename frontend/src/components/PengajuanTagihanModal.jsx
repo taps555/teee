@@ -495,7 +495,7 @@ export default function PengajuanTagihanModal({
                 {existingImages.map((url) => (
                   <div key={url} className="relative group rounded-lg overflow-hidden border border-[#2a2a2a]">
                     <a href={fileUrl(url)} target="_blank" rel="noreferrer">
-                      <img src={fileUrl(url)} alt="bukti" className="w-full h-16 object-cover" />
+                      <img src={fileUrl(url)} alt="bukti" className="w-full h-16 object-contain bg-black/40" />
                     </a>
                     <button
                       type="button"
@@ -508,7 +508,7 @@ export default function PengajuanTagihanModal({
                 ))}
                 {newImages.map((img, idx) => (
                   <div key={img.previewUrl} className="relative group rounded-lg overflow-hidden border border-[#d4af37]/40">
-                    <img src={img.previewUrl} alt="bukti baru" className="w-full h-16 object-cover" />
+                    <img src={img.previewUrl} alt="bukti baru" className="w-full h-16 object-contain bg-black/40" />
                     <button
                       type="button"
                       onClick={() => removeNewImage(idx)}
@@ -525,14 +525,14 @@ export default function PengajuanTagihanModal({
             </p>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#2a2a2a]">
-            <button type="button" className="px-4 py-2 text-[#aaa]" onClick={onClose}>
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-[#2a2a2a]">
+            <button type="button" className="w-full sm:w-auto px-4 py-2 text-[#aaa]" onClick={onClose}>
               Batal
             </button>
             <button
               type="submit"
               disabled={submitting || compressing}
-              className="px-4 py-2 bg-[#d4af37] text-[#0c0b09] rounded-xl font-semibold disabled:opacity-50"
+              className="w-full sm:w-auto px-4 py-2 bg-[#d4af37] text-[#0c0b09] rounded-xl font-semibold disabled:opacity-50"
             >
               {submitting ? (
                 <Loader2 size={14} className="inline mr-1 animate-spin" />

@@ -225,6 +225,24 @@ async function run() {
     const searchRes = await api("GET", `/pengajuan-tagihan?search=${encodeURIComponent("Smoke Bensin")}`, tokenPelaksana);
     assert((searchRes.data || []).some((r) => r.id === row.id), "search memuat pengajuan");
 
+    // ---------- 4b. INBOX NOTIFIKASI ----------
+    console.log("\n4b) Inbox notifikasi");
+    const inboxFinAwal = await api("GET", "/pengajuan-tagihan/inbox-finance", tokenFinance);
+    const inboxFinRow = (inboxFinAwal.data || []).find((r) => r.id === row.id);
+    assert(inboxFinAwal.status === 200 && Boolean(inboxFinRow), "inbox finance memuat pengajuan PENDING");
+    assert(inboxFinRow?.financeClearedAt === null, "inbox finance: financeClearedAt masih null");
+
+    const inboxAtasanAwal = await api("GET", "/pengajuan-tagihan/inbox-atasan", tokenOwner);
+    assert(
+      inboxAtasanAwal.status === 200 && !(inboxAtasanAwal.data || []).some((r) => r.id === row.id),
+      "inbox atasan belum memuat pengajuan PENDING",
+    );
+
+    const inboxGuardPelaksana = await api("GET", "/pengajuan-tagihan/inbox-finance", tokenPelaksana);
+    assert(inboxGuardPelaksana.status === 403, "PELAKSANA tidak boleh akses inbox finance (403)");
+    const inboxGuardFinance = await api("GET", "/pengajuan-tagihan/inbox-atasan", tokenFinance);
+    assert(inboxGuardFinance.status === 403, "FINANCE tidak boleh akses inbox atasan (403)");
+
     // ---------- 5. MASUK INVOICE OPERASIONAL ----------
     console.log("\n5) Masuk Invoice Operasional");
     const invList = await api("GET", `/invoice-operasional?projectId=${project.id}`, tokenFinance);
@@ -265,10 +283,25 @@ async function run() {
     assert(cleared?.noInvoice === row.noInvoice, "noInvoice TIDAK berubah oleh Finance");
     assert(Boolean(cleared?.financeClearedAt), "financeClearedAt terisi (clear)");
 
+    const inboxFinClear = await api("GET", "/pengajuan-tagihan/inbox-finance", tokenFinance);
+    const inboxFinClearRow = (inboxFinClear.data || []).find((r) => r.id === row.id);
+    assert(Boolean(inboxFinClearRow?.financeClearedAt), "inbox finance: baris sudah clear");
+
     // ---------- 8. APPROVAL 2 TINGKAT ----------
     console.log("\n8) Approval 2 tingkat");
     const approveFin = await api("PUT", `/invoice-operasional/${row.id}/approve-finance`, tokenFinance);
     assert(approveFin.status === 200 && approveFin.data?.data?.approvalStatus === "APPROVED_FINANCE", "Finance approve -> APPROVED_FINANCE");
+
+    const inboxFinAfter = await api("GET", "/pengajuan-tagihan/inbox-finance", tokenFinance);
+    assert(
+      !(inboxFinAfter.data || []).some((r) => r.id === row.id),
+      "inbox finance tidak lagi memuat setelah APPROVED_FINANCE",
+    );
+    const inboxAtasanAfter = await api("GET", "/pengajuan-tagihan/inbox-atasan", tokenOwner);
+    assert(
+      (inboxAtasanAfter.data || []).some((r) => r.id === row.id),
+      "inbox atasan memuat setelah APPROVED_FINANCE",
+    );
 
     const editAfterApprove = await api("PUT", `/invoice-operasional/${row.id}`, tokenFinance, {
       tanggal: today,
@@ -280,6 +313,12 @@ async function run() {
 
     const approveOwner = await api("PUT", `/invoice-operasional/${row.id}/approve`, tokenOwner);
     assert(approveOwner.status === 200 && approveOwner.data?.data?.approvalStatus === "APPROVED", "Owner approve -> APPROVED");
+
+    const inboxAtasanFinal = await api("GET", "/pengajuan-tagihan/inbox-atasan", tokenOwner);
+    assert(
+      !(inboxAtasanFinal.data || []).some((r) => r.id === row.id),
+      "inbox atasan tidak lagi memuat setelah APPROVED",
+    );
 
     // ---------- 9. POST GL (WAJIB PENUH) ----------
     console.log("\n9) Kirim Kas/Bank (post GL)");

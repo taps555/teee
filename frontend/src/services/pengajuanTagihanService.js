@@ -34,6 +34,9 @@ export const pengajuanTagihanService = {
 
   listLabels: () => fetchAPI('/pengajuan-tagihan/labels'),
 
+  getInboxFinance: () => fetchAPI('/pengajuan-tagihan/inbox-finance'),
+  getInboxAtasan: () => fetchAPI('/pengajuan-tagihan/inbox-atasan'),
+
   createLabel: (nama) =>
     fetchAPI('/pengajuan-tagihan/labels', {
       method: 'POST',
