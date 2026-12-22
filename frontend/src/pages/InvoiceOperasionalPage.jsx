@@ -11,11 +11,17 @@ import {
   Save,
   X,
   Printer,
+  Pencil,
+  Eye,
 } from 'lucide-react';
 import Header from '../components/Header';
 import { invoicePenjualanService } from '../services/invoicePenjualanService';
 import glBankService from '../services/glBankService';
 import { toast } from '../components/ToastHost';
+import BuktiPreviewModal from '../components/BuktiPreviewModal';
+import { parseBuktiGambar } from '../utils/buktiHelper';
+
+const isPengajuanRow = (row) => row?.sumber === 'PENGAJUAN_TAGIHAN';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
@@ -94,18 +100,9 @@ function InvoiceOperasionalPage() {
 
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [editingRow, setEditingRow] = useState(null);
+  const [previewRow, setPreviewRow] = useState(null);
   const [form, setForm] = useState(makeEmptyForm());
-
-  const isFinanceRole = useMemo(() => {
-    try {
-      const raw = localStorage.getItem('user');
-      if (!raw) return false;
-      const parsed = JSON.parse(raw);
-      return ['OWNER', 'FINANCE'].includes(parsed?.role);
-    } catch {
-      return false;
-    }
-  }, []);
 
   const fetchProjects = async () => {
     const data = await invoicePenjualanService.getProjects();
@@ -189,6 +186,7 @@ function InvoiceOperasionalPage() {
   const openCreate = async () => {
     try {
       setEditingId(null);
+      setEditingRow(null);
       const tanggal = new Date().toISOString().slice(0, 10);
       const noInvoice = await generateNoInvoice(tanggal);
       setForm({ ...makeEmptyForm(), projectId: selectedProjectId || '', tanggal, noInvoice });
@@ -200,6 +198,7 @@ function InvoiceOperasionalPage() {
 
   const openEdit = (row) => {
     setEditingId(row.id);
+    setEditingRow(row);
     setForm({
       projectId: row.projectId || selectedProjectId || '',
       noInvoice: row.noInvoice || '',
@@ -218,20 +217,34 @@ function InvoiceOperasionalPage() {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const payload = {
-        projectId: form.projectId,
-        tanggal: form.tanggal,
-        jenisBiaya: form.jenisBiaya,
-        jenisKas: form.jenisKas,
-        rekeningBankId: form.rekeningBankId || null,
-        tipeRekeningId: form.tipeRekeningId || null,
-        jumlahDibayar: parseDigitInput(form.jumlahDibayar),
-        keterangan: form.keterangan || null,
-      };
+      const editingPengajuan = Boolean(editingId) && isPengajuanRow(editingRow);
+      const payload = editingPengajuan
+        ? {
+            // Finance hanya melengkapi data pelengkap; nominal & project dikunci
+            tanggal: form.tanggal,
+            jenisKas: form.jenisKas,
+            rekeningBankId: form.rekeningBankId || null,
+            tipeRekeningId: form.tipeRekeningId || null,
+            keterangan: form.keterangan || null,
+          }
+        : {
+            projectId: form.projectId,
+            tanggal: form.tanggal,
+            jenisBiaya: form.jenisBiaya,
+            jenisKas: form.jenisKas,
+            rekeningBankId: form.rekeningBankId || null,
+            tipeRekeningId: form.tipeRekeningId || null,
+            jumlahDibayar: parseDigitInput(form.jumlahDibayar),
+            keterangan: form.keterangan || null,
+          };
 
       if (editingId) {
         await invoicePenjualanService.updateOperasional(editingId, payload);
-        toast.success('Invoice operasional berhasil diupdate.');
+        toast.success(
+          editingPengajuan
+            ? 'Data pengajuan tagihan berhasil dilengkapi.'
+            : 'Invoice operasional berhasil diupdate.',
+        );
       } else {
         await invoicePenjualanService.createOperasional(payload);
         toast.success('Invoice operasional berhasil dibuat.');
@@ -306,6 +319,8 @@ function InvoiceOperasionalPage() {
       toast.error(err.message || 'Gagal kirim ke Kas/Bank operasional');
     }
   };
+
+  const editingPengajuan = Boolean(editingId) && isPengajuanRow(editingRow);
 
   return (
     <div className="min-h-screen bg-[#0c0b09] text-[#f2ead9]">
@@ -386,35 +401,65 @@ function InvoiceOperasionalPage() {
                 ) : (
                   filteredRows.map((row) => {
                     const approvalStatus = row.approvalStatus || 'PENDING';
-                    const canApproveFinance = approvalStatus === 'PENDING' && isFinanceRole;
-                    const canApproveFinal = approvalStatus === 'APPROVED_FINANCE';
-                    const canPostGl = approvalStatus === 'APPROVED' && !row.postedToGl;
+                    const pengajuan = isPengajuanRow(row);
+                    const hasBukti =
+                      Boolean(row.buktiInvoiceUrl) || parseBuktiGambar(row.buktiGambar).length > 0;
 
                     return (
                       <tr key={row.id} className="border-t border-[#23211d] hover:bg-white/[0.02]">
                         <td className="px-4 py-3 align-top">
-                          <div className="font-semibold text-white">{row.noInvoice}</div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-white">{row.noInvoice}</span>
+                            {pengajuan && (
+                              <span className="inline-flex px-2 py-0.5 rounded-md text-[10px] font-semibold bg-purple-500/15 text-purple-300 border border-purple-500/40">
+                                Pengajuan Tagihan
+                              </span>
+                            )}
+                          </div>
+                          {pengajuan && row.namaPengajuan && (
+                            <div className="text-[12px] text-[#e8e3d8] mt-0.5">{row.namaPengajuan}</div>
+                          )}
                           <div className="text-[11px] text-[#777]">{fmtTgl(row.tanggal)}</div>
-                          {row.createdBy?.name && (
+                          {(row.pengaju?.name || row.createdBy?.name) && (
                             <div className="text-[10px] text-[#888] mt-0.5">
-                              Dibuat: <span className="text-[#d4af37]">{row.createdBy.name}</span>
+                              {pengajuan ? 'Pengaju' : 'Dibuat'}:{' '}
+                              <span className="text-[#d4af37]">
+                                {row.pengaju?.name || row.createdBy?.name}
+                              </span>
                             </div>
                           )}
                         </td>
                         <td className="px-4 py-3 align-top">
                           <div className="text-[#ddd]">{row.project?.name || '-'}</div>
                           <div className="text-[11px] text-[#777]">{row.jenisBiaya || '-'}</div>
+                          {pengajuan && row.labelNama && (
+                            <div className="text-[10px] text-purple-300 mt-0.5">Label: {row.labelNama}</div>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-center">
                           <span className="inline-flex px-2.5 py-1 rounded-full border text-[11px] border-[#2f2f2f] text-[#ccc]">
                             {row.jenisKas === 'MASUK' ? 'MASUK' : 'KELUAR'}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-right text-emerald-300">{fmtRp(row.jumlahDibayar)}</td>
+                        <td className="px-4 py-3 text-right text-emerald-300">
+                          {fmtRp(row.jumlahTagihan || row.jumlahDibayar)}
+                          {pengajuan && (
+                            <div className="text-[10px] text-[#777]">nominal terkunci</div>
+                          )}
+                        </td>
                         <td className="px-4 py-3 text-center">
                           <span className={`inline-flex px-2.5 py-1 rounded-full border text-[11px] font-semibold ${APPROVAL_BADGE[approvalStatus] || APPROVAL_BADGE.PENDING}`}>
                             {APPROVAL_LABEL[approvalStatus] || approvalStatus}
                           </span>
+                          {pengajuan && approvalStatus === 'PENDING' && (
+                            <div
+                              className={`text-[10px] mt-1 ${
+                                row.financeClearedAt ? 'text-emerald-400' : 'text-yellow-400'
+                              }`}
+                            >
+                              {row.financeClearedAt ? 'Data lengkap (clear)' : 'Belum dilengkapi'}
+                            </div>
+                          )}
                           {row.verifiedBy?.name && (
                             <div className="text-[10px] text-blue-400 mt-0.5">
                               Finance: {row.verifiedBy.name}
@@ -425,6 +470,11 @@ function InvoiceOperasionalPage() {
                               Atasan: {row.approvedBy.name}
                             </div>
                           )}
+                          {row.approvalStatus === 'REJECTED' && row.rejectReason && (
+                            <div className="text-[10px] text-red-300/90 mt-1 max-w-[180px] mx-auto">
+                              Alasan: {row.rejectReason}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-center">
                           <span className="inline-flex px-2.5 py-1 rounded-full border text-[11px] border-[#2f2f2f] text-[#ccc]">
@@ -433,6 +483,24 @@ function InvoiceOperasionalPage() {
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex flex-wrap gap-1.5 justify-center">
+                            {pengajuan && approvalStatus === 'PENDING' && (
+                              <button
+                                className={`${actionBtnClass} border-[#d4af37]/50 text-[#d4af37] hover:bg-[#d4af37]/10`}
+                                onClick={() => openEdit(row)}
+                                title="Lengkapi data invoice operasional"
+                              >
+                                <Pencil size={12} className="inline mr-1" />Lengkapi
+                              </button>
+                            )}
+                            {hasBukti && (
+                              <button
+                                className={`${actionBtnClass} border-purple-500/40 text-purple-300 hover:bg-purple-500/10`}
+                                onClick={() => setPreviewRow(row)}
+                                title="Preview bukti"
+                              >
+                                <Eye size={12} className="inline mr-1" />Bukti
+                              </button>
+                            )}
                             <button
                               className={`${actionBtnClass} border-purple-500/40 text-purple-300 hover:bg-purple-500/10`}
                               onClick={() => doPrintPdf(row)}
@@ -458,7 +526,11 @@ function InvoiceOperasionalPage() {
             <div className="px-5 py-4 border-b border-[#2a2a2a] flex items-center justify-between">
               <h3 className="text-lg font-bold text-white flex items-center gap-2">
                 <Briefcase size={18} className="text-[#d4af37]" />
-                {editingId ? 'Edit Invoice Operasional' : 'Tambah Invoice Operasional'}
+                {editingPengajuan
+                  ? 'Lengkapi Data Pengajuan Tagihan'
+                  : editingId
+                    ? 'Edit Invoice Operasional'
+                    : 'Tambah Invoice Operasional'}
               </h3>
               <button className="text-[#888] hover:text-white" onClick={() => setShowModal(false)}>
                 <X size={20} />
@@ -466,14 +538,42 @@ function InvoiceOperasionalPage() {
             </div>
 
             <form className="px-5 py-4 space-y-3" onSubmit={submitForm}>
+              {editingPengajuan && (
+                <div className="rounded-xl border border-purple-500/30 bg-purple-500/10 px-4 py-3 text-xs space-y-1">
+                  <div className="flex flex-wrap gap-x-6 gap-y-1">
+                    <span className="text-[#c9c2b4]">
+                      Nama Pengajuan:{' '}
+                      <span className="text-white font-semibold">{editingRow?.namaPengajuan || '-'}</span>
+                    </span>
+                    <span className="text-[#c9c2b4]">
+                      Label:{' '}
+                      <span className="text-[#d4af37] font-semibold">
+                        {editingRow?.labelNama || editingRow?.jenisBiaya || '-'}
+                      </span>
+                    </span>
+                    <span className="text-[#c9c2b4]">
+                      Nominal:{' '}
+                      <span className="text-emerald-300 font-semibold">
+                        {fmtRp(editingRow?.jumlahTagihan)}
+                      </span>
+                    </span>
+                  </div>
+                  <p className="text-[#a89c85]">
+                    Nominal, project, dan label dikunci. Lengkapi tanggal, jenis kas, rekening, dan
+                    tipe rekening agar masuk antrean Pembayaran Finance.
+                  </p>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs text-[#888]">Project *</label>
                   <select
                     required
+                    disabled={editingPengajuan}
                     value={form.projectId}
                     onChange={(e) => setForm((p) => ({ ...p, projectId: e.target.value }))}
-                    className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2"
+                    className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2 disabled:opacity-60"
                   >
                     <option value="">-- pilih project --</option>
                     {projects.map((p) => (
@@ -527,8 +627,9 @@ function InvoiceOperasionalPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs text-[#888]">Rekening</label>
+                  <label className="text-xs text-[#888]">Rekening {editingPengajuan ? '*' : ''}</label>
                   <select
+                    required={editingPengajuan}
                     value={form.rekeningBankId}
                     onChange={(e) =>
                       setForm((p) => ({
@@ -552,21 +653,24 @@ function InvoiceOperasionalPage() {
                 </div>
               </div>
 
-              <div>
-                <label className="text-xs text-[#888]">Jenis Biaya *</label>
-                <input
-                  required
-                  value={form.jenisBiaya}
-                  onChange={(e) => setForm((p) => ({ ...p, jenisBiaya: e.target.value }))}
-                  placeholder="Contoh: Biaya administrasi, sewa alat, biaya operasional lapangan"
-                  className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2"
-                />
-              </div>
+              {!editingPengajuan && (
+                <div>
+                  <label className="text-xs text-[#888]">Jenis Biaya *</label>
+                  <input
+                    required
+                    value={form.jenisBiaya}
+                    onChange={(e) => setForm((p) => ({ ...p, jenisBiaya: e.target.value }))}
+                    placeholder="Contoh: Biaya administrasi, sewa alat, biaya operasional lapangan"
+                    className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2"
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs text-[#888]">Tipe Rekening</label>
+                  <label className="text-xs text-[#888]">Tipe Rekening {editingPengajuan ? '*' : ''}</label>
                   <select
+                    required={editingPengajuan}
                     value={form.tipeRekeningId}
                     onChange={(e) => setForm((p) => ({ ...p, tipeRekeningId: e.target.value }))}
                     className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2"
@@ -579,16 +683,18 @@ function InvoiceOperasionalPage() {
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className="text-xs text-[#888]">Jumlah Dibayar</label>
-                  <input
-                    inputMode="numeric"
-                    value={formatDigitInput(form.jumlahDibayar)}
-                    onChange={(e) => setForm((p) => ({ ...p, jumlahDibayar: toDigits(e.target.value) }))}
-                    className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2"
-                    placeholder="0"
-                  />
-                </div>
+                {!editingPengajuan && (
+                  <div>
+                    <label className="text-xs text-[#888]">Jumlah Dibayar</label>
+                    <input
+                      inputMode="numeric"
+                      value={formatDigitInput(form.jumlahDibayar)}
+                      onChange={(e) => setForm((p) => ({ ...p, jumlahDibayar: toDigits(e.target.value) }))}
+                      className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2"
+                      placeholder="0"
+                    />
+                  </div>
+                )}
               </div>
 
               <div>
@@ -614,6 +720,9 @@ function InvoiceOperasionalPage() {
           </div>
         </div>
       )}
+
+      {/* PREVIEW BUKTI (tidak auto-open) */}
+      <BuktiPreviewModal row={previewRow} onClose={() => setPreviewRow(null)} />
     </div>
   );
 }

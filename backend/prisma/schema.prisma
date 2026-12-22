@@ -123,6 +123,8 @@ model User {
   verifiedInvoiceOperasional     InvoiceOperasional[]     @relation("VerifiedInvoiceOperasionalByUser")
   approvedInvoiceOperasional     InvoiceOperasional[]     @relation("ApprovedInvoiceOperasionalByUser")
   postedInvoiceOperasional       InvoiceOperasional[]     @relation("PostedInvoiceOperasionalByUser")
+  pengajuInvoiceOperasional      InvoiceOperasional[]     @relation("PengajuInvoiceOperasional")
+  rejectedInvoiceOperasional     InvoiceOperasional[]     @relation("RejectedInvoiceOperasionalByUser")
   requestedHabisPakai            PermintaanHabisPakai[]   @relation("RequestedHabisPakai")
   bukuBesarTransaksi             BukuBesarTransaksi[]     @relation("TransaksiBB")
   createdTasks                   TaskItem[]               @relation("TaskCreator")
@@ -1567,6 +1569,12 @@ enum InvoiceBayarStatus {
   PAID
 }
 
+// Sumber data Invoice Operasional: input manual Finance atau pengajuan dari Pelaksana
+enum SumberTagihan {
+  MANUAL
+  PENGAJUAN_TAGIHAN
+}
+
 enum MetodeBayar {
   TRANSFER
   CASH
@@ -1823,6 +1831,21 @@ model InvoicePenjualanKlien {
   @@index([postedById])
 }
 
+/// Master label khusus untuk Pengajuan Tagihan (Pelaksana).
+/// Label default (isDefault=true) tidak boleh dihapus.
+model LabelTagihan {
+  id        String   @id @default(cuid())
+  nama      String   @unique
+  isDefault Boolean  @default(false)
+  urutan    Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  invoiceOperasional InvoiceOperasional[]
+
+  @@map("label_tagihan")
+}
+
 model InvoiceOperasional {
   id             String                  @id @default(cuid())
   projectId      String
@@ -1837,6 +1860,24 @@ model InvoiceOperasional {
   sisaTagihan    Float                   @default(0)
   statusBayar    InvoiceBayarStatus      @default(UNPAID)
   approvalStatus ReturStatus             @default(PENDING)
+
+  // Sumber & data pengajuan tagihan (Pelaksana)
+  sumber           SumberTagihan @default(MANUAL)
+  namaPengajuan    String?
+  labelTagihanId   String?
+  labelTagihan     LabelTagihan? @relation(fields: [labelTagihanId], references: [id], onDelete: SetNull)
+  labelNama        String?
+  pengajuId        String?
+  pengaju          User?         @relation("PengajuInvoiceOperasional", fields: [pengajuId], references: [id], onDelete: SetNull)
+  buktiInvoiceUrl  String?
+  buktiGambar      Json?
+  rejectReason     String?       @db.Text
+  rejectedById     String?
+  rejectedBy       User?         @relation("RejectedInvoiceOperasionalByUser", fields: [rejectedById], references: [id], onDelete: SetNull)
+  rejectedAt       DateTime?
+  submittedAt      DateTime?
+  financeClearedAt DateTime?
+
   createdById    String?
   createdBy      User?                   @relation("CreatedInvoiceOperasionalByUser", fields: [createdById], references: [id])
   rekeningBankId String?

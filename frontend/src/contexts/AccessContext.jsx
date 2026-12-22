@@ -26,6 +26,7 @@ const TAB_MODULE = {
   'pembayaran-finance': 'finance',
   'invoice-penjualan': 'finance',
   'invoice-operasional': 'finance',
+  'pengajuan-tagihan': 'project',
   'buku-besar': 'finance',
   'transfer-bank': 'finance',
   'laporan-laba': 'finance',

@@ -16,11 +16,14 @@ import {
   Wrench,
   UserCheck,
   Info,
+  Eye,
 } from 'lucide-react';
 import Header from '../components/Header';
 import { purchasingService } from '../services/purchasingService';
 import invoicePenjualanService from '../services/invoicePenjualanService';
 import { toast, confirmDialog } from '../components/ToastHost';
+import BuktiPreviewModal from '../components/BuktiPreviewModal';
+import { parseBuktiGambar } from '../utils/buktiHelper';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
@@ -67,6 +70,8 @@ const PermintaanBayarPage = () => {
 
   // Modal Detail
   const [detailModalItem, setDetailModalItem] = useState(null);
+  // Preview bukti pengajuan tagihan
+  const [previewRow, setPreviewRow] = useState(null);
 
   const fetchPembayarans = useCallback(async () => {
     setLoading(true);
@@ -98,8 +103,17 @@ const PermintaanBayarPage = () => {
         tipeRekeningId: row.tipeRekeningId,
         rekeningBank: row.rekeningBank,
         tipeRekening: row.tipeRekening,
-        supplier: { name: row.jenisBiaya || 'Operasional' },
+        supplier: { name: row.namaPengajuan || row.jenisBiaya || 'Operasional' },
         pihak: row.project?.client?.name || row.project?.name || 'Operasional',
+        // Data pengajuan tagihan (Pelaksana)
+        sumber: row.sumber || 'MANUAL',
+        namaPengajuan: row.namaPengajuan || null,
+        labelNama: row.labelNama || null,
+        pengaju: row.pengaju || null,
+        financeClearedAt: row.financeClearedAt || null,
+        rejectReason: row.rejectReason || null,
+        buktiInvoiceUrl: row.buktiInvoiceUrl || null,
+        buktiGambar: row.buktiGambar || null,
         rawOperasional: row,
       }));
 
@@ -168,6 +182,8 @@ const PermintaanBayarPage = () => {
     return pembayarans.filter((p) => {
       // Hanya tampilkan jika sudah diajukan bayar
       if (!hasPaymentAction(p)) return false;
+      // Pengajuan tagihan yang belum "clear" di Invoice Operasional belum boleh masuk antrean
+      if (p.isOperasional && p.sumber === 'PENGAJUAN_TAGIHAN' && !p.financeClearedAt) return false;
       const kategori = String(
         p.jenisPembayaran ||
           p.kategoriPembayaran ||
@@ -754,6 +770,11 @@ const PermintaanBayarPage = () => {
                             >
                               {isOperasional ? 'OPERASIONAL' : isJasa ? 'JASA / SUBCON' : 'MATERIAL'}
                             </span>
+                            {item.isOperasional && item.sumber === 'PENGAJUAN_TAGIHAN' && (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/40">
+                                Pengajuan Tagihan
+                              </span>
+                            )}
                           </div>
                           <div className="font-medium text-[#f2ead9]">
                             {pihakName}
@@ -902,6 +923,17 @@ const PermintaanBayarPage = () => {
                                 <span>Kas/Bank Terposting</span>
                               </div>
                             )}
+
+                            {item.isOperasional &&
+                              item.sumber === 'PENGAJUAN_TAGIHAN' &&
+                              (item.buktiInvoiceUrl || parseBuktiGambar(item.buktiGambar).length > 0) && (
+                                <button
+                                  onClick={() => setPreviewRow(item)}
+                                  className="text-[11px] text-purple-300 hover:text-purple-200 transition-colors flex items-center gap-1"
+                                >
+                                  <Eye size={12} /> Lihat Bukti
+                                </button>
+                              )}
 
                             <button
                               onClick={() => setDetailModalItem(item)}
@@ -1095,6 +1127,9 @@ const PermintaanBayarPage = () => {
           </div>
         </div>
       )}
+
+      {/* PREVIEW BUKTI PENGAJUAN TAGIHAN (tidak auto-open) */}
+      <BuktiPreviewModal row={previewRow} onClose={() => setPreviewRow(null)} />
     </div>
   );
 };

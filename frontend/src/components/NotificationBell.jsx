@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Bell, FileCheck2, Wallet, ChevronRight } from 'lucide-react';
+import { Bell, FileCheck2, Wallet, ChevronRight, ReceiptText } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { poService } from '../services/poService';
 import { purchasingService } from '../services/purchasingService';
+import { pengajuanTagihanService } from '../services/pengajuanTagihanService';
 
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
@@ -23,7 +24,7 @@ const fmtRp = (n) =>
 const NotificationBell = ({ onNavigate }) => {
   const { user, token, isLoading: authLoading } = useAuth();
   const [open, setOpen] = useState(false);
-  const [data, setData] = useState({ poFinance: [], poAtasan: [], pjFinance: [], pjAtasan: [], pbWarning: [] });
+  const [data, setData] = useState({ poFinance: [], poAtasan: [], pjFinance: [], pjAtasan: [], pbWarning: [], ptFinance: [], ptAtasan: [] });
   const wrapRef = useRef(null);
 
   const role = user?.role || '';
@@ -38,12 +39,14 @@ const NotificationBell = ({ onNavigate }) => {
     try {
       // Penting: tanpa projectId. Ini inbox lintas proyek — jumlahnya
       // dipakai badge, dan tiap item bawa proyeknya sendiri.
-      const [poF, poA, pjF, pjA, pbSup] = await Promise.all([
+      const [poF, poA, pjF, pjA, pbSup, ptF, ptA] = await Promise.all([
         isFinance ? poService.getInboxFinance().catch(() => []) : Promise.resolve([]),
         isAtasan ? poService.getInboxAtasan().catch(() => []) : Promise.resolve([]),
         isFinance ? purchasingService.getInboxFinancePengajuan().catch(() => []) : Promise.resolve([]),
         isAtasan ? purchasingService.getInboxAtasanPengajuan().catch(() => []) : Promise.resolve([]),
         isFinance ? purchasingService.getPembayaranSupplier().catch(() => []) : Promise.resolve([]),
+        isFinance ? pengajuanTagihanService.getInboxFinance().catch(() => []) : Promise.resolve([]),
+        isAtasan ? pengajuanTagihanService.getInboxAtasan().catch(() => []) : Promise.resolve([]),
       ]);
       const arr = (d) => (Array.isArray(d) ? d : []);
       
@@ -63,6 +66,8 @@ const NotificationBell = ({ onNavigate }) => {
         pjFinance: arr(pjF),
         pjAtasan: arr(pjA),
         pbWarning,
+        ptFinance: arr(ptF),
+        ptAtasan: arr(ptA),
       });
     } catch {
       /* diam — notifikasi tidak boleh bikin halaman error */
@@ -83,9 +88,19 @@ const NotificationBell = ({ onNavigate }) => {
     return () => document.removeEventListener('mousedown', luar);
   }, []);
 
-  const totalFinance = data.poFinance.length + data.pjFinance.length + (data.pbWarning?.length || 0);
-  const totalAtasan = data.poAtasan.length + data.pjAtasan.length;
+  const totalFinance =
+    data.poFinance.length +
+    data.pjFinance.length +
+    (data.pbWarning?.length || 0) +
+    (data.ptFinance?.length || 0);
+  const totalAtasan =
+    data.poAtasan.length + data.pjAtasan.length + (data.ptAtasan?.length || 0);
   const total = totalFinance + totalAtasan;
+
+  // Pengajuan tagihan: pisahkan yang belum clear (perlu dilengkapi di Invoice Operasional)
+  // dan yang sudah clear (siap diverifikasi di Pembayaran Finance).
+  const ptPerluDilengkapi = (data.ptFinance || []).filter((r) => !r.financeClearedAt);
+  const ptSiapVerifikasi = (data.ptFinance || []).filter((r) => r.financeClearedAt);
 
   const buka = (tab, projectId) => {
     setOpen(false);
@@ -192,6 +207,26 @@ const NotificationBell = ({ onNavigate }) => {
                         onClick={() => buka('pembayaran-supplier')}
                       />
                     )}
+                    {ptPerluDilengkapi.length > 0 && (
+                      <Baris
+                        icon={ReceiptText}
+                        warna="text-[#38bdf8]"
+                        jumlah={ptPerluDilengkapi.length}
+                        judul="pengajuan tagihan perlu dilengkapi"
+                        sub={`Terbaru: ${ptPerluDilengkapi[0]?.namaPengajuan || '-'} — ${fmtRp(ptPerluDilengkapi[0]?.jumlahTagihan)}`}
+                        onClick={() => buka('invoice-operasional')}
+                      />
+                    )}
+                    {ptSiapVerifikasi.length > 0 && (
+                      <Baris
+                        icon={ReceiptText}
+                        warna="text-[#38bdf8]"
+                        jumlah={ptSiapVerifikasi.length}
+                        judul="pengajuan tagihan siap diverifikasi"
+                        sub={`Terbaru: ${ptSiapVerifikasi[0]?.namaPengajuan || '-'} — ${fmtRp(ptSiapVerifikasi[0]?.jumlahTagihan)}`}
+                        onClick={() => buka('pembayaran-finance')}
+                      />
+                    )}
                   </>
                 )}
               </>
@@ -234,6 +269,16 @@ const NotificationBell = ({ onNavigate }) => {
                         judul="pengajuan bayar menunggu approval"
                         sub={`Terbaru: ${data.pjAtasan[0]?.noPengajuan || '-'} — ${fmtRp(data.pjAtasan[0]?.totalTagihan)}`}
                         onClick={() => buka('pengajuan-bayar', data.pjAtasan[0]?.projectId)}
+                      />
+                    )}
+                    {data.ptAtasan?.length > 0 && (
+                      <Baris
+                        icon={ReceiptText}
+                        warna="text-[#4ade80]"
+                        jumlah={data.ptAtasan.length}
+                        judul="pengajuan tagihan menunggu approval"
+                        sub={`Terbaru: ${data.ptAtasan[0]?.namaPengajuan || '-'} — ${fmtRp(data.ptAtasan[0]?.jumlahTagihan)}`}
+                        onClick={() => buka('permintaan-bayar')}
                       />
                     )}
                   </>
