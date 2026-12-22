@@ -98,8 +98,15 @@ const PermintaanBayarPage = () => {
         tipeRekeningId: row.tipeRekeningId,
         rekeningBank: row.rekeningBank,
         tipeRekening: row.tipeRekening,
-        supplier: { name: row.jenisBiaya || 'Operasional' },
+        supplier: { name: row.namaPengajuan || row.jenisBiaya || 'Operasional' },
         pihak: row.project?.client?.name || row.project?.name || 'Operasional',
+        // Data pengajuan tagihan (Pelaksana)
+        sumber: row.sumber || 'MANUAL',
+        namaPengajuan: row.namaPengajuan || null,
+        labelNama: row.labelNama || null,
+        pengaju: row.pengaju || null,
+        financeClearedAt: row.financeClearedAt || null,
+        rejectReason: row.rejectReason || null,
         rawOperasional: row,
       }));
 
@@ -168,6 +175,8 @@ const PermintaanBayarPage = () => {
     return pembayarans.filter((p) => {
       // Hanya tampilkan jika sudah diajukan bayar
       if (!hasPaymentAction(p)) return false;
+      // Pengajuan tagihan yang belum "clear" di Invoice Operasional belum boleh masuk antrean
+      if (p.isOperasional && p.sumber === 'PENGAJUAN_TAGIHAN' && !p.financeClearedAt) return false;
       const kategori = String(
         p.jenisPembayaran ||
           p.kategoriPembayaran ||
@@ -754,6 +763,11 @@ const PermintaanBayarPage = () => {
                             >
                               {isOperasional ? 'OPERASIONAL' : isJasa ? 'JASA / SUBCON' : 'MATERIAL'}
                             </span>
+                            {item.isOperasional && item.sumber === 'PENGAJUAN_TAGIHAN' && (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/40">
+                                Pengajuan Tagihan
+                              </span>
+                            )}
                           </div>
                           <div className="font-medium text-[#f2ead9]">
                             {pihakName}

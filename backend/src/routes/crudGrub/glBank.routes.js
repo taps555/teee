@@ -1276,7 +1276,7 @@ async function getLabaRugiData({ projectId, dari, sampai }) {
       },
       invoicePenjualanDesain: { select: { id: true, noInvoice: true } },
       invoicePenjualanKlien: { select: { id: true, noInvoice: true, termLabel: true } },
-      invoiceOperasional: { select: { id: true, noInvoice: true, jenisBiaya: true } },
+      invoiceOperasional: { select: { id: true, noInvoice: true, jenisBiaya: true, sumber: true, namaPengajuan: true, labelNama: true } },
     },
   });
 
@@ -1345,6 +1345,13 @@ async function getLabaRugiData({ projectId, dari, sampai }) {
         }
         pendapatan.totalPendapatan += nom;
       } else if (r.jenis === "KELUAR") {
+        // Pengajuan tagihan Pelaksana (di luar SPK/kontrak) SELALU masuk Operasional,
+        // apa pun labelnya — dicek sebelum klasifikasi Jasa/Material.
+        const isPengajuanTagihan =
+          r.sumberTransaksi === "PENGAJUAN_TAGIHAN" ||
+          (r.invoiceOperasional &&
+            r.invoiceOperasional.some((inv) => inv.sumber === "PENGAJUAN_TAGIHAN"));
+
         const isJasa =
           r.purchaseOrder?.kategoriPO === "JASA" ||
           r.pembayaran?.purchaseOrder?.kategoriPO === "JASA" ||
@@ -1362,7 +1369,10 @@ async function getLabaRugiData({ projectId, dari, sampai }) {
           r.pembayaran?.purchaseOrder ||
           /material|bahan|alat|sewa/i.test(ket);
 
-        if (isJasa) {
+        if (isPengajuanTagihan) {
+          pengeluaran.operasional.push(r);
+          pengeluaran.subtotalOperasional += nom;
+        } else if (isJasa) {
           pengeluaran.jasa.push(r);
           pengeluaran.subtotalJasa += nom;
         } else if (isOperasional) {

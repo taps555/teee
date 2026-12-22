@@ -431,6 +431,7 @@ async function postToGl({
   pihak,
   keterangan,
   projectId,
+  sumberTransaksi = "SISTEM",
 }) {
   const resolvedNominal = num(nominal);
   if (resolvedNominal <= 0) {
@@ -463,7 +464,7 @@ async function postToGl({
     tipeRekeningId: tipeRekeningId || rekeningInfo.rekening?.tipeRekeningId || null,
     projectId: projectId || null,
     rekeningBankId: rekeningInfo.rekening?.id || null,
-    sumberTransaksi: "SISTEM",
+    sumberTransaksi,
     createdById: validCreatedById,
   });
 }
@@ -502,6 +503,10 @@ const includeOperasional = {
   verifiedBy: { select: { id: true, name: true, role: true } },
   approvedBy: { select: { id: true, name: true, role: true } },
   postedBy: { select: { id: true, name: true, role: true } },
+  // Data pengajuan tagihan (Pelaksana)
+  labelTagihan: { select: { id: true, nama: true, isDefault: true, urutan: true } },
+  pengaju: { select: { id: true, name: true, role: true } },
+  rejectedBy: { select: { id: true, name: true, role: true } },
   glTransaksi: true,
 };
 
@@ -1662,6 +1667,7 @@ router.post("/invoice-operasional", async (req, res) => {
         sisaTagihan: payment.sisaTagihan,
         statusBayar: payment.statusBayar,
         approvalStatus: "PENDING",
+        sumber: "MANUAL",
         keterangan: keterangan || null,
       },
       include: includeOperasional,
@@ -1686,6 +1692,55 @@ router.put("/invoice-operasional/:id", async (req, res) => {
 
     if (existing.postedToGl) {
       return res.status(400).json({ error: "Invoice sudah diposting ke GL dan tidak bisa diubah." });
+    }
+
+    // ------------------------------------------------------------
+    // Baris PENGJUAN TAGIHAN: Finance hanya melengkapi data
+    // pelengkap. Nominal, project, jenis biaya, dan nomor invoice
+    // tidak boleh diubah (hanya boleh diedit Pelaksana saat Ditolak).
+    // ------------------------------------------------------------
+    if (existing.sumber === "PENGAJUAN_TAGIHAN") {
+      if (existing.approvalStatus !== "PENDING") {
+        return res.status(400).json({
+          error: "Pengajuan tagihan hanya bisa dilengkapi saat status Menunggu Finance.",
+        });
+      }
+
+      const tanggal = req.body.tanggal ? parseDate(req.body.tanggal) : existing.tanggal;
+      const jenisKas =
+        req.body.jenisKas !== undefined
+          ? String(req.body.jenisKas || "").toUpperCase() === "MASUK"
+            ? "MASUK"
+            : "KELUAR"
+          : existing.jenisKas;
+      const rekeningBankId =
+        req.body.rekeningBankId !== undefined
+          ? req.body.rekeningBankId || null
+          : existing.rekeningBankId;
+      const tipeRekeningId =
+        req.body.tipeRekeningId !== undefined
+          ? req.body.tipeRekeningId || null
+          : existing.tipeRekeningId;
+      const keterangan =
+        req.body.keterangan !== undefined ? req.body.keterangan || null : existing.keterangan;
+
+      // "Clear" = tanggal, jenis kas, rekening bank, tipe rekening terisi
+      const isClear = Boolean(tanggal && jenisKas && rekeningBankId && tipeRekeningId);
+
+      const updated = await prisma.invoiceOperasional.update({
+        where: { id: existing.id },
+        data: {
+          tanggal,
+          jenisKas,
+          rekeningBankId,
+          tipeRekeningId,
+          keterangan,
+          financeClearedAt: isClear ? existing.financeClearedAt || new Date() : null,
+        },
+        include: includeOperasional,
+      });
+
+      return res.json({ message: "Data invoice operasional berhasil dilengkapi.", data: updated });
     }
 
     const nilaiDibayar = Math.max(
@@ -1754,6 +1809,13 @@ router.put("/invoice-operasional/:id/approve-finance", async (req, res) => {
       return res.status(400).json({ error: "Hanya invoice berstatus PENDING yang bisa diverifikasi Finance." });
     }
 
+    if (existing.sumber === "PENGAJUAN_TAGIHAN" && !existing.financeClearedAt) {
+      return res.status(400).json({
+        error:
+          "Data invoice operasional belum lengkap. Lengkapi tanggal, jenis kas, rekening bank, dan tipe rekening terlebih dahulu.",
+      });
+    }
+
     const updated = await prisma.invoiceOperasional.update({
       where: { id: req.params.id },
       data: {
@@ -1807,6 +1869,26 @@ router.put("/invoice-operasional/:id/reject", async (req, res) => {
     if (!existing) return res.status(404).json({ error: "Invoice tidak ditemukan." });
     if (existing.postedToGl) return res.status(400).json({ error: "Invoice sudah diposting ke GL dan tidak bisa ditolak." });
 
+    if (existing.sumber === "PENGAJUAN_TAGIHAN") {
+      const reason = String(req.body?.reason || "").trim();
+      if (!reason) {
+        return res.status(400).json({ error: "Alasan penolakan wajib diisi." });
+      }
+
+      const updated = await prisma.invoiceOperasional.update({
+        where: { id: req.params.id },
+        data: {
+          approvalStatus: "REJECTED",
+          rejectReason: reason,
+          rejectedById: getUserId(req),
+          rejectedAt: new Date(),
+        },
+        include: includeOperasional,
+      });
+
+      return res.json({ message: "Pengajuan tagihan ditolak.", data: updated });
+    }
+
     const updated = await prisma.invoiceOperasional.update({
       where: { id: req.params.id },
       data: {
@@ -1837,8 +1919,29 @@ router.post("/invoice-operasional/:id/post-gl", async (req, res) => {
     }
     if (existing.postedToGl) return res.status(400).json({ error: "Invoice sudah diposting ke GL." });
 
-    const nominal = num(req.body.nominal, existing.jumlahDibayar || existing.jumlahTagihan);
+    const isPengajuanTagihan = existing.sumber === "PENGAJUAN_TAGIHAN";
+
+    let nominal;
+    if (isPengajuanTagihan) {
+      const requested = req.body.nominal !== undefined ? num(req.body.nominal) : null;
+      if (requested !== null && Math.abs(requested - num(existing.jumlahTagihan)) > 0.01) {
+        return res.status(400).json({
+          error: "Pengajuan tagihan harus dibayar penuh sesuai nominal pengajuan.",
+        });
+      }
+      nominal = num(existing.jumlahTagihan);
+    } else {
+      nominal = num(req.body.nominal, existing.jumlahDibayar || existing.jumlahTagihan);
+    }
     const jenis = existing.jenisKas === "MASUK" ? "MASUK" : "KELUAR";
+
+    const keterangan = isPengajuanTagihan
+      ? `Pengajuan Tagihan - ${existing.labelNama || existing.jenisBiaya || "-"} - ${existing.namaPengajuan || existing.noInvoice}${
+          req.body.keterangan ? ` - ${req.body.keterangan}` : ""
+        }`
+      : req.body.keterangan ||
+        existing.keterangan ||
+        `Posting invoice operasional ${existing.noInvoice} (${existing.jenisBiaya})`;
 
     const transaksi = await postToGl({
       req,
@@ -1849,12 +1952,12 @@ router.post("/invoice-operasional/:id/post-gl", async (req, res) => {
       jenis,
       nominal,
       noReferensi: existing.noInvoice,
-      pihak: existing.project?.name || "Project",
-      keterangan:
-        req.body.keterangan ||
-        existing.keterangan ||
-        `Posting invoice operasional ${existing.noInvoice} (${existing.jenisBiaya})`,
+      pihak: isPengajuanTagihan
+        ? existing.namaPengajuan || existing.project?.name || "Project"
+        : existing.project?.name || "Project",
+      keterangan,
       projectId: existing.projectId,
+      sumberTransaksi: isPengajuanTagihan ? "PENGAJUAN_TAGIHAN" : "SISTEM",
     });
 
     const payment = derivePayment(existing.jumlahTagihan, Math.max(num(existing.jumlahDibayar), nominal));

@@ -37,6 +37,7 @@ const PembayaranMaterialPage = lazy(() => import("./pages/PembayaranMaterialPage
 const PembayaranFinancePage = lazy(() => import("./pages/PembayaranFinancePage"));
 const InvoicePenjualanPage = lazy(() => import("./pages/InvoicePenjualanPage"));
 const InvoiceOperasionalPage = lazy(() => import("./pages/InvoiceOperasionalPage"));
+const PengajuanTagihanPage = lazy(() => import("./pages/PengajuanTagihanPage"));
 const LaporanHarianPage = lazy(() => import("./pages/LaporanHarianPage"));
 const ComplaintPage = lazy(() => import("./pages/ComplaintPage"));
 const PrintPOPage = lazy(() => import("./pages/PrintPOPage"));
@@ -71,7 +72,7 @@ function App() {
     const validTabs = [
       'dashboard', 'project-board', 'task-board', 'upload-hspk', 'data-survey',
       'bv', 'backup-volume', 'rab', 'spk-client', 'spk-subcon', 'finance', 'pembelian-siap-pakai', 'po-material', 'po-jasa', 'kelola-jasa',
-      'retur-pembelian', 'pengajuan-bayar', 'permintaan-bayar', 'pembayaran-supplier', 'invoice-supplier', 'pembayaran-jasa', 'invoice-jasa', 'pembayaran-finance', 'invoice-penjualan', 'invoice-operasional',
+      'retur-pembelian', 'pengajuan-bayar', 'permintaan-bayar', 'pembayaran-supplier', 'invoice-supplier', 'pembayaran-jasa', 'invoice-jasa', 'pembayaran-finance', 'invoice-penjualan', 'invoice-operasional', 'pengajuan-tagihan',
       'laporan-harian', 'global-schedule', 'time-schedule', 'join-opname', 'join-opname-subcon', 'bast', 'complain',
       'item-tracking', 'habis-pakai', 'buku-besar', 'work-categories', 'hspk-editor', 'transfer-bank', 'laporan-laba', 'settings'
     ];
@@ -220,6 +221,7 @@ function App() {
             )}
             {activeTab === "invoice-penjualan" && <InvoicePenjualanPage />}
             {activeTab === "invoice-operasional" && <InvoiceOperasionalPage />}
+            {activeTab === "pengajuan-tagihan" && <PengajuanTagihanPage />}
             {activeTab === "laporan-harian" && <LaporanHarianPage />}
             {activeTab === "global-schedule" && <GlobalSchedulePage />}
             {activeTab === "time-schedule" && (

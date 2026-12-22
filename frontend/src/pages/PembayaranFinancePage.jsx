@@ -113,8 +113,17 @@ const PembayaranFinancePage = () => {
         tipeRekeningId: row.tipeRekeningId,
         rekeningBank: row.rekeningBank,
         tipeRekening: row.tipeRekening,
-        supplier: { name: row.jenisBiaya || 'Operasional' },
+        supplier: { name: row.namaPengajuan || row.jenisBiaya || 'Operasional' },
         pihak: row.project?.client?.name || row.project?.name || 'Operasional',
+        // Data pengajuan tagihan (Pelaksana)
+        sumber: row.sumber || 'MANUAL',
+        namaPengajuan: row.namaPengajuan || null,
+        labelNama: row.labelNama || null,
+        pengaju: row.pengaju || null,
+        financeClearedAt: row.financeClearedAt || null,
+        rejectReason: row.rejectReason || null,
+        buktiInvoiceUrl: row.buktiInvoiceUrl || null,
+        buktiGambar: row.buktiGambar || null,
         rawOperasional: row,
       }));
 
@@ -202,6 +211,8 @@ const PembayaranFinancePage = () => {
     return pembayarans.filter((p) => {
       // Hanya tampilkan jika sudah ada aksi pembayaran dari Invoice Supplier / Jasa / Operasional
       if (!hasPaymentAction(p)) return false;
+      // Pengajuan tagihan yang belum "clear" di Invoice Operasional belum boleh masuk antrean
+      if (p.isOperasional && p.sumber === 'PENGAJUAN_TAGIHAN' && !p.financeClearedAt) return false;
       const kategori = String(
         p.jenisPembayaran ||
           p.kategoriPembayaran ||
@@ -686,6 +697,11 @@ const PembayaranFinancePage = () => {
                             >
                               {isOperasional ? 'OPERASIONAL' : isJasa ? 'JASA / SUBCON' : 'MATERIAL'}
                             </span>
+                            {item.isOperasional && item.sumber === 'PENGAJUAN_TAGIHAN' && (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/40">
+                                Pengajuan Tagihan
+                              </span>
+                            )}
                           </div>
                           <div className="font-medium text-[#f2ead9]">
                             {pihakName}
@@ -939,18 +955,39 @@ const PembayaranFinancePage = () => {
                   <input
                     type="text"
                     required
+                    readOnly={
+                      selectedPembayaran?.isOperasional &&
+                      selectedPembayaran?.sumber === 'PENGAJUAN_TAGIHAN'
+                    }
                     value={
                       postingData.nominal
                         ? Number(postingData.nominal).toLocaleString('id-ID')
                         : ''
                     }
                     onChange={(e) => {
+                      if (
+                        selectedPembayaran?.isOperasional &&
+                        selectedPembayaran?.sumber === 'PENGAJUAN_TAGIHAN'
+                      ) {
+                        return;
+                      }
                       const raw = e.target.value.replace(/\D/g, '');
                       setPostingData({ ...postingData, nominal: raw });
                     }}
-                    className="w-full pl-10 pr-3 py-2 bg-[#1b1915] border border-[#2a2a2a] focus:border-[#d4af37] rounded-xl text-sm font-bold text-white outline-none"
+                    className={`w-full pl-10 pr-3 py-2 bg-[#1b1915] border border-[#2a2a2a] focus:border-[#d4af37] rounded-xl text-sm font-bold text-white outline-none ${
+                      selectedPembayaran?.isOperasional &&
+                      selectedPembayaran?.sumber === 'PENGAJUAN_TAGIHAN'
+                        ? 'opacity-70 cursor-not-allowed'
+                        : ''
+                    }`}
                   />
                 </div>
+                {selectedPembayaran?.isOperasional &&
+                  selectedPembayaran?.sumber === 'PENGAJUAN_TAGIHAN' && (
+                    <p className="text-[10px] text-yellow-400 mt-1">
+                      Pengajuan tagihan wajib dibayar penuh sesuai nominal pengajuan.
+                    </p>
+                  )}
               </div>
 
               {/* Tipe Akun Kas / Bank */}

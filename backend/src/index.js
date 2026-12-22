@@ -195,6 +195,7 @@ app.use(
   "/api",
   require("./routes/crudGrub/invoicePenjualanOperasional.routes"),
 );
+app.use("/api", require("./routes/crudGrub/pengajuanTagihan.routes"));
 app.use("/api/gl-bank", require("./routes/crudGrub/glBank.routes"));
 
 // 404 Handler untuk route yang tidak ditemukan
@@ -223,6 +224,76 @@ async function ensureSchemaColumns() {
     await prisma.$executeRawUnsafe(
       'ALTER TABLE "JobComponent" ADD COLUMN IF NOT EXISTS "order" INTEGER NOT NULL DEFAULT 0',
     );
+
+    // ---- Pengajuan Tagihan (Pelaksana) ----
+    await prisma.$executeRawUnsafe(
+      `DO $$ BEGIN CREATE TYPE "SumberTagihan" AS ENUM ('MANUAL', 'PENGAJUAN_TAGIHAN'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;`,
+    );
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "label_tagihan" (
+        "id" TEXT NOT NULL,
+        "nama" TEXT NOT NULL,
+        "isDefault" BOOLEAN NOT NULL DEFAULT false,
+        "urutan" INTEGER NOT NULL DEFAULT 0,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL,
+        CONSTRAINT "label_tagihan_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await prisma.$executeRawUnsafe(
+      'CREATE UNIQUE INDEX IF NOT EXISTS "label_tagihan_nama_key" ON "label_tagihan"("nama")',
+    );
+    const pengajuanColumns = [
+      ['sumber', '"SumberTagihan" NOT NULL DEFAULT \'MANUAL\''],
+      ['namaPengajuan', 'TEXT'],
+      ['labelTagihanId', 'TEXT'],
+      ['labelNama', 'TEXT'],
+      ['pengajuId', 'TEXT'],
+      ['buktiInvoiceUrl', 'TEXT'],
+      ['buktiGambar', 'JSONB'],
+      ['rejectReason', 'TEXT'],
+      ['rejectedById', 'TEXT'],
+      ['rejectedAt', 'TIMESTAMP(3)'],
+      ['submittedAt', 'TIMESTAMP(3)'],
+      ['financeClearedAt', 'TIMESTAMP(3)'],
+    ];
+    for (const [col, def] of pengajuanColumns) {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "InvoiceOperasional" ADD COLUMN IF NOT EXISTS "${col}" ${def}`,
+      );
+    }
+    await prisma.$executeRawUnsafe(`
+      DO $$ BEGIN
+        ALTER TABLE "InvoiceOperasional" ADD CONSTRAINT "InvoiceOperasional_labelTagihanId_fkey"
+          FOREIGN KEY ("labelTagihanId") REFERENCES "label_tagihan"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+      EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+    `);
+    await prisma.$executeRawUnsafe(`
+      DO $$ BEGIN
+        ALTER TABLE "InvoiceOperasional" ADD CONSTRAINT "InvoiceOperasional_pengajuId_fkey"
+          FOREIGN KEY ("pengajuId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+      EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+    `);
+    await prisma.$executeRawUnsafe(`
+      DO $$ BEGIN
+        ALTER TABLE "InvoiceOperasional" ADD CONSTRAINT "InvoiceOperasional_rejectedById_fkey"
+          FOREIGN KEY ("rejectedById") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+      EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+    `);
+    await prisma.$executeRawUnsafe(`
+      INSERT INTO "label_tagihan" ("id", "nama", "isDefault", "urutan", "createdAt", "updatedAt") VALUES
+      ('lbl_transportasi', 'Transportasi', true, 1, NOW(), NOW()),
+      ('lbl_bensin', 'Bensin', true, 2, NOW(), NOW()),
+      ('lbl_akomodasi', 'Akomodasi', true, 3, NOW(), NOW()),
+      ('lbl_makan_lembur', 'Makan Lembur', true, 4, NOW(), NOW()),
+      ('lbl_borongan_sipil', 'Biaya Jasa Borongan Sipil', true, 5, NOW(), NOW()),
+      ('lbl_borongan_interior', 'Biaya Jasa Borongan Interior', true, 6, NOW(), NOW()),
+      ('lbl_borongan_mep', 'Biaya Jasa Borongan MEP', true, 7, NOW(), NOW()),
+      ('lbl_borongan_kaca_aluminium', 'Biaya Jasa Borongan Kaca dan Aluminium', true, 8, NOW(), NOW()),
+      ('lbl_borongan_besi', 'Biaya Jasa Borongan Besi', true, 9, NOW(), NOW()),
+      ('lbl_borongan_pembersihan', 'Biaya Jasa Borongan Pembersihan', true, 10, NOW(), NOW())
+      ON CONFLICT ("nama") DO NOTHING;
+    `);
   } catch (error) {
     console.error("ensureSchemaColumns error:", error.message);
   }
