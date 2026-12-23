@@ -113,6 +113,7 @@ function serializeRequestItem(item) {
       unit: poItem.unit || item.unit,
       description: poItem.description || item.itemName,
       isRejected: Boolean(poItem.isRejected),
+      rejectReason: poItem.purchaseOrder?.rejectReason || null,
     })),
   };
 }
@@ -347,6 +348,7 @@ async function listRequests(projectId, { db = prisma } = {}) {
                   status: true,
                   tanggal: true,
                   supplier: { select: { name: true } },
+                  rejectReason: true,
                 },
               },
             },
@@ -376,6 +378,7 @@ async function getRequestHeader(headerId, { db = prisma } = {}) {
                   status: true,
                   tanggal: true,
                   supplier: { select: { name: true } },
+                  rejectReason: true,
                 },
               },
             },
@@ -413,6 +416,26 @@ function parseDate(value) {
   if (!value) return null;
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function toDateKey(value) {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function isBeforeToday(value) {
+  const key = toDateKey(value);
+  if (!key) return false;
+  return key < toDateKey(new Date());
+}
+
+function assertNotBeforeToday(value, label) {
+  if (isBeforeToday(value)) {
+    const error = new Error(`${label} tidak boleh sebelum tanggal hari ini.`);
+    error.statusCode = 400;
+    throw error;
+  }
 }
 
 function normalizeManualItems(manualItems = []) {
@@ -470,6 +493,9 @@ async function createRequest({ projectId, tanggalDibutuhkan, targets, manualItem
     const error = new Error("Tanggal barang harus datang wajib diisi untuk baris pekerjaan RAB.");
     error.statusCode = 400;
     throw error;
+  }
+  if (headerDate) {
+    assertNotBeforeToday(headerDate, "Tanggal barang harus datang");
   }
 
   const project = await db.project.findUnique({ where: { id: projectId }, select: { id: true } });
@@ -578,6 +604,7 @@ async function createRequest({ projectId, tanggalDibutuhkan, targets, manualItem
       error.statusCode = 400;
       throw error;
     }
+    assertNotBeforeToday(itemDate, `Tanggal item manual "${manual.itemName}"`);
     itemsToCreate.push({
       projectId,
       type: "MANUAL",
@@ -617,6 +644,7 @@ async function createRequest({ projectId, tanggalDibutuhkan, targets, manualItem
                   status: true,
                   tanggal: true,
                   supplier: { select: { name: true } },
+                  rejectReason: true,
                 },
               },
             },
@@ -644,6 +672,7 @@ async function updateRequestDate(headerId, tanggalDibutuhkan, { db = prisma } = 
     error.statusCode = 400;
     throw error;
   }
+  assertNotBeforeToday(newDate, "Tanggal barang harus datang");
 
   await db.$transaction(async (tx) => {
     await tx.materialRequestPelaksana.update({

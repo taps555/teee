@@ -40,6 +40,23 @@ function buildRequestFields(item, reqMeta) {
 }
 
 /**
+ * Total qty PO aktif (non-REJECTED) yang sudah menaut ke satu request item pelaksana.
+ * Dipakai untuk mencegah request item di-PO ulang setelah qty terpenuhi.
+ */
+async function getActiveOrderedQtyForRequestItem(requestItemId, { excludePoId = null } = {}) {
+  const rows = await prisma.purchaseOrderItem.findMany({
+    where: {
+      requestItemId,
+      isRejected: false,
+      ...(excludePoId ? { poId: { not: excludePoId } } : {}),
+      purchaseOrder: { status: { not: "REJECTED" } },
+    },
+    select: { qty: true },
+  });
+  return rows.reduce((sum, r) => sum + Number(r.qty || 0), 0);
+}
+
+/**
  * Hitung ulang status penerimaan satu MaterialRequestItem dari total receivedVolume
  * semua PurchaseOrderItem miliknya. Dipakai endpoint /receive.
  */
@@ -750,6 +767,19 @@ router.post("/po", verifyToken, async (req, res) => {
     });
     if (exclusionError) {
       return res.status(exclusionError.status).json({ error: exclusionError.error });
+    }
+
+    // Cegah request item yang sudah terpenuhi di-PO ulang.
+    for (const item of normalizedItems) {
+      if (!item.requestItemId) continue;
+      const ri = requestItemMap.get(item.requestItemId);
+      if (!ri) continue;
+      const existingOrdered = await getActiveOrderedQtyForRequestItem(ri.id);
+      if (existingOrdered + 1e-9 >= Number(ri.qty || 0)) {
+        return res.status(400).json({
+          error: `Baris permintaan "${ri.itemName}" sudah selesai di-PO dan tidak bisa di-PO lagi.`,
+        });
+      }
     }
 
     if (isPoJasa) {
@@ -1802,6 +1832,19 @@ router.put("/po/:id", verifyToken, async (req, res) => {
     });
     if (exclusionError) {
       return res.status(exclusionError.status).json({ error: exclusionError.error });
+    }
+
+    // Cegah request item yang sudah terpenuhi (oleh PO lain) di-PO ulang.
+    for (const item of normalizedItems) {
+      if (!item.requestItemId) continue;
+      const ri = requestItemMap.get(item.requestItemId);
+      if (!ri) continue;
+      const existingOrdered = await getActiveOrderedQtyForRequestItem(ri.id, { excludePoId: req.params.id });
+      if (existingOrdered + 1e-9 >= Number(ri.qty || 0)) {
+        return res.status(400).json({
+          error: `Baris permintaan "${ri.itemName}" sudah selesai di-PO dan tidak bisa di-PO lagi.`,
+        });
+      }
     }
 
     const qtyWarnings = [];

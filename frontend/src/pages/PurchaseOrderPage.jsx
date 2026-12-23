@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { Search, CheckCircle, Printer, ShoppingCart, Plus, Package, Edit, AlertCircle, Info, ChevronRight, Building, Truck, PackagePlus, History } from 'lucide-react';
+import { Search, CheckCircle, Printer, ShoppingCart, Plus, Package, Edit, AlertCircle, Info, ChevronRight, Building, Truck, PackagePlus, History, X } from 'lucide-react';
 import styles from '../styles/PurchaseOrderPage.module.css';
+import modalStyles from '../styles/PurchaseOrderModal.module.css';
 import Header from '../components/Header';
 import { usePO } from '../hooks/usePO';
 import { useMaterialRequests, useFinanceMaterialRequests } from '../hooks/useMaterialRequests';
@@ -74,6 +75,8 @@ const PurchaseOrderPage = () => {
   const { pos, loading, error, approve, reject, cancelReject, refreshPOs } = usePO();
 
   const [pelaksanaRequests, setPelaksanaRequests] = useState([]);
+  const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [selectedManualIds, setSelectedManualIds] = useState([]);
 
   const loadPelaksanaRequests = useCallback(async (pid) => {
     if (!pid) {
@@ -92,14 +95,13 @@ const PurchaseOrderPage = () => {
     loadPelaksanaRequests(projectId);
   }, [projectId, loadPelaksanaRequests]);
 
-  // Item manual dari pelaksana yang masih perlu di-PO (aktif).
+  // Item manual dari pelaksana (termasuk yang sudah selesai agar tetap terlihat statusnya).
   const manualRequestItems = useMemo(() => {
     const out = [];
     (pelaksanaRequests || []).forEach((header) => {
       (header.items || []).forEach((item) => {
         if (item.type !== 'MANUAL') return;
-        if (item.status === 'DIBATALKAN' || item.status === 'SELESAI') return;
-        if (Number(item.remainingQty || 0) <= 0) return;
+        if (item.status === 'DIBATALKAN') return;
         out.push({
           ...item,
           requestedByName: header.requestedByName,
@@ -109,6 +111,16 @@ const PurchaseOrderPage = () => {
     });
     return out;
   }, [pelaksanaRequests]);
+
+  const activeManualRequestItems = useMemo(
+    () =>
+      manualRequestItems.filter(
+        (item) =>
+          (item.status === 'MENUNGGU' || item.status === 'SEBAGIAN') &&
+          Number(item.remainingQty || 0) > 0,
+      ),
+    [manualRequestItems],
+  );
 
   // Riwayat PO material + manual (PO Jasa tidak di sini).
   const riwayatPOs = useMemo(() => {
@@ -255,8 +267,7 @@ const PurchaseOrderPage = () => {
     (item) =>
       item.category !== 'UPAH' &&
       !item.isBundledInBorongan &&
-      item.requestItemId &&
-      item.requestStatus !== 'SELESAI',
+      item.requestItemId,
   );
   const hasFinanceData = financeMrItems.length > 0;
 
@@ -357,34 +368,62 @@ const PurchaseOrderPage = () => {
     });
   };
 
-  const toggleSelectManualItem = (item) => {
-    if (!canManagePurchasing) return;
-    const key = `req:${item.id}`;
-    setSelectedItems(prev => {
-      const isSelected = prev.some(i => getSelectionKey(i) === key);
-      if (isSelected) return prev.filter(i => getSelectionKey(i) !== key);
-      return [
-        ...prev,
-        {
-          id: `req:${item.id}`,
-          mrItemId: null,
-          requestItemId: item.id,
-          itemName: item.itemName,
-          description: item.itemName,
-          unit: item.unit,
-          estimatedVolume: Number(item.qty || 0),
-          orderedQty: 0,
-          pricePerUnit: 0,
-          requestQty: Number(item.qty || 0),
-          requestRemainingQty: Number(item.remainingQty || 0),
-          tanggalDibutuhkan: item.tanggalDibutuhkan || null,
-          isManualRow: true,
-          isManualRequest: true,
-          requestedByName: item.requestedByName,
-          keterangan: item.keterangan || null,
-        },
-      ];
-    });
+  const buildManualSelectedItem = (item) => ({
+    id: `req:${item.id}`,
+    mrItemId: null,
+    requestItemId: item.id,
+    itemName: item.itemName,
+    description: item.itemName,
+    unit: item.unit,
+    estimatedVolume: Number(item.qty || 0),
+    orderedQty: 0,
+    pricePerUnit: 0,
+    requestQty: Number(item.qty || 0),
+    requestRemainingQty: Number(item.remainingQty || 0),
+    tanggalDibutuhkan: item.tanggalDibutuhkan || null,
+    isManualRow: true,
+    isManualRequest: true,
+    requestedByName: item.requestedByName,
+    keterangan: item.keterangan || null,
+  });
+
+  const openManualModal = async () => {
+    if (!projectId) {
+      toast.error('Pilih Project terlebih dahulu');
+      return;
+    }
+    setSelectedManualIds([]);
+    await loadPelaksanaRequests(projectId);
+    setManualModalOpen(true);
+  };
+
+  const toggleManualModalItem = (itemId) => {
+    setSelectedManualIds((prev) =>
+      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId],
+    );
+  };
+
+  const handleCreatePoFromManualModal = () => {
+    if (!canManagePurchasing) {
+      toast.error('Akses membuat PO Material butuh izin Kelola Purchasing.');
+      return;
+    }
+    if (selectedManualIds.length === 0) {
+      toast.error('Pilih minimal 1 item manual untuk dibuat PO!');
+      return;
+    }
+    const picked = activeManualRequestItems.filter((item) => selectedManualIds.includes(item.id));
+    if (picked.length === 0) {
+      toast.error('Item manual yang dipilih sudah selesai di-PO atau tidak tersedia.');
+      return;
+    }
+    setSelectedItems(picked.map(buildManualSelectedItem));
+    setEditingPo(null);
+    setHpContext(null);
+    setInitialSupplierId(null);
+    setIsManualPoMode(true);
+    setManualModalOpen(false);
+    setIsPoModalOpen(true);
   };
 
   const handleCreatePoClick = () => {
@@ -568,6 +607,21 @@ const PurchaseOrderPage = () => {
                     </button>
                   )}
                 </div>
+                <button
+                  type="button"
+                  className={styles.createPoBtn}
+                  onClick={openManualModal}
+                  disabled={!canManagePurchasing || !projectId}
+                  style={{
+                    background: 'rgba(56, 189, 248, 0.14)',
+                    color: '#38bdf8',
+                    border: '1px solid rgba(56, 189, 248, 0.4)',
+                    opacity: !canManagePurchasing || !projectId ? 0.5 : 1,
+                  }}
+                  title="Lihat & PO permintaan manual dari pelaksana"
+                >
+                  <PackagePlus size={16} /> Permintaan Manual ({activeManualRequestItems.length})
+                </button>
                 <button
                   className={styles.createPoBtn}
                   onClick={handleCreatePoClick}
@@ -813,17 +867,46 @@ const PurchaseOrderPage = () => {
 
                                                   const poItemsOnly = matItems.filter(i => i.poNumber && i.poNumber !== '-');
                                                   const hasPOs = poItemsOnly.length > 0;
+                                                  const fullPOs = [...new Map(
+                                                    poItemsOnly
+                                                      .map((poI) => pos.find((p) => p.poNumber === poI.poNumber))
+                                                      .filter(Boolean)
+                                                      .map((po) => [po.id, po]),
+                                                  ).values()];
+                                                  const activePOs = fullPOs.filter((po) => po.status !== 'REJECTED');
+                                                  const rejectedPOs = fullPOs.filter((po) => po.status === 'REJECTED');
+                                                  const hasUnapprovedActivePO = activePOs.some(
+                                                    (po) => po.status === 'BELUM_APPROVE' || po.status === 'MENUNGGU_ATASAN',
+                                                  );
+                                                  const latestRejected = rejectedPOs
+                                                    .slice()
+                                                    .sort(
+                                                      (a, b) =>
+                                                        new Date(b.rejectedAt || b.tanggal || 0) -
+                                                        new Date(a.rejectedAt || a.tanggal || 0),
+                                                    )[0];
+                                                  const rejectReason = latestRejected?.rejectReason || null;
 
                                                   let statusLabel = 'Menunggu PO';
                                                   let showUpdateBtn = false;
                                                   let statusClass = styles.statusNone;
 
                                                   if (fulfilled) {
-                                                    statusLabel = 'Selesai';
-                                                    statusClass = styles.statusApproved;
+                                                    if (hasUnapprovedActivePO) {
+                                                      statusLabel = 'Menunggu Approval PO';
+                                                      statusClass = styles.statusPending;
+                                                    } else {
+                                                      statusLabel = 'Selesai';
+                                                      statusClass = styles.statusApproved;
+                                                    }
                                                   } else if (requestOrdered > 0) {
-                                                    statusLabel = 'Sebagian';
+                                                    statusLabel = hasUnapprovedActivePO
+                                                      ? 'Sebagian (Belum Approve)'
+                                                      : 'Sebagian';
                                                     statusClass = styles.statusPending;
+                                                  } else if (rejectedPOs.length > 0) {
+                                                    statusLabel = 'Ditolak';
+                                                    statusClass = styles.statusRejected;
                                                   }
 
                                                   return (
@@ -907,6 +990,20 @@ const PurchaseOrderPage = () => {
                                                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
                                                             <span className={`${styles.statusBadge} ${statusClass}`}>{statusLabel}</span>
                                                           </div>
+                                                          {rejectReason && (
+                                                            <div
+                                                              style={{
+                                                                fontSize: '10px',
+                                                                color: '#f87171',
+                                                                marginTop: '4px',
+                                                                maxWidth: '180px',
+                                                                marginLeft: 'auto',
+                                                                marginRight: 'auto',
+                                                              }}
+                                                            >
+                                                              Alasan: {rejectReason}
+                                                            </div>
+                                                          )}
                                                         </td>
                                                       </tr>
 
@@ -1065,93 +1162,6 @@ const PurchaseOrderPage = () => {
               </div>
             )}
 
-            {/* ===== PERMINTAAN MANUAL DARI PELAKSANA ===== */}
-            {projectId && manualRequestItems.length > 0 && (
-              <div className={styles.mrGroups} style={{ marginTop: '24px' }}>
-                <div className={styles.tableSection} style={{ border: '1px solid rgba(56, 189, 248, 0.3)' }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      padding: '14px 16px',
-                      borderBottom: '1px solid rgba(56, 189, 248, 0.2)',
-                      background: 'rgba(56, 189, 248, 0.06)',
-                    }}
-                  >
-                    <div>
-                      <h3 className={styles.sectionTitle} style={{ margin: 0, color: '#38bdf8', fontSize: '15px' }}>
-                        Permintaan Manual
-                      </h3>
-                      <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#888' }}>
-                        Barang di luar RAB yang diminta pelaksana. Pilih item lalu buat PO (wajib mapping ke item supplier).
-                      </p>
-                    </div>
-                    <span
-                      style={{
-                        fontSize: '12px',
-                        fontWeight: 600,
-                        color: '#38bdf8',
-                        background: 'rgba(56, 189, 248, 0.14)',
-                        padding: '4px 10px',
-                        borderRadius: '999px',
-                        border: '1px solid rgba(56, 189, 248, 0.35)',
-                      }}
-                    >
-                      {manualRequestItems.length} item
-                    </span>
-                  </div>
-                  <div className={styles.tableWrapper}>
-                    <table className={styles.poTable}>
-                      <thead>
-                        <tr>
-                          <th style={{ width: '36px' }} />
-                          <th>NAMA BARANG</th>
-                          <th style={{ textAlign: 'center' }}>QTY</th>
-                          <th>SATUAN</th>
-                          <th style={{ textAlign: 'center' }}>TGL DATANG</th>
-                          <th>KELOMPOK</th>
-                          <th>KETERANGAN</th>
-                          <th>PEMINTA</th>
-                          <th style={{ textAlign: 'center' }}>STATUS</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {manualRequestItems.map((item) => {
-                          const key = `req:${item.id}`;
-                          const isSelected = selectedItems.some((i) => getSelectionKey(i) === key);
-                          return (
-                            <tr key={item.id} className={isSelected ? styles.selectedRow : styles.subItemRow}>
-                              <td style={{ textAlign: 'center' }}>
-                                <input
-                                  type="checkbox"
-                                  className={styles.checkbox}
-                                  checked={isSelected}
-                                  disabled={!canManagePurchasing}
-                                  onChange={() => toggleSelectManualItem(item)}
-                                />
-                              </td>
-                              <td>{item.itemName}</td>
-                              <td style={{ textAlign: 'center' }}>{fmtVol(item.qty)}</td>
-                              <td>{item.unit}</td>
-                              <td style={{ textAlign: 'center' }}>{fmtDateShort(item.tanggalDibutuhkan)}</td>
-                              <td>{item.groupName || '-'}</td>
-                              <td>{item.keterangan || '-'}</td>
-                              <td>{item.requestedByName || '-'}</td>
-                              <td style={{ textAlign: 'center' }}>
-                                <span className={`${styles.statusBadge} ${item.status === 'SEBAGIAN' ? styles.statusPending : styles.statusNone}`}>
-                                  {item.status === 'SEBAGIAN' ? 'Sebagian' : 'Menunggu PO'}
-                                </span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         )}
 
@@ -1343,6 +1353,107 @@ const PurchaseOrderPage = () => {
             setHpRefresh((v) => v + 1);
           }}
         />
+      )}
+
+      {manualModalOpen && (
+        <div className={modalStyles.modalOverlay}>
+          <div className={modalStyles.modalContent} style={{ maxWidth: '1000px' }}>
+            <div className={modalStyles.modalHeader}>
+              <h2 className={modalStyles.modalTitle} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <PackagePlus size={20} style={{ color: '#38bdf8' }} /> Permintaan Manual (Di Luar RAB)
+              </h2>
+              <button type="button" className={modalStyles.closeBtn} onClick={() => setManualModalOpen(false)}>
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className={modalStyles.modalBody}>
+              {manualRequestItems.length === 0 ? (
+                <p style={{ margin: 0, fontSize: 13, color: '#888' }}>
+                  Tidak ada permintaan manual aktif dari pelaksana.
+                </p>
+              ) : (
+                <div className={modalStyles.itemsTableWrapper}>
+                  <table className={modalStyles.itemsTable}>
+                    <thead>
+                      <tr>
+                        <th style={{ width: 36 }} />
+                        <th>Nama Barang</th>
+                        <th>Qty</th>
+                        <th>Satuan</th>
+                        <th>Tgl Datang</th>
+                        <th>Kelompok</th>
+                        <th>Keterangan</th>
+                        <th>Peminta</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {manualRequestItems.map((item) => {
+                        const checked = selectedManualIds.includes(item.id);
+                        const isDone = item.status === 'SELESAI' || Number(item.remainingQty || 0) <= 0;
+                        return (
+                          <tr key={item.id}>
+                            <td>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={!canManagePurchasing || isDone}
+                                onChange={() => toggleManualModalItem(item.id)}
+                              />
+                            </td>
+                            <td>{item.itemName}</td>
+                            <td>{fmtVol(item.qty)}</td>
+                            <td>{item.unit}</td>
+                            <td>{fmtDateShort(item.tanggalDibutuhkan)}</td>
+                            <td>{item.groupName || '-'}</td>
+                            <td>{item.keterangan || '-'}</td>
+                            <td>{item.requestedByName || '-'}</td>
+                            <td>
+                              <span
+                                className={`${styles.statusBadge} ${
+                                  item.status === 'SELESAI'
+                                    ? styles.statusApproved
+                                    : item.status === 'SEBAGIAN'
+                                      ? styles.statusPending
+                                      : styles.statusNone
+                                }`}
+                              >
+                                {item.status === 'SELESAI'
+                                  ? 'Selesai'
+                                  : item.status === 'SEBAGIAN'
+                                    ? 'Sebagian'
+                                    : 'Menunggu PO'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className={modalStyles.modalFooter}>
+              <button
+                type="button"
+                className={modalStyles.cancelBtn}
+                onClick={() => setManualModalOpen(false)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className={modalStyles.saveBtn}
+                disabled={!canManagePurchasing || selectedManualIds.length === 0}
+                onClick={handleCreatePoFromManualModal}
+              >
+                <Plus size={14} /> Buat PO ({selectedManualIds.length} item dipilih)
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {receiptModalOpen && (

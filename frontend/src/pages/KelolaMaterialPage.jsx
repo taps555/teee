@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import poStyles from '../styles/PurchaseOrderPage.module.css';
+import modalStyles from '../styles/PurchaseOrderModal.module.css';
 import styles from '../styles/KelolaMaterialPage.module.css';
 import Header from '../components/Header';
 import ProjectSelector from '../components/ProjectSelector';
@@ -40,6 +41,16 @@ const toDateInput = (value) => {
   return d.toISOString().slice(0, 10);
 };
 
+const todayDateInput = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const isBeforeTodayInput = (value) => {
+  if (!value) return false;
+  return String(value) < todayDateInput();
+};
+
 const statusLabel = (status) => {
   if (status === 'SELESAI') return 'Selesai';
   if (status === 'SEBAGIAN') return 'Sebagian';
@@ -51,6 +62,21 @@ const statusClass = (status) => {
   if (status === 'SELESAI') return poStyles.statusApproved;
   if (status === 'DIBATALKAN') return poStyles.statusRejected;
   if (status === 'SEBAGIAN' || status === 'MENUNGGU') return poStyles.statusPending;
+  return poStyles.statusNone;
+};
+
+const poStatusLabel = (status) => {
+  if (status === 'APPROVED') return 'Approved';
+  if (status === 'REJECTED') return 'Ditolak';
+  if (status === 'MENUNGGU_ATASAN') return 'Menunggu Atasan';
+  if (status === 'BELUM_APPROVE') return 'Belum Approve';
+  return '-';
+};
+
+const poStatusClass = (status) => {
+  if (status === 'APPROVED') return poStyles.statusApproved;
+  if (status === 'REJECTED') return poStyles.statusRejected;
+  if (status === 'MENUNGGU_ATASAN' || status === 'BELUM_APPROVE') return poStyles.statusPending;
   return poStyles.statusNone;
 };
 
@@ -87,13 +113,24 @@ const groupRequestItems = (items = []) => {
           .flatMap((it) => (it.poItems || []).map((po) => po.poNumber).filter(Boolean)),
       ),
     ],
+    poList: (() => {
+      const seen = new Map();
+      for (const it of group.items) {
+        for (const po of it.poItems || []) {
+          const key = `${po.id || po.poNumber}:${po.poStatus || ''}`;
+          if (!seen.has(key)) seen.set(key, po);
+        }
+      }
+      return [...seen.values()];
+    })(),
     canCancel:
       group.items.some((it) => it.status !== 'DIBATALKAN') &&
       group.items.every((it) => Number(it.orderedQty || 0) <= 0),
   }));
 };
 
-const emptyManualForm = () => ({
+const newManualRow = () => ({
+  rowId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   itemName: '',
   qty: '',
   unit: '',
@@ -119,9 +156,9 @@ const KelolaMaterialPage = () => {
   const [expandedGroups, setExpandedGroups] = useState({});
   const [expandedRows, setExpandedRows] = useState({});
 
-  const [manualItems, setManualItems] = useState([]);
-  const [manualForm, setManualForm] = useState(emptyManualForm());
-  const [showManualForm, setShowManualForm] = useState(false);
+  const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [manualRows, setManualRows] = useState([newManualRow()]);
+  const [manualSubmitting, setManualSubmitting] = useState(false);
   const [dateDrafts, setDateDrafts] = useState({});
 
   const loadData = useCallback(async (pid) => {
@@ -156,9 +193,9 @@ const KelolaMaterialPage = () => {
     loadData(projectId);
     setSelectedKeys([]);
     setTanggalBatch('');
-    setManualItems([]);
+    setManualRows([newManualRow()]);
+    setManualModalOpen(false);
     setExpandedRows({});
-    setShowManualForm(false);
   }, [projectId, loadData]);
 
   const groupedRows = useMemo(() => {
@@ -202,41 +239,96 @@ const KelolaMaterialPage = () => {
     [boardRows],
   );
 
-  const handleAddManual = () => {
-    if (!manualForm.itemName.trim()) {
-      toast.error('Nama barang wajib diisi');
+  const openManualModal = () => {
+    if (!projectId) {
+      toast.error('Pilih project terlebih dahulu');
       return;
     }
-    const qty = Number(manualForm.qty);
-    if (!(qty > 0)) {
-      toast.error('Qty harus lebih dari 0');
-      return;
-    }
-    if (!manualForm.unit.trim()) {
-      toast.error('Satuan wajib diisi');
-      return;
-    }
-    if (!manualForm.tanggalDibutuhkan) {
-      toast.error('Tanggal dibutuhkan wajib diisi');
-      return;
-    }
-    setManualItems((prev) => [
-      ...prev,
-      {
-        ...manualForm,
-        qty,
-        itemName: manualForm.itemName.trim(),
-        unit: manualForm.unit.trim(),
-        keterangan: manualForm.keterangan.trim(),
-        groupName: manualForm.groupName || '',
-      },
-    ]);
-    setManualForm(emptyManualForm());
-    setShowManualForm(false);
+    if (!canManage) return;
+    setManualRows([newManualRow()]);
+    setManualModalOpen(true);
   };
 
-  const removeManual = (index) => {
-    setManualItems((prev) => prev.filter((_, i) => i !== index));
+  const updateManualRow = (rowId, field, value) => {
+    setManualRows((prev) =>
+      prev.map((row) => (row.rowId === rowId ? { ...row, [field]: value } : row)),
+    );
+  };
+
+  const addManualRow = () => {
+    setManualRows((prev) => [...prev, newManualRow()]);
+  };
+
+  const removeManualRow = (rowId) => {
+    setManualRows((prev) => {
+      if (prev.length <= 1) return [newManualRow()];
+      return prev.filter((row) => row.rowId !== rowId);
+    });
+  };
+
+  const handleSendManual = async () => {
+    if (!projectId) {
+      toast.error('Pilih project terlebih dahulu');
+      return;
+    }
+    const rowsToSend = manualRows.filter(
+      (r) => r.itemName.trim() || r.qty || r.unit.trim() || r.tanggalDibutuhkan,
+    );
+    if (rowsToSend.length === 0) {
+      toast.error('Isi minimal 1 item manual');
+      return;
+    }
+    for (let i = 0; i < rowsToSend.length; i += 1) {
+      const row = rowsToSend[i];
+      const label = `Baris ${i + 1}`;
+      if (!row.itemName.trim()) {
+        toast.error(`${label}: nama barang wajib diisi`);
+        return;
+      }
+      if (!(Number(row.qty) > 0)) {
+        toast.error(`${label}: qty harus lebih dari 0`);
+        return;
+      }
+      if (!row.unit.trim()) {
+        toast.error(`${label}: satuan wajib diisi`);
+        return;
+      }
+      if (!row.tanggalDibutuhkan) {
+        toast.error(`${label}: tanggal dibutuhkan wajib diisi`);
+        return;
+      }
+      if (isBeforeTodayInput(row.tanggalDibutuhkan)) {
+        toast.error(`${label}: tanggal tidak boleh sebelum hari ini`);
+        return;
+      }
+    }
+
+    setManualSubmitting(true);
+    try {
+      const payload = {
+        projectId,
+        tanggalDibutuhkan: null,
+        targets: [],
+        manualItems: rowsToSend.map((m) => ({
+          itemName: m.itemName.trim(),
+          qty: Number(m.qty),
+          unit: m.unit.trim(),
+          tanggalDibutuhkan: m.tanggalDibutuhkan,
+          keterangan: m.keterangan.trim() || null,
+          groupName: m.groupName || null,
+        })),
+      };
+      const res = await materialRequestPelaksanaService.createRequest(payload);
+      toast.success(res?.message || 'Permintaan manual berhasil dikirim ke purchasing');
+      setManualModalOpen(false);
+      setManualRows([newManualRow()]);
+      await loadData(projectId);
+      setActiveTab('terkirim');
+    } catch (err) {
+      toast.error(err.message || 'Gagal mengirim permintaan manual');
+    } finally {
+      setManualSubmitting(false);
+    }
   };
 
   const handleSend = async () => {
@@ -244,38 +336,34 @@ const KelolaMaterialPage = () => {
       toast.error('Pilih project terlebih dahulu');
       return;
     }
-    if (selectedRows.length === 0 && manualItems.length === 0) {
-      toast.error('Pilih minimal 1 baris pekerjaan atau tambahkan item manual');
+    if (selectedRows.length === 0) {
+      toast.error('Pilih minimal 1 baris pekerjaan');
       return;
     }
-    if (selectedRows.length > 0 && !tanggalBatch) {
+    if (!tanggalBatch) {
       toast.error('Tanggal barang harus datang wajib diisi untuk baris pekerjaan');
+      return;
+    }
+    if (isBeforeTodayInput(tanggalBatch)) {
+      toast.error('Tanggal barang harus datang tidak boleh sebelum hari ini');
       return;
     }
     setSubmitting(true);
     try {
       const payload = {
         projectId,
-        tanggalDibutuhkan: tanggalBatch || manualItems[0]?.tanggalDibutuhkan || null,
+        tanggalDibutuhkan: tanggalBatch,
         targets: selectedRows.map((row) =>
           row.rabItemId
             ? { rabItemId: row.rabItemId }
             : { materialRequestItemId: row.materialRequestItemId },
         ),
-        manualItems: manualItems.map((m) => ({
-          itemName: m.itemName,
-          qty: Number(m.qty),
-          unit: m.unit,
-          tanggalDibutuhkan: m.tanggalDibutuhkan,
-          keterangan: m.keterangan || null,
-          groupName: m.groupName || null,
-        })),
+        manualItems: [],
       };
       const res = await materialRequestPelaksanaService.createRequest(payload);
       toast.success(res?.message || 'Permintaan material berhasil dikirim ke purchasing');
       setSelectedKeys([]);
       setTanggalBatch('');
-      setManualItems([]);
       await loadData(projectId);
       setActiveTab('terkirim');
     } catch (err) {
@@ -289,6 +377,10 @@ const KelolaMaterialPage = () => {
     const value = dateDrafts[headerId];
     if (!value) {
       toast.error('Tanggal wajib diisi');
+      return;
+    }
+    if (isBeforeTodayInput(value)) {
+      toast.error('Tanggal tidak boleh sebelum hari ini');
       return;
     }
     try {
@@ -388,6 +480,7 @@ const KelolaMaterialPage = () => {
                   <input
                     id="tanggal-batch"
                     type="date"
+                    min={todayDateInput()}
                     value={tanggalBatch}
                     disabled={!canManage}
                     onChange={(e) => setTanggalBatch(e.target.value)}
@@ -396,12 +489,28 @@ const KelolaMaterialPage = () => {
                 <button
                   type="button"
                   className={poStyles.createPoBtn}
-                  disabled={!canManage || submitting}
-                  onClick={handleSend}
-                  style={!canManage || submitting ? { opacity: 0.5 } : {}}
+                  onClick={openManualModal}
+                  disabled={!canManage || !projectId}
+                  style={{
+                    background: 'rgba(56, 189, 248, 0.14)',
+                    color: '#38bdf8',
+                    border: '1px solid rgba(56, 189, 248, 0.4)',
+                    opacity: !canManage || !projectId ? 0.5 : 1,
+                  }}
+                  title="Tambah permintaan barang di luar RAB"
                 >
-                  <Send size={15} /> Kirim ke Purchasing ({selectedRows.length} baris
-                  {manualItems.length > 0 ? ` + ${manualItems.length} manual` : ''})
+                  <Plus size={15} /> Permintaan Manual
+                </button>
+                <button
+                  type="button"
+                  className={poStyles.createPoBtn}
+                  disabled={!canManage || submitting || selectedRows.length === 0}
+                  onClick={handleSend}
+                  style={
+                    !canManage || submitting || selectedRows.length === 0 ? { opacity: 0.5 } : {}
+                  }
+                >
+                  <Send size={15} /> Kirim ke Purchasing ({selectedRows.length} baris)
                 </button>
               </div>
             </div>
@@ -671,133 +780,6 @@ const KelolaMaterialPage = () => {
               </div>
             )}
 
-            {/* Section Item Manual */}
-            {projectId && (
-              <div className={styles.manualSection}>
-                <div className={styles.manualHead}>
-                  <div>
-                    <h3>Item Manual (Di Luar RAB)</h3>
-                    <p>Barang yang tidak ada di RAB. Harga & supplier diisi purchasing saat membuat PO.</p>
-                  </div>
-                  <button
-                    type="button"
-                    className={styles.smallBtn}
-                    disabled={!canManage}
-                    onClick={() => setShowManualForm((v) => !v)}
-                  >
-                    {showManualForm ? <X size={14} /> : <Plus size={14} />}
-                    {showManualForm ? 'Tutup' : 'Tambah Item Manual'}
-                  </button>
-                </div>
-
-                {showManualForm && (
-                  <div className={styles.manualForm}>
-                    <div>
-                      <label>Nama Barang</label>
-                      <input
-                        type="text"
-                        value={manualForm.itemName}
-                        onChange={(e) => setManualForm((p) => ({ ...p, itemName: e.target.value }))}
-                        placeholder="cth: Baut 10mm"
-                      />
-                    </div>
-                    <div>
-                      <label>Qty</label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={manualForm.qty}
-                        onChange={(e) => setManualForm((p) => ({ ...p, qty: e.target.value }))}
-                        placeholder="0"
-                      />
-                    </div>
-                    <div>
-                      <label>Satuan</label>
-                      <input
-                        type="text"
-                        value={manualForm.unit}
-                        onChange={(e) => setManualForm((p) => ({ ...p, unit: e.target.value }))}
-                        placeholder="pcs / sak / m³"
-                      />
-                    </div>
-                    <div>
-                      <label>Tanggal Dibutuhkan</label>
-                      <input
-                        type="date"
-                        value={manualForm.tanggalDibutuhkan}
-                        onChange={(e) =>
-                          setManualForm((p) => ({ ...p, tanggalDibutuhkan: e.target.value }))
-                        }
-                      />
-                    </div>
-                    <div>
-                      <label>Kelompok Pekerjaan (opsional)</label>
-                      <select
-                        value={manualForm.groupName}
-                        onChange={(e) => setManualForm((p) => ({ ...p, groupName: e.target.value }))}
-                      >
-                        <option value="">-- Pilih Grup --</option>
-                        {groupOptions.map((g) => (
-                          <option key={g} value={g}>{g}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label>Keterangan / Spesifikasi</label>
-                      <input
-                        type="text"
-                        value={manualForm.keterangan}
-                        onChange={(e) => setManualForm((p) => ({ ...p, keterangan: e.target.value }))}
-                        placeholder="opsional"
-                      />
-                    </div>
-                    <div className={styles.manualFormActions}>
-                      <button type="button" className={poStyles.createPoBtn} onClick={handleAddManual}>
-                        <Plus size={14} /> Tambah
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {manualItems.length > 0 && (
-                  <table className={styles.manualTable}>
-                    <thead>
-                      <tr>
-                        <th>NAMA BARANG</th>
-                        <th>QTY</th>
-                        <th>SATUAN</th>
-                        <th>TANGGAL</th>
-                        <th>KELOMPOK</th>
-                        <th>KETERANGAN</th>
-                        <th />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {manualItems.map((m, idx) => (
-                        <tr key={`${m.itemName}-${idx}`}>
-                          <td>{m.itemName}</td>
-                          <td>{fmtVol(m.qty)}</td>
-                          <td>{m.unit}</td>
-                          <td>{fmtDate(m.tanggalDibutuhkan)}</td>
-                          <td>{m.groupName || '-'}</td>
-                          <td>{m.keterangan || '-'}</td>
-                          <td style={{ textAlign: 'right' }}>
-                            <button
-                              type="button"
-                              className={`${styles.smallBtn} ${styles.smallBtnDanger}`}
-                              onClick={() => removeManual(idx)}
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            )}
           </div>
         )}
 
@@ -843,6 +825,7 @@ const KelolaMaterialPage = () => {
                           <div className={styles.inlineDate}>
                             <input
                               type="date"
+                              min={todayDateInput()}
                               value={dateDrafts[header.id] || ''}
                               onChange={(e) =>
                                 setDateDrafts((p) => ({ ...p, [header.id]: e.target.value }))
@@ -895,7 +878,28 @@ const KelolaMaterialPage = () => {
                             <td>{group.type === 'MANUAL' ? 'Manual' : 'RAB'}</td>
                             <td style={{ textAlign: 'right' }}>{fmtVol(group.totalQty)}</td>
                             <td style={{ textAlign: 'right' }}>{fmtVol(group.orderedQty)}</td>
-                            <td>{group.poNumbers.length > 0 ? group.poNumbers.join(', ') : '-'}</td>
+                            <td>
+                              {group.poList.length === 0 ? (
+                                '-'
+                              ) : (
+                                group.poList.map((po, idx) => (
+                                  <div key={`${po.id || po.poNumber}-${idx}`} style={{ marginBottom: '4px' }}>
+                                    <span style={{ color: '#60a5fa', fontSize: '11px' }}>{po.poNumber || '-'}</span>
+                                    <span
+                                      className={`${poStyles.statusBadge} ${poStatusClass(po.poStatus)}`}
+                                      style={{ marginLeft: '6px', fontSize: '9px', padding: '1px 5px' }}
+                                    >
+                                      {poStatusLabel(po.poStatus)}
+                                    </span>
+                                    {po.poStatus === 'REJECTED' && po.rejectReason && (
+                                      <div style={{ fontSize: '10px', color: '#f87171' }}>
+                                        Alasan: {po.rejectReason}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))
+                              )}
+                            </td>
                             <td style={{ textAlign: 'center' }}>
                               <span className={`${poStyles.statusBadge} ${statusClass(group.status)}`}>
                                 {statusLabel(group.status)}
@@ -925,6 +929,148 @@ const KelolaMaterialPage = () => {
           </div>
         )}
       </main>
+
+      {manualModalOpen && (
+        <div className={modalStyles.modalOverlay}>
+          <div className={modalStyles.modalContent} style={{ maxWidth: '1100px' }}>
+            <div className={modalStyles.modalHeader}>
+              <h2 className={modalStyles.modalTitle} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Package size={20} style={{ color: '#38bdf8' }} /> Permintaan Manual (Di Luar RAB)
+              </h2>
+              <button type="button" className={modalStyles.closeBtn} onClick={() => setManualModalOpen(false)}>
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className={modalStyles.modalBody}>
+              <p style={{ margin: '0 0 12px', fontSize: 12, color: '#888' }}>
+                Tambahkan barang yang tidak ada di RAB. Harga &amp; supplier akan diisi purchasing saat membuat PO.
+              </p>
+              <div className={modalStyles.itemsTableWrapper}>
+                <table className={modalStyles.itemsTable}>
+                  <thead>
+                    <tr>
+                      <th>Nama Barang</th>
+                      <th>Qty</th>
+                      <th>Satuan</th>
+                      <th>Tanggal Dibutuhkan</th>
+                      <th>Kelompok Pekerjaan</th>
+                      <th>Keterangan / Spesifikasi</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {manualRows.map((row) => (
+                      <tr key={row.rowId}>
+                        <td>
+                          <input
+                            type="text"
+                            className={modalStyles.smallInput}
+                            value={row.itemName}
+                            onChange={(e) => updateManualRow(row.rowId, 'itemName', e.target.value)}
+                            placeholder="cth: Baut 10mm"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            className={modalStyles.smallInput}
+                            value={row.qty}
+                            onChange={(e) => updateManualRow(row.rowId, 'qty', e.target.value)}
+                            placeholder="0"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            className={modalStyles.smallInput}
+                            value={row.unit}
+                            onChange={(e) => updateManualRow(row.rowId, 'unit', e.target.value)}
+                            placeholder="pcs / sak"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="date"
+                            min={todayDateInput()}
+                            className={modalStyles.smallInput}
+                            value={row.tanggalDibutuhkan}
+                            onChange={(e) =>
+                              updateManualRow(row.rowId, 'tanggalDibutuhkan', e.target.value)
+                            }
+                          />
+                        </td>
+                        <td>
+                          <select
+                            className={modalStyles.smallInput}
+                            value={row.groupName}
+                            onChange={(e) => updateManualRow(row.rowId, 'groupName', e.target.value)}
+                          >
+                            <option value="">-- Pilih Grup --</option>
+                            {groupOptions.map((g) => (
+                              <option key={g} value={g}>{g}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            className={modalStyles.smallInput}
+                            value={row.keterangan}
+                            onChange={(e) => updateManualRow(row.rowId, 'keterangan', e.target.value)}
+                            placeholder="opsional"
+                          />
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            className={modalStyles.cancelBtn}
+                            onClick={() => removeManualRow(row.rowId)}
+                            title="Hapus baris"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <button
+                type="button"
+                className={modalStyles.saveBtn}
+                style={{ marginTop: '12px' }}
+                onClick={addManualRow}
+              >
+                <Plus size={14} /> Tambah Baris
+              </button>
+            </div>
+
+            <div className={modalStyles.modalFooter}>
+              <button
+                type="button"
+                className={modalStyles.cancelBtn}
+                onClick={() => setManualModalOpen(false)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className={modalStyles.saveBtn}
+                disabled={manualSubmitting || !canManage}
+                onClick={handleSendManual}
+              >
+                <Send size={14} />{' '}
+                {manualSubmitting
+                  ? 'Mengirim...'
+                  : `Kirim ke Purchasing (${manualRows.filter((r) => r.itemName.trim()).length} item)`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

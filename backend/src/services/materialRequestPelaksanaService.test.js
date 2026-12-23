@@ -22,6 +22,18 @@ const poItem = (qty, { rejected = false, poStatus = "APPROVED", receivedVolume =
   purchaseOrder: { status: poStatus },
 });
 
+const futureDate = (days = 2) => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+const pastDate = (days = 2) => {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
 test("computeRequestItemStatus: MENUNGGU / SEBAGIAN / SELESAI / DIBATALKAN", () => {
   assert.equal(computeRequestItemStatus({ qty: 10, poItems: [] }), REQUEST_STATUS.MENUNGGU);
   assert.equal(
@@ -240,7 +252,7 @@ test("createRequest: qty = sisa, tanggal batch dipakai, dan menolak request akti
   const res = await createRequest(
     {
       projectId: "p1",
-      tanggalDibutuhkan: "2026-12-24",
+      tanggalDibutuhkan: futureDate(),
       targets: [{ rabItemId: "rab1" }],
       manualItems: [],
       user: { id: "u1", name: "Budi" },
@@ -276,7 +288,7 @@ test("createRequest: qty = sisa, tanggal batch dipakai, dan menolak request akti
       createRequest(
         {
           projectId: "p1",
-          tanggalDibutuhkan: "2026-12-24",
+          tanggalDibutuhkan: futureDate(),
           targets: [{ rabItemId: "rab1" }],
           manualItems: [],
           user: { id: "u1", name: "Budi" },
@@ -316,7 +328,7 @@ test("createRequest: item manual wajib tanggal & nama, tersimpan type MANUAL", a
           itemName: "Baut 10mm",
           qty: 50,
           unit: "pcs",
-          tanggalDibutuhkan: "2026-12-26",
+          tanggalDibutuhkan: futureDate(3),
           keterangan: "rangka",
           groupName: "Grup A",
         },
@@ -328,7 +340,7 @@ test("createRequest: item manual wajib tanggal & nama, tersimpan type MANUAL", a
   assert.equal(createdArgs.data.items.create.length, 1);
   assert.equal(createdArgs.data.items.create[0].type, "MANUAL");
   assert.equal(createdArgs.data.items.create[0].itemName, "Baut 10mm");
-  assert.equal(createdArgs.data.items.create[0].tanggalDibutuhkan.toISOString().slice(0, 10), "2026-12-26");
+  assert.equal(createdArgs.data.items.create[0].tanggalDibutuhkan.toISOString().slice(0, 10), futureDate(3));
 
   await assert.rejects(
     () =>
@@ -342,6 +354,72 @@ test("createRequest: item manual wajib tanggal & nama, tersimpan type MANUAL", a
         { db },
       ),
     (err) => err.statusCode === 400,
+  );
+});
+
+test("tanggal barang harus datang tidak boleh sebelum hari ini", async () => {
+  const db = {
+    project: { findUnique: async () => ({ id: "p1" }) },
+    materialRequestItem: { findMany: async () => [] },
+    purchaseOrderItem: { findMany: async () => [] },
+    materialRequestPelaksana: { create: async () => { throw new Error("tidak boleh sampai create"); } },
+  };
+
+  await assert.rejects(
+    () =>
+      createRequest(
+        {
+          projectId: "p1",
+          tanggalDibutuhkan: pastDate(),
+          targets: [{ rabItemId: "rab1" }],
+          manualItems: [],
+          user: { id: "u1" },
+        },
+        { db },
+      ),
+    (err) => err.statusCode === 400 && /sebelum tanggal hari ini/i.test(err.message),
+  );
+
+  await assert.rejects(
+    () =>
+      createRequest(
+        {
+          projectId: "p1",
+          tanggalDibutuhkan: null,
+          targets: [],
+          manualItems: [
+            { itemName: "Baut", qty: 1, unit: "pcs", tanggalDibutuhkan: pastDate() },
+          ],
+          user: { id: "u1" },
+        },
+        { db },
+      ),
+    (err) => err.statusCode === 400 && /sebelum tanggal hari ini/i.test(err.message),
+  );
+
+  const headerNoPo = {
+    id: "h1",
+    projectId: "p1",
+    requestedByName: "Budi",
+    tanggalDibutuhkan: new Date(futureDate()),
+    items: [
+      {
+        id: "i1",
+        headerId: "h1",
+        type: "RAB",
+        itemName: "Semen",
+        unit: "sak",
+        qty: 10,
+        poItems: [],
+      },
+    ],
+  };
+  await assert.rejects(
+    () =>
+      updateRequestDate("h1", pastDate(), {
+        db: { materialRequestPelaksana: { findUnique: async () => headerNoPo } },
+      }),
+    (err) => err.statusCode === 400 && /sebelum tanggal hari ini/i.test(err.message),
   );
 });
 
