@@ -147,6 +147,10 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
           return {
             isManualRow: !item.materialRequestId && editingPo.kategoriPO !== 'HABIS_PAKAI',
             materialRequestId: item.materialRequestId,
+            requestItemId: item.requestItemId || item.requestItem?.id || null,
+            requestQty: item.requestItem?.qty ?? null,
+            requestRemainingQty: null,
+            tanggalDibutuhkan: item.requestItem?.tanggalDibutuhkan || item.requestItem?.header?.tanggalDibutuhkan || null,
             description: item.description,
             description2: item.description2 || '',
             estVol: mr ? fmtVol(estVol) : '-',
@@ -166,13 +170,15 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
         });
         setItems(initialItems);
       })();
-    } else if (isManualPo) {
+    } else if (isManualPo && (!selectedItems || selectedItems.length === 0)) {
       setItems([createEmptyManualItem()]);
     } else if (skipNextSelectedSyncRef.current) {
       skipNextSelectedSyncRef.current = false;
     } else {
-      const initialItems = (selectedItems || []).map(item => {
-        const sisaHitung = Math.max(0, (item.estimatedVolume || 0) - (item.orderedQty || 0));
+        const initialItems = (selectedItems || []).map(item => {
+        const sisaHitung = item.requestRemainingQty != null
+          ? Math.max(0, Number(item.requestRemainingQty))
+          : Math.max(0, (item.estimatedVolume || 0) - (item.orderedQty || 0));
         // Habis pakai: mrItemId null, id berupa "php_xxx" — JANGAN kirim sebagai materialRequestId
         // Hanya kirim materialRequestId yang valid (bukan php_ prefix, bukan null, bukan empty)
         let mrId = item.mrItemId;
@@ -181,6 +187,11 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
         }
         return {
           materialRequestId: mrId,
+          requestItemId: item.requestItemId || null,
+          isManualRow: Boolean(item.isManualRow || item.isManualRequest),
+          requestQty: item.requestQty ?? null,
+          requestRemainingQty: item.requestRemainingQty ?? null,
+          tanggalDibutuhkan: item.tanggalDibutuhkan || null,
           description: item.itemName,
           description2: '',
           estVol: fmtVol(item.estimatedVolume),
@@ -353,6 +364,7 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
       return {
         ...item,
         materialRequestId: normalizeMrId(item.materialRequestId),
+        requestItemId: item.requestItemId || null,
         qty,
         unitPrice,
         disc1Percent,
@@ -390,8 +402,8 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
       loading: editingPo ? 'Mengupdate Surat PO...' : 'Menyimpan Surat PO...',
       success: editingPo ? 'Surat PO berhasil diupdate!' : 'Surat PO berhasil dibuat!',
       error: (err) => err?.response?.data?.error || (editingPo ? 'Gagal mengupdate Surat PO.' : 'Gagal membuat Surat PO.')
-    }).then(() => {
-      onSuccess();
+    }).then((res) => {
+      onSuccess(res);
     }).catch(err => {
       console.error(err);
     }).finally(() => {
@@ -669,29 +681,6 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                     ? 'Daftar Barang Manual (Wajib Pilih dari Item Supplier):'
                     : 'Daftar Barang Terpilih:'}
                 </span>
-                {kategoriPO !== 'HABIS_PAKAI' && (
-                  <button
-                    type="button"
-                    onClick={handleAddManualRow}
-                    disabled={!formData.supplierId}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      padding: '6px 12px',
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      borderRadius: '6px',
-                      background: formData.supplierId ? 'rgba(56, 189, 248, 0.16)' : 'rgba(255,255,255,0.05)',
-                      color: formData.supplierId ? '#38bdf8' : '#666',
-                      border: `1px solid ${formData.supplierId ? 'rgba(56, 189, 248, 0.4)' : '#333'}`,
-                      cursor: formData.supplierId ? 'pointer' : 'not-allowed',
-                    }}
-                    title={formData.supplierId ? 'Tambah item manual di luar RAP dari katalog supplier' : 'Pilih supplier terlebih dahulu'}
-                  >
-                    <Plus size={14} /> Tambah Item Manual
-                  </button>
-                )}
               </div>
               <div className={styles.itemsTableWrapper}>
                 <table className={styles.itemsTable}>
@@ -722,6 +711,11 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                                   <span>{item.description}</span>
                                   <span style={{ fontSize: '10px', color: '#38bdf8', fontWeight: 600 }}>Non-RAP (Manual)</span>
+                                  {item.tanggalDibutuhkan && (
+                                    <span style={{ fontSize: '10px', color: '#9ca3af' }}>
+                                      Tgl datang: {new Date(item.tanggalDibutuhkan).toLocaleDateString('id-ID')}
+                                    </span>
+                                  )}
                                 </div>
                               ) : (
                                 <span style={{ color: '#888', fontStyle: 'italic', fontSize: '12px' }}>
@@ -729,7 +723,15 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                                 </span>
                               )
                             ) : (
-                              item.description
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                <span>{item.description}</span>
+                                {item.requestQty != null && (
+                                  <span style={{ fontSize: '10px', color: '#93c5fd' }}>
+                                    Diminta: {fmtVol(item.requestQty)} {item.unit || ''}
+                                    {item.tanggalDibutuhkan ? ` • Tgl datang: ${new Date(item.tanggalDibutuhkan).toLocaleDateString('id-ID')}` : ''}
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </td>
                           <td>
@@ -783,6 +785,11 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                               step="0.01"
                               required
                             />
+                            {item.requestRemainingQty != null && Number(item.qty) > Number(item.requestRemainingQty) && (
+                              <div style={{ marginTop: '4px', fontSize: '10px', color: '#f59e0b' }}>
+                                Over permintaan +{fmtVol(Number(item.qty) - Number(item.requestRemainingQty))}
+                              </div>
+                            )}
                           </td>
                           <td>
                             <input

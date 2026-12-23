@@ -8,13 +8,15 @@ const getAuthHeaders = () => {
 
 export const financeService = {
   // Ambil material requests untuk project tertentu (endpoint lama)
-  getMaterialRequests: (projectId) => {
-    return fetchAPI(`/finance/projects/${projectId}/material-requests`);
+  getMaterialRequests: (projectId, { requestedOnly = false } = {}) => {
+    const qs = requestedOnly ? '?requestedOnly=true' : '';
+    return fetchAPI(`/finance/projects/${projectId}/material-requests${qs}`);
   },
 
   // Ambil SEMUA material requests dari Dasbor Finance (data lebih kaya, split per toko)
-  getFinanceMaterialRequests: () => {
-    return fetchAPI('/finance/material-requests', {
+  getFinanceMaterialRequests: ({ requestedOnly = false } = {}) => {
+    const qs = requestedOnly ? '?requestedOnly=true' : '';
+    return fetchAPI(`/finance/material-requests${qs}`, {
       headers: getAuthHeaders()
     });
   },

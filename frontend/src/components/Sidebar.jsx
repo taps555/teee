@@ -83,7 +83,7 @@ const Sidebar = ({ activeTab, setActiveTab, onLogout, user }) => {
   useEffect(() => {
     if (["data-survey", "bv", "rab"].includes(activeTab)) setIsPerencanaanOpen(true);
     if (["spk-client", "spk-subcon", "bast"].includes(activeTab)) setIsDocumentOpen(true);
-    if (["time-schedule", "global-schedule", "join-opname", "join-opname-subcon", "complain", "item-tracking", "kelola-jasa", "po-jasa", "pengajuan-tagihan"].includes(activeTab)) setIsPelaksanaanOpen(true);
+    if (["time-schedule", "global-schedule", "join-opname", "join-opname-subcon", "complain", "item-tracking", "kelola-jasa", "po-jasa", "pengajuan-tagihan", "kelola-material"].includes(activeTab)) setIsPelaksanaanOpen(true);
     if (["finance", "pengajuan-bayar", "permintaan-bayar", "pembayaran-supplier", "invoice-supplier", "pembayaran-jasa", "invoice-jasa", "pembayaran-finance", "invoice-penjualan", "invoice-operasional", "buku-besar", "transfer-bank", "laporan-laba"].includes(activeTab)) setIsFinanceOpen(true);
     if (["po-material", "habis-pakai"].includes(activeTab)) setIsPurchasingOpen(true);
     if (["upload-hspk", "work-categories", "hspk-editor"].includes(activeTab)) setIsHspkOpen(true);
@@ -301,6 +301,7 @@ const Sidebar = ({ activeTab, setActiveTab, onLogout, user }) => {
                   <SubNavItem icon={ClipboardCheck} label="Join Opname Subcon" tab="join-opname-subcon" />
                   <SubNavItem icon={PieChart} label="Complain" tab="complain" />
                   <SubNavItem icon={MapPin} label="Item Tracking" tab="item-tracking" />
+                  <SubNavItem icon={ClipboardList} label="Kelola Material" tab="kelola-material" />
                   <SubNavItem icon={ClipboardList} label="Kelola Jasa" tab="kelola-jasa" />
                   <SubNavItem icon={ReceiptText} label="Pengajuan Tagihan" tab="pengajuan-tagihan" />
                 </ul>

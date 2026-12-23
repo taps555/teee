@@ -12,6 +12,32 @@ const {
   findActiveBoronganRabItemMap,
   findActiveNonBoronganLocksByRabItem,
 } = require("../../services/rabManualPoService");
+const {
+  pickRequestMetaForMrItem,
+  computeOrderedQtyForRequestItem,
+  sumActivePoQty,
+} = require("../../services/materialRequestPelaksanaService");
+const { canManageModule } = require("../../middleware/moduleAccess");
+
+function isRequestedOnlyQuery(req) {
+  const v = String(req.query?.requestedOnly || "").toLowerCase();
+  return v === "true" || v === "1";
+}
+
+function buildRequestFields(item, reqMeta) {
+  return {
+    requestItemId: reqMeta?.id || null,
+    requestHeaderId: reqMeta?.headerId || null,
+    requestStatus: reqMeta?.status || null,
+    requestQty: reqMeta?.qty ?? null,
+    requestOrderedQty: reqMeta?.orderedQty ?? null,
+    requestRemainingQty: reqMeta?.remainingQty ?? null,
+    tanggalDibutuhkan: reqMeta?.tanggalDibutuhkan || null,
+    requestedByName: reqMeta?.requestedByName || null,
+    requestedAt: reqMeta?.requestedAt || null,
+    rabItemName: item.rabItem?.name || item.jobName || item.itemName || null,
+  };
+}
 
 /**
  * Hitung ulang status penerimaan satu MaterialRequestItem dari total receivedVolume
@@ -73,6 +99,7 @@ const sanitizeMaterialRequestId = (value) => {
  */
 router.get("/material-requests", async (req, res) => {
   try {
+    const requestedOnly = isRequestedOnlyQuery(req);
     const [requests, boronganMap] = await Promise.all([
       prisma.materialRequest.findMany({
         include: {
@@ -80,6 +107,17 @@ router.get("/material-requests", async (req, res) => {
           items: {
             orderBy: { id: "asc" },
             include: {
+              rabItem: { select: { id: true, name: true } },
+              pelaksanaRequestItems: {
+                include: {
+                  header: {
+                    select: { id: true, requestedByName: true, requestedById: true, createdAt: true, tanggalDibutuhkan: true },
+                  },
+                  poItems: {
+                    select: { qty: true, isRejected: true, purchaseOrder: { select: { status: true } } },
+                  },
+                },
+              },
               poItems: {
                 include: {
                   purchaseOrder: { include: { supplier: true } },
@@ -97,6 +135,9 @@ router.get("/material-requests", async (req, res) => {
       let splitItems = [];
 
       request.items.forEach((item) => {
+        const reqMeta = pickRequestMetaForMrItem(item);
+        if (requestedOnly && !reqMeta) return;
+        const requestFields = buildRequestFields(item, reqMeta);
         const boronganLock = item.rabItemId ? boronganMap.get(item.rabItemId) || null : null;
         let totalPoQty = 0;
         let totalReceivedQty = 0; // Total barang yg udah sampai dari semua toko
@@ -114,9 +155,11 @@ router.get("/material-requests", async (req, res) => {
 
             splitItems.push({
               ...item,
+              ...requestFields,
               id: `${item.id}_${poItem.id}`, // ID unik untuk UI (React/Vue key)
               mrItemId: item.id,
               poItemId: poItem.id, // 👇 ID ini yang dipake Lapangan buat update
+              poRequestItemId: poItem.requestItemId || null,
 
               rapVolume: item.estimatedVolume, // 🔥 Volume RAP asli yang tidak berubah
               estimatedVolume: qtyDiToko, // Di UI baris ini, targetnya adalah qty PO
@@ -160,6 +203,7 @@ router.get("/material-requests", async (req, res) => {
           if (boronganLock) {
             splitItems.push({
               ...item,
+              ...requestFields,
               id: `${item.id}_borongan`,
               mrItemId: item.id,
               poItemId: null,
@@ -182,6 +226,7 @@ router.get("/material-requests", async (req, res) => {
           } else {
             splitItems.push({
               ...item,
+              ...requestFields,
               id: `${item.id}_sisa`,
               mrItemId: item.id,
               poItemId: null, // Baris sisa ga punya PO, ga bisa diupdate lapangan
@@ -217,6 +262,7 @@ router.get("/material-requests", async (req, res) => {
 router.get("/projects/:projectId/material-requests", async (req, res) => {
   try {
     const { projectId } = req.params;
+    const requestedOnly = isRequestedOnlyQuery(req);
 
     const [requests, boronganMap] = await Promise.all([
       prisma.materialRequest.findMany({
@@ -226,6 +272,17 @@ router.get("/projects/:projectId/material-requests", async (req, res) => {
           items: {
             orderBy: { id: "asc" },
             include: {
+              rabItem: { select: { id: true, name: true } },
+              pelaksanaRequestItems: {
+                include: {
+                  header: {
+                    select: { id: true, requestedByName: true, requestedById: true, createdAt: true, tanggalDibutuhkan: true },
+                  },
+                  poItems: {
+                    select: { qty: true, isRejected: true, purchaseOrder: { select: { status: true } } },
+                  },
+                },
+              },
               poItems: {
                 include: { purchaseOrder: { include: { supplier: true } } },
               },
@@ -241,6 +298,9 @@ router.get("/projects/:projectId/material-requests", async (req, res) => {
       let splitItems = [];
 
       request.items.forEach((item) => {
+        const reqMeta = pickRequestMetaForMrItem(item);
+        if (requestedOnly && !reqMeta) return;
+        const requestFields = buildRequestFields(item, reqMeta);
         const boronganLock = item.rabItemId ? boronganMap.get(item.rabItemId) || null : null;
         // 1. Hitung total qty PO & total qty FISIK DITERIMA (abaikan PO yang sudah REJECTED)
         let totalPoQty = 0;
@@ -284,9 +344,11 @@ router.get("/projects/:projectId/material-requests", async (req, res) => {
             const isRejectedPo = poStatus === "REJECTED" || Boolean(poItem.isRejected);
             splitItems.push({
               ...item,
+              ...requestFields,
               id: `${item.id}_${poItem.id}`,
               mrItemId: item.id,
               poItemId: poItem.id,
+              poRequestItemId: poItem.requestItemId || null,
               rapVolume: item.estimatedVolume, // 🔥 Volume RAP asli yang tidak berubah
               estimatedVolume: qtyDiToko,
               orderedVolume: isRejectedPo ? 0 : qtyDiToko,
@@ -324,6 +386,7 @@ router.get("/projects/:projectId/material-requests", async (req, res) => {
           if (boronganLock) {
             splitItems.push({
               ...item,
+              ...requestFields,
               id: `${item.id}_borongan`,
               mrItemId: item.id,
               poItemId: null,
@@ -347,6 +410,7 @@ router.get("/projects/:projectId/material-requests", async (req, res) => {
           } else {
             splitItems.push({
               ...item,
+              ...requestFields,
               id: `${item.id}_sisa`,
               mrItemId: item.id,
               poItemId: null,
@@ -588,10 +652,20 @@ router.post("/po", verifyToken, async (req, res) => {
       return res.status(400).json({ error: "Minimal 1 item PO harus diisi" });
     }
 
+    // PO Material hanya boleh dibuat oleh role dengan izin kelola purchasing.
+    // PO Jasa / borongan dibiarkan seperti perilaku sebelumnya.
+    if (!isPoJasa) {
+      const canManagePurchasing = await canManageModule(req.user, "purchasing");
+      if (!canManagePurchasing) {
+        return res.status(403).json({ error: "Akses membuat PO Material butuh izin Kelola Purchasing." });
+      }
+    }
+
     const normalizedItems = items.map((item) => ({
       ...item,
       materialRequestId: sanitizeMaterialRequestId(item.materialRequestId),
       rabItemId: sanitizeRabItemId(item.rabItemId),
+      requestItemId: item.requestItemId ? String(item.requestItemId) : null,
       isBorongan: Boolean(isBorongan || item.isBorongan),
       isLumpSum: Boolean(item.isLumpSum),
       originalQty: item.originalQty !== undefined && item.originalQty !== null && item.originalQty !== "" ? Number(item.originalQty) : null,
@@ -611,6 +685,62 @@ router.post("/po", verifyToken, async (req, res) => {
       return res.status(400).json({
         error: "Terdapat item MR duplikat dalam satu PO. Pilih tiap item MR hanya sekali.",
       });
+    }
+
+    // Validasi requestItemId (permintaan pelaksana) bila ada.
+    const requestItemMap = new Map();
+    let hasManualRequestItems = false;
+    {
+      const requestItemIds = [...new Set(normalizedItems.map((i) => i.requestItemId).filter(Boolean))];
+      const duplicateRequestIds = requestItemIds.filter((id, idx) => requestItemIds.indexOf(id) !== idx);
+      if (duplicateRequestIds.length > 0) {
+        return res.status(400).json({ error: "Terdapat baris permintaan pelaksana duplikat dalam satu PO." });
+      }
+      if (requestItemIds.length > 0) {
+        const reqItems = await prisma.materialRequestPelaksanaItem.findMany({
+          where: { id: { in: requestItemIds } },
+          include: { header: { select: { id: true, projectId: true } } },
+        });
+        for (const ri of reqItems) {
+          if (ri.header?.projectId !== projectId) {
+            return res.status(400).json({ error: "Baris permintaan pelaksana bukan milik project ini." });
+          }
+          if (ri.cancelledAt) {
+            return res.status(400).json({ error: `Baris permintaan "${ri.itemName}" sudah dibatalkan.` });
+          }
+          requestItemMap.set(ri.id, ri);
+        }
+        if (normalizedItems.some((i) => i.requestItemId && !requestItemMap.has(i.requestItemId))) {
+          return res.status(400).json({ error: "Baris permintaan pelaksana tidak ditemukan." });
+        }
+
+        const manualCount = normalizedItems.filter(
+          (i) => requestItemMap.get(i.requestItemId)?.type === "MANUAL",
+        ).length;
+        if (manualCount > 0 && manualCount !== normalizedItems.length) {
+          return res.status(400).json({
+            error: "Item manual dan item RAB tidak boleh dicampur dalam satu PO. Buat PO terpisah.",
+          });
+        }
+        if (manualCount > 0) {
+          hasManualRequestItems = true;
+          for (const item of normalizedItems) {
+            item.materialRequestId = null;
+            item.rabItemId = null;
+          }
+        } else {
+          for (const item of normalizedItems) {
+            const ri = requestItemMap.get(item.requestItemId);
+            if (!ri) continue;
+            if (!item.materialRequestId && ri.materialRequestItemId) {
+              item.materialRequestId = ri.materialRequestItemId;
+            }
+            if (!item.rabItemId && ri.rabItemId) {
+              item.rabItemId = ri.rabItemId;
+            }
+          }
+        }
+      }
     }
 
     const exclusionError = await validatePoMutualExclusion({
@@ -668,6 +798,28 @@ router.post("/po", verifyToken, async (req, res) => {
       }
     }
 
+    // Warning over untuk baris permintaan pelaksana (tetap diizinkan).
+    for (const item of normalizedItems) {
+      if (!item.requestItemId) continue;
+      const ri = requestItemMap.get(item.requestItemId);
+      if (!ri) continue;
+      const linkedPoItems = await prisma.purchaseOrderItem.findMany({
+        where: {
+          requestItemId: ri.id,
+          isRejected: false,
+          purchaseOrder: { status: { not: "REJECTED" } },
+        },
+        select: { qty: true },
+      });
+      const ordered = linkedPoItems.reduce((sum, p) => sum + Number(p.qty || 0), 0);
+      const sisaPermintaan = Math.max(0, Number(ri.qty || 0) - ordered);
+      if (Number(item.qty) > sisaPermintaan) {
+        qtyWarnings.push(
+          `"${ri.itemName}" melebihi sisa permintaan pelaksana (${Number(item.qty).toFixed(2)} > ${sisaPermintaan.toFixed(2)})`,
+        );
+      }
+    }
+
     const newPO = await prisma.$transaction(async (tx) => {
       // 0. Validasi materialRequestId — hanya ID MR yang benar-benar ada yang dipakai
       const validMrIds = new Set();
@@ -700,7 +852,7 @@ router.post("/po", verifyToken, async (req, res) => {
           kategoriPO: effectiveKategoriPO,
           isBorongan: Boolean(isBorongan),
           createdById: req.user?.userId || req.user?.id || null,
-          sumberPo: sumberPo || null,
+          sumberPo: hasManualRequestItems ? "MANUAL_NON_RAP" : (sumberPo || null),
           alasanHabisPakai: alasanHabisPakai || null,
           tanggal: new Date(tanggal),
           deliveryDate: deliveryDate ? new Date(deliveryDate) : null,
@@ -725,6 +877,7 @@ router.post("/po", verifyToken, async (req, res) => {
                   !item.rabItemId || item.rabItemId === "null" || item.rabItemId === "undefined" || item.rabItemId === ""
                     ? (mrId ? mrRabItemMap.get(mrId) || null : null)
                     : item.rabItemId,
+                requestItemId: item.requestItemId || null,
                 description: item.description || "Tanpa Deskripsi",
                 description2: item.description2 || null,
                 qty: toQty2(item.qty || 0),
@@ -841,6 +994,18 @@ router.get("/po", verifyToken, async (req, res) => {
               include: {
                 dailyProgress: true,
                 components: true,
+              },
+            },
+            requestItem: {
+              select: {
+                id: true,
+                type: true,
+                itemName: true,
+                qty: true,
+                unit: true,
+                tanggalDibutuhkan: true,
+                rabItemName: true,
+                header: { select: { id: true, requestedByName: true, tanggalDibutuhkan: true } },
               },
             },
           },
@@ -1526,7 +1691,7 @@ router.put("/po/:id", verifyToken, async (req, res) => {
 
     const existingHeader = await prisma.purchaseOrder.findUnique({
       where: { id: req.params.id },
-      select: { id: true, projectId: true, isBorongan: true },
+      select: { id: true, projectId: true, isBorongan: true, kategoriPO: true },
     });
     if (!existingHeader) {
       return res.status(404).json({ error: "PO tidak ditemukan" });
@@ -1537,10 +1702,19 @@ router.put("/po/:id", verifyToken, async (req, res) => {
         ? Boolean(isBoronganRaw)
         : existingHeader.isBorongan || items.some((it) => Boolean(it?.isBorongan));
 
+    // Guard PO material; PO Jasa/borongan dibiarkan seperti perilaku sebelumnya.
+    if (existingHeader.kategoriPO !== "JASA" && !isBorongan) {
+      const canManagePurchasing = await canManageModule(req.user, "purchasing");
+      if (!canManagePurchasing) {
+        return res.status(403).json({ error: "Akses mengubah PO Material butuh izin Kelola Purchasing." });
+      }
+    }
+
     const normalizedItems = items.map((item) => ({
       ...item,
       materialRequestId: sanitizeMaterialRequestId(item.materialRequestId),
       rabItemId: sanitizeRabItemId(item.rabItemId),
+      requestItemId: item.requestItemId ? String(item.requestItemId) : null,
       isBorongan: Boolean(isBorongan || item.isBorongan),
       isLumpSum: Boolean(item.isLumpSum),
       originalQty:
@@ -1565,6 +1739,61 @@ router.put("/po/:id", verifyToken, async (req, res) => {
       });
     }
 
+    // Validasi requestItemId (permintaan pelaksana) bila ada.
+    const requestItemMap = new Map();
+    let hasManualRequestItems = false;
+    {
+      const requestItemIds = [...new Set(normalizedItems.map((i) => i.requestItemId).filter(Boolean))];
+      const duplicateRequestIds = requestItemIds.filter((id, idx) => requestItemIds.indexOf(id) !== idx);
+      if (duplicateRequestIds.length > 0) {
+        return res.status(400).json({ error: "Terdapat baris permintaan pelaksana duplikat dalam satu PO." });
+      }
+      if (requestItemIds.length > 0) {
+        const reqItems = await prisma.materialRequestPelaksanaItem.findMany({
+          where: { id: { in: requestItemIds } },
+          include: { header: { select: { id: true, projectId: true } } },
+        });
+        for (const ri of reqItems) {
+          if (ri.header?.projectId !== (projectId || existingHeader.projectId)) {
+            return res.status(400).json({ error: "Baris permintaan pelaksana bukan milik project ini." });
+          }
+          if (ri.cancelledAt) {
+            return res.status(400).json({ error: `Baris permintaan "${ri.itemName}" sudah dibatalkan.` });
+          }
+          requestItemMap.set(ri.id, ri);
+        }
+        if (normalizedItems.some((i) => i.requestItemId && !requestItemMap.has(i.requestItemId))) {
+          return res.status(400).json({ error: "Baris permintaan pelaksana tidak ditemukan." });
+        }
+        const manualCount = normalizedItems.filter(
+          (i) => requestItemMap.get(i.requestItemId)?.type === "MANUAL",
+        ).length;
+        if (manualCount > 0 && manualCount !== normalizedItems.length) {
+          return res.status(400).json({
+            error: "Item manual dan item RAB tidak boleh dicampur dalam satu PO. Buat PO terpisah.",
+          });
+        }
+        if (manualCount > 0) {
+          hasManualRequestItems = true;
+          for (const item of normalizedItems) {
+            item.materialRequestId = null;
+            item.rabItemId = null;
+          }
+        } else {
+          for (const item of normalizedItems) {
+            const ri = requestItemMap.get(item.requestItemId);
+            if (!ri) continue;
+            if (!item.materialRequestId && ri.materialRequestItemId) {
+              item.materialRequestId = ri.materialRequestItemId;
+            }
+            if (!item.rabItemId && ri.rabItemId) {
+              item.rabItemId = ri.rabItemId;
+            }
+          }
+        }
+      }
+    }
+
     const exclusionError = await validatePoMutualExclusion({
       projectId: String(projectId || existingHeader.projectId),
       isBorongan,
@@ -1576,6 +1805,29 @@ router.put("/po/:id", verifyToken, async (req, res) => {
     }
 
     const qtyWarnings = [];
+
+    // Warning over untuk baris permintaan pelaksana (tetap diizinkan).
+    for (const item of normalizedItems) {
+      if (!item.requestItemId) continue;
+      const ri = requestItemMap.get(item.requestItemId);
+      if (!ri) continue;
+      const linkedPoItems = await prisma.purchaseOrderItem.findMany({
+        where: {
+          requestItemId: ri.id,
+          isRejected: false,
+          poId: { not: req.params.id },
+          purchaseOrder: { status: { not: "REJECTED" } },
+        },
+        select: { qty: true },
+      });
+      const ordered = linkedPoItems.reduce((sum, p) => sum + Number(p.qty || 0), 0);
+      const sisaPermintaan = Math.max(0, Number(ri.qty || 0) - ordered);
+      if (Number(item.qty) > sisaPermintaan) {
+        qtyWarnings.push(
+          `"${ri.itemName}" melebihi sisa permintaan pelaksana (${Number(item.qty).toFixed(2)} > ${sisaPermintaan.toFixed(2)})`,
+        );
+      }
+    }
 
     const updatedPO = await prisma.$transaction(async (tx) => {
       const oldPO = await tx.purchaseOrder.findUnique({
@@ -1640,6 +1892,7 @@ router.put("/po/:id", verifyToken, async (req, res) => {
           projectId: String(projectId),
           kategori,
           isBorongan: Boolean(isBorongan),
+          sumberPo: hasManualRequestItems ? "MANUAL_NON_RAP" : undefined,
           tanggal: tanggal ? new Date(tanggal) : undefined,
           deliveryDate: deliveryDate ? new Date(deliveryDate) : null,
           perusahaan,
@@ -1660,6 +1913,7 @@ router.put("/po/:id", verifyToken, async (req, res) => {
             create: normalizedItems.map((item) => ({
               materialRequestId: item.materialRequestId,
               rabItemId: !item.rabItemId || item.rabItemId === "null" || item.rabItemId === "undefined" || item.rabItemId === "" ? null : item.rabItemId,
+              requestItemId: item.requestItemId || null,
               description: item.description,
               description2: item.description2 || null,
               qty: toQty2(item.qty),

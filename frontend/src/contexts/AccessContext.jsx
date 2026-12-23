@@ -32,6 +32,7 @@ const TAB_MODULE = {
   'laporan-laba': 'finance',
   'po-material': 'purchasing',
   'habis-pakai': 'purchasing',
+  'kelola-material': 'kelola_material',
   'global-schedule': 'project',
   'time-schedule': 'project',
   'join-opname': 'bv',

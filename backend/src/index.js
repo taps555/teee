@@ -191,6 +191,7 @@ app.use("/api", require("./routes/crudGrub/spk.routes"));
 app.use("/api/finance", require("./routes/crudGrub/finance.routes"));
 app.use("/api", require("./routes/crudGrub/task.routes"));
 app.use("/api", require("./routes/crudGrub/purchasing.routes"));
+app.use("/api", require("./routes/crudGrub/materialRequestPelaksana.routes"));
 app.use(
   "/api",
   require("./routes/crudGrub/invoicePenjualanOperasional.routes"),
@@ -294,6 +295,85 @@ async function ensureSchemaColumns() {
       ('lbl_borongan_pembersihan', 'Biaya Jasa Borongan Pembersihan', true, 10, NOW(), NOW())
       ON CONFLICT ("nama") DO NOTHING;
     `);
+
+    // ---- Kelola Material (Permintaan Material Pelaksana) ----
+    await prisma.$executeRawUnsafe(
+      `DO $$ BEGIN CREATE TYPE "RequestMaterialSource" AS ENUM ('RAB', 'MANUAL'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;`,
+    );
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "MaterialRequestPelaksana" (
+        "id" TEXT NOT NULL,
+        "projectId" TEXT NOT NULL,
+        "requestedById" TEXT,
+        "requestedByName" TEXT,
+        "isMigration" BOOLEAN NOT NULL DEFAULT false,
+        "tanggalDibutuhkan" TIMESTAMP(3),
+        "catatan" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL,
+        CONSTRAINT "MaterialRequestPelaksana_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "MaterialRequestPelaksanaItem" (
+        "id" TEXT NOT NULL,
+        "headerId" TEXT NOT NULL,
+        "projectId" TEXT,
+        "type" "RequestMaterialSource" NOT NULL DEFAULT 'RAB',
+        "rabItemId" TEXT,
+        "materialRequestItemId" TEXT,
+        "rabItemName" TEXT,
+        "groupName" TEXT,
+        "jobName" TEXT,
+        "itemName" TEXT NOT NULL,
+        "unit" TEXT NOT NULL,
+        "qty" DOUBLE PRECISION NOT NULL,
+        "tanggalDibutuhkan" TIMESTAMP(3),
+        "keterangan" TEXT,
+        "cancelledAt" TIMESTAMP(3),
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL,
+        CONSTRAINT "MaterialRequestPelaksanaItem_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "PurchaseOrderItem" ADD COLUMN IF NOT EXISTS "requestItemId" TEXT',
+    );
+    await prisma.$executeRawUnsafe(
+      'CREATE INDEX IF NOT EXISTS "MaterialRequestPelaksana_projectId_createdAt_idx" ON "MaterialRequestPelaksana"("projectId", "createdAt")',
+    );
+    await prisma.$executeRawUnsafe(
+      'CREATE INDEX IF NOT EXISTS "MaterialRequestPelaksanaItem_headerId_idx" ON "MaterialRequestPelaksanaItem"("headerId")',
+    );
+    await prisma.$executeRawUnsafe(
+      'CREATE INDEX IF NOT EXISTS "MaterialRequestPelaksanaItem_projectId_idx" ON "MaterialRequestPelaksanaItem"("projectId")',
+    );
+    await prisma.$executeRawUnsafe(
+      'CREATE INDEX IF NOT EXISTS "MaterialRequestPelaksanaItem_rabItemId_idx" ON "MaterialRequestPelaksanaItem"("rabItemId")',
+    );
+    await prisma.$executeRawUnsafe(
+      'CREATE INDEX IF NOT EXISTS "MaterialRequestPelaksanaItem_materialRequestItemId_idx" ON "MaterialRequestPelaksanaItem"("materialRequestItemId")',
+    );
+    await prisma.$executeRawUnsafe(
+      'CREATE INDEX IF NOT EXISTS "PurchaseOrderItem_requestItemId_idx" ON "PurchaseOrderItem"("requestItemId")',
+    );
+    const kelolaMaterialFks = [
+      ['MaterialRequestPelaksana', 'projectId', 'Project', 'MaterialRequestPelaksana_projectId_fkey', 'CASCADE'],
+      ['MaterialRequestPelaksana', 'requestedById', 'User', 'MaterialRequestPelaksana_requestedById_fkey', 'SET NULL'],
+      ['MaterialRequestPelaksanaItem', 'headerId', 'MaterialRequestPelaksana', 'MaterialRequestPelaksanaItem_headerId_fkey', 'CASCADE'],
+      ['MaterialRequestPelaksanaItem', 'rabItemId', 'RabItem', 'MaterialRequestPelaksanaItem_rabItemId_fkey', 'SET NULL'],
+      ['MaterialRequestPelaksanaItem', 'materialRequestItemId', 'MaterialRequestItem', 'MaterialRequestPelaksanaItem_materialRequestItemId_fkey', 'SET NULL'],
+      ['PurchaseOrderItem', 'requestItemId', 'MaterialRequestPelaksanaItem', 'PurchaseOrderItem_requestItemId_fkey', 'SET NULL'],
+    ];
+    for (const [table, col, refTable, fkName, onDelete] of kelolaMaterialFks) {
+      await prisma.$executeRawUnsafe(`
+        DO $$ BEGIN
+          ALTER TABLE "${table}" ADD CONSTRAINT "${fkName}"
+            FOREIGN KEY ("${col}") REFERENCES "${refTable}"("id") ON DELETE ${onDelete} ON UPDATE CASCADE;
+        EXCEPTION WHEN duplicate_object THEN NULL;
+        END $$;
+      `);
+    }
   } catch (error) {
     console.error("ensureSchemaColumns error:", error.message);
   }
@@ -308,9 +388,15 @@ process.on("uncaughtException", (error) => {
   console.error("Uncaught exception:", error?.message || error);
 });
 
-ensureSchemaColumns().finally(() => {
-  startActivityArchiveScheduler(prisma);
-  app.listen(PORT, () => {
-    console.log(`HSPK/AHSP importer jalan di http://localhost:${PORT}`);
+ensureSchemaColumns()
+  .then(() =>
+    require("./services/permissionService")
+      .seedPermissions(prisma)
+      .catch((error) => console.error("seedPermissions error:", error.message)),
+  )
+  .finally(() => {
+    startActivityArchiveScheduler(prisma);
+    app.listen(PORT, () => {
+      console.log(`HSPK/AHSP importer jalan di http://localhost:${PORT}`);
+    });
   });
-});

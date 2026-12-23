@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { financeService } from '../services/financeService';
 
-export const useMaterialRequests = (projectId) => {
+export const useMaterialRequests = (projectId, { requestedOnly = false } = {}) => {
   const [mrItems, setMrItems] = useState([]);
   const [loadingMr, setLoadingMr] = useState(false);
   const [mrError, setMrError] = useState(null);
@@ -15,7 +15,7 @@ export const useMaterialRequests = (projectId) => {
     setLoadingMr(true);
     setMrError(null);
     try {
-      const data = await financeService.getMaterialRequests(projectId);
+      const data = await financeService.getMaterialRequests(projectId, { requestedOnly });
       
       if (data && data.length > 0) {
         setMrItems(data[0].items || []);
@@ -28,7 +28,7 @@ export const useMaterialRequests = (projectId) => {
     } finally {
       setLoadingMr(false);
     }
-  }, [projectId]);
+  }, [projectId, requestedOnly]);
 
   const updateBulkMaterialRequests = async (items) => {
     try {
@@ -59,7 +59,7 @@ export const useMaterialRequests = (projectId) => {
  * - Item sudah di-split per toko/supplier
  * - Ada info sisa volume, nomor PO, nama supplier
  */
-export const useFinanceMaterialRequests = () => {
+export const useFinanceMaterialRequests = ({ requestedOnly = false } = {}) => {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -68,7 +68,7 @@ export const useFinanceMaterialRequests = () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await financeService.getFinanceMaterialRequests();
+      const data = await financeService.getFinanceMaterialRequests({ requestedOnly });
       setRequests(data || []);
     } catch (err) {
       setError(err.message || 'Gagal memuat data Finance Material Requests');
@@ -76,7 +76,7 @@ export const useFinanceMaterialRequests = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [requestedOnly]);
 
   const updateItem = async (itemId, data) => {
     try {

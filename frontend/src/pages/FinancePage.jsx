@@ -20,6 +20,7 @@ import { useRabGroups } from "../hooks/useRabGroups";
 import { useMaterialRequests } from "../hooks/useMaterialRequests";
 import { usePO } from "../hooks/usePO";
 import { poService } from "../services/poService";
+import { materialRequestPelaksanaService } from "../services/materialRequestPelaksanaService";
 import { toast } from '../components/ToastHost';
 
 const fmtRp = (n) =>
@@ -83,14 +84,54 @@ const [busyPoId, setBusyPoId] = useState(null);
       return Boolean(descNorm && rNameNorm === descNorm);
     }) || null;
   }, [allRabItems]);
-  const { mrItems, loadingMr, mrError, updateBulkMaterialRequests, refreshMaterialRequests } = useMaterialRequests(projectId);
+  const { mrItems, loadingMr, mrError, updateBulkMaterialRequests, refreshMaterialRequests } = useMaterialRequests(projectId, { requestedOnly: true });
   const { refreshPOs } = usePO();
+
+  const [manualRequests, setManualRequests] = useState([]);
+  const [rabRequests, setRabRequests] = useState([]);
+  const [approvalTick, setApprovalTick] = useState(0);
+  const bumpApproval = () => setApprovalTick((t) => t + 1);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!projectId) {
+      setManualRequests([]);
+      setRabRequests([]);
+      return undefined;
+    }
+    materialRequestPelaksanaService
+      .getRequests(projectId)
+      .then((rows) => {
+        if (cancelled) return;
+        const list = Array.isArray(rows) ? rows : [];
+        const manual = [];
+        const rab = [];
+        list.forEach((header) => {
+          (header.items || []).forEach((item) => {
+            if (item.status === "DIBATALKAN") return;
+            const enriched = {
+              ...item,
+              requestedByName: header.requestedByName,
+              headerDate: header.tanggalDibutuhkan,
+            };
+            if (item.type === "MANUAL") manual.push(enriched);
+            else rab.push(enriched);
+          });
+        });
+        setManualRequests(manual);
+        setRabRequests(rab);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setManualRequests([]);
+          setRabRequests([]);
+        }
+      });
+    return () => { cancelled = true; };
+  }, [projectId, approvalTick]);
 
   const [editedItems, setEditedItems] = useState({});
   const [isSaving, setIsSaving] = useState(false);
-
-  const [approvalTick, setApprovalTick] = useState(0);
-  const bumpApproval = () => setApprovalTick((t) => t + 1);
 
   const fetchPoList = async () => {
     if (!projectId) {
@@ -568,6 +609,135 @@ const [busyPoId, setBusyPoId] = useState(null);
                           </React.Fragment>
                         );
                       })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* PERMINTAAN MATERIAL DARI PELAKSANA (READ-ONLY) */}
+            <div className={styles.tableSection} style={{ marginTop: 20 }}>
+              <div className={styles.tableHeader}>
+                <h3 className={styles.tableTitle}>
+                  <ClipboardList size={16} style={{ display: 'inline', marginRight: 8, verticalAlign: 'middle' }} />
+                  Permintaan Material (dari Pelaksana)
+                </h3>
+                <span style={{ fontSize: 12, color: '#888' }}>
+                  {rabRequests.length} baris material
+                </span>
+              </div>
+              <div className={styles.tableWrapper}>
+                <table className={styles.financeTable}>
+                  <thead>
+                    <tr>
+                      <th>BARIS PEKERJAAN</th>
+                      <th>NAMA MATERIAL</th>
+                      <th className={styles.cellRight}>DIMINTA</th>
+                      <th className={styles.cellRight}>SUDAH PO</th>
+                      <th className={styles.cellRight}>SISA</th>
+                      <th>TGL DATANG</th>
+                      <th>PEMINTA</th>
+                      <th style={{ textAlign: 'center' }}>STATUS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rabRequests.length === 0 ? (
+                      <tr>
+                        <td colSpan="8" style={{ textAlign: 'center', color: '#888', padding: '16px' }}>
+                          Belum ada permintaan material dari pelaksana.
+                        </td>
+                      </tr>
+                    ) : (
+                      rabRequests.map((item) => (
+                        <tr key={item.id} className={styles.itemRow}>
+                          <td>{item.rabItemName || item.jobName || '-'}</td>
+                          <td>
+                            {item.itemName}
+                            <span style={{ color: '#666', marginLeft: 6, fontSize: 11 }}>{item.unit || ''}</span>
+                          </td>
+                          <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtVol(item.qty)}</td>
+                          <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtVol(item.orderedQty)}</td>
+                          <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtVol(item.remainingQty)}</td>
+                          <td>{item.tanggalDibutuhkan ? new Date(item.tanggalDibutuhkan).toLocaleDateString('id-ID') : '-'}</td>
+                          <td>{item.requestedByName || '-'}</td>
+                          <td style={{ textAlign: 'center' }}>
+                            <span
+                              className={`${styles.statusBadge} ${
+                                item.status === 'SELESAI'
+                                  ? styles.statusCompleted
+                                  : item.status === 'SEBAGIAN'
+                                    ? styles.statusPartial
+                                    : styles.statusPending
+                              }`}
+                            >
+                              {item.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* PERMINTAAN MANUAL DARI PELAKSANA (READ-ONLY) */}
+            <div className={styles.tableSection} style={{ marginTop: 20 }}>
+              <div className={styles.tableHeader}>
+                <h3 className={styles.tableTitle}>
+                  <Package size={16} style={{ display: 'inline', marginRight: 8, verticalAlign: 'middle' }} />
+                  Permintaan Manual (dari Pelaksana)
+                </h3>
+                <span style={{ fontSize: 12, color: '#888' }}>
+                  {manualRequests.length} item manual
+                </span>
+              </div>
+              <div className={styles.tableWrapper}>
+                <table className={styles.financeTable}>
+                  <thead>
+                    <tr>
+                      <th>NAMA BARANG</th>
+                      <th className={styles.cellRight}>QTY</th>
+                      <th>SATUAN</th>
+                      <th>TGL DATANG</th>
+                      <th>KELOMPOK</th>
+                      <th>KETERANGAN</th>
+                      <th>PEMINTA</th>
+                      <th style={{ textAlign: 'center' }}>STATUS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {manualRequests.length === 0 ? (
+                      <tr>
+                        <td colSpan="8" style={{ textAlign: 'center', color: '#888', padding: '16px' }}>
+                          Belum ada permintaan manual dari pelaksana.
+                        </td>
+                      </tr>
+                    ) : (
+                      manualRequests.map((item) => (
+                        <tr key={item.id} className={styles.itemRow}>
+                          <td>{item.itemName}</td>
+                          <td className={`${styles.cellMono} ${styles.cellRight}`}>{fmtVol(item.qty)}</td>
+                          <td>{item.unit || '-'}</td>
+                          <td>{item.tanggalDibutuhkan ? new Date(item.tanggalDibutuhkan).toLocaleDateString('id-ID') : '-'}</td>
+                          <td>{item.groupName || '-'}</td>
+                          <td>{item.keterangan || '-'}</td>
+                          <td>{item.requestedByName || '-'}</td>
+                          <td style={{ textAlign: 'center' }}>
+                            <span
+                              className={`${styles.statusBadge} ${
+                                item.status === 'SELESAI'
+                                  ? styles.statusCompleted
+                                  : item.status === 'SEBAGIAN'
+                                    ? styles.statusPartial
+                                    : styles.statusPending
+                              }`}
+                            >
+                              {item.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
                     )}
                   </tbody>
                 </table>

@@ -28,6 +28,7 @@ const JoinOpnamePage = lazy(() => import("./pages/JoinOpnamePage"));
 const JoinOpnameSubconPage = lazy(() => import("./pages/JoinOpnameSubconPage"));
 const FinancePage = lazy(() => import("./pages/FinancePage"));
 const PurchaseOrderPage = lazy(() => import("./pages/PurchaseOrderPage"));
+const KelolaMaterialPage = lazy(() => import("./pages/KelolaMaterialPage"));
 const PurchaseOrderJasaPage = lazy(() => import("./pages/PurchaseOrderJasaPage"));
 const ReturPembelianPage = lazy(() => import("./pages/ReturPembelianPage"));
 const PengajuanBayarPage = lazy(() => import("./pages/PengajuanBayarPage"));
@@ -71,7 +72,7 @@ function App() {
     const tabFromPath = path.split('/')[0];
     const validTabs = [
       'dashboard', 'project-board', 'task-board', 'upload-hspk', 'data-survey',
-      'bv', 'backup-volume', 'rab', 'spk-client', 'spk-subcon', 'finance', 'pembelian-siap-pakai', 'po-material', 'po-jasa', 'kelola-jasa',
+      'bv', 'backup-volume', 'rab', 'spk-client', 'spk-subcon', 'finance', 'pembelian-siap-pakai', 'po-material', 'po-jasa', 'kelola-jasa', 'kelola-material',
       'retur-pembelian', 'pengajuan-bayar', 'permintaan-bayar', 'pembayaran-supplier', 'invoice-supplier', 'pembayaran-jasa', 'invoice-jasa', 'pembayaran-finance', 'invoice-penjualan', 'invoice-operasional', 'pengajuan-tagihan',
       'laporan-harian', 'global-schedule', 'time-schedule', 'join-opname', 'join-opname-subcon', 'bast', 'complain',
       'item-tracking', 'habis-pakai', 'buku-besar', 'work-categories', 'hspk-editor', 'transfer-bank', 'laporan-laba', 'settings'
@@ -202,6 +203,7 @@ function App() {
             {activeTab === "finance" && <FinancePage key={globalProjectId || "none"} initialProjectId={globalProjectId} />}
             {activeTab === "pembelian-siap-pakai" && <FinancePage key={globalProjectId || "none"} initialProjectId={globalProjectId} />}
             {activeTab === "po-material" && <PurchaseOrderPage />}
+            {activeTab === "kelola-material" && <KelolaMaterialPage />}
             {(activeTab === "po-jasa" || activeTab === "kelola-jasa") && <PurchaseOrderJasaPage />}
             {activeTab === "retur-pembelian" && <ReturPembelianPage />}
             {activeTab === "pengajuan-bayar" && (
