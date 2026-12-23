@@ -53,6 +53,7 @@ const isBeforeTodayInput = (value) => {
 
 const statusLabel = (status) => {
   if (status === 'SELESAI') return 'Selesai';
+  if (status === 'MENUNGGU_APPROVAL') return 'Menunggu Approval PO';
   if (status === 'SEBAGIAN') return 'Sebagian';
   if (status === 'DIBATALKAN') return 'Dibatalkan';
   return 'Menunggu';
@@ -60,6 +61,7 @@ const statusLabel = (status) => {
 
 const statusClass = (status) => {
   if (status === 'SELESAI') return poStyles.statusApproved;
+  if (status === 'MENUNGGU_APPROVAL') return poStyles.statusPending;
   if (status === 'DIBATALKAN') return poStyles.statusRejected;
   if (status === 'SEBAGIAN' || status === 'MENUNGGU') return poStyles.statusPending;
   return poStyles.statusNone;
@@ -123,6 +125,11 @@ const groupRequestItems = (items = []) => {
       }
       return [...seen.values()];
     })(),
+    hasPendingApprovalPo: group.items.some((it) =>
+      (it.poItems || []).some(
+        (po) => po.poStatus === 'BELUM_APPROVE' || po.poStatus === 'MENUNGGU_ATASAN',
+      ),
+    ),
     canCancel:
       group.items.some((it) => it.status !== 'DIBATALKAN') &&
       group.items.every((it) => Number(it.orderedQty || 0) <= 0),
@@ -901,8 +908,18 @@ const KelolaMaterialPage = () => {
                               )}
                             </td>
                             <td style={{ textAlign: 'center' }}>
-                              <span className={`${poStyles.statusBadge} ${statusClass(group.status)}`}>
-                                {statusLabel(group.status)}
+                              <span
+                                className={`${poStyles.statusBadge} ${statusClass(
+                                  group.status === 'SELESAI' && group.hasPendingApprovalPo
+                                    ? 'MENUNGGU_APPROVAL'
+                                    : group.status,
+                                )}`}
+                              >
+                                {statusLabel(
+                                  group.status === 'SELESAI' && group.hasPendingApprovalPo
+                                    ? 'MENUNGGU_APPROVAL'
+                                    : group.status,
+                                )}
                               </span>
                             </td>
                             <td style={{ textAlign: 'center' }}>
