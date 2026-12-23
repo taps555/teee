@@ -1,131 +1,48 @@
 "use strict";
 
 /**
- * Migrasi data: MR lama yang belum ter-PO dijadikan permintaan pelaksana
- * ("Sistem / Migrasi") agar tetap muncul di halaman PO Material & Finance
- * yang sudah difilter berdasarkan request pelaksana.
+ * CATATAN PERUBAHAN ALUR:
+ * Data lama (MaterialRequestItem yang belum ter-PO) TIDAK lagi dibuatkan
+ * request "Sistem / Migrasi". Halaman Kelola Material membaca langsung
+ * MaterialRequestItem, sehingga data lama otomatis muncul sebagai baris
+ * yang bisa dipilih pelaksana untuk dikirim ke purchasing.
  *
- * Idempotent: project yang sudah punya header migrasi akan dilewati.
- * Jalankan setelah prisma migrate / ensureSchemaColumns:
+ * Script ini berfungsi membersihkan header migrasi lama (isMigration=true)
+ * yang mungkin sudah terlanjur dibuat oleh versi sebelumnya.
+ * Idempotent: aman dijalankan berulang.
+ *
+ * Jalankan:
  *   node scripts/migrate-material-requests.js
  */
 
 require("dotenv").config();
 const prisma = require("../src/lib/prisma");
-const { findActiveBoronganRabItemMap } = require("../src/services/rabManualPoService");
 
-const MIGRATION_NAME = "Sistem / Migrasi";
+async function cleanup() {
+  const headers = await prisma.materialRequestPelaksana.findMany({
+    where: { isMigration: true },
+    select: { id: true, projectId: true },
+  });
 
-function toNumber(v, fallback = 0) {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
-
-function sumActivePoQty(poItems = []) {
-  return (poItems || []).reduce((sum, poItem) => {
-    if (!poItem) return sum;
-    if (poItem.isRejected) return sum;
-    if (poItem.purchaseOrder?.status === "REJECTED") return sum;
-    return sum + toNumber(poItem.qty);
-  }, 0);
-}
-
-async function migrate() {
-  const migrationDate = new Date();
-  const projects = await prisma.project.findMany({ select: { id: true, name: true } });
-
-  let createdHeaders = 0;
-  let createdItems = 0;
-  let skippedProjects = 0;
-
-  for (const project of projects) {
-    const existingMigration = await prisma.materialRequestPelaksana.findFirst({
-      where: { projectId: project.id, isMigration: true },
-      select: { id: true },
-    });
-    if (existingMigration) {
-      skippedProjects += 1;
-      continue;
-    }
-
-    const [mrItems, boronganMap] = await Promise.all([
-      prisma.materialRequestItem.findMany({
-        where: { header: { projectId: project.id } },
-        include: {
-          rabItem: { select: { id: true, name: true } },
-          poItems: {
-            select: {
-              qty: true,
-              isRejected: true,
-              purchaseOrder: { select: { status: true } },
-            },
-          },
-          pelaksanaRequestItems: { select: { id: true, cancelledAt: true } },
-        },
-        orderBy: { id: "asc" },
-      }),
-      findActiveBoronganRabItemMap(prisma, project.id),
-    ]);
-
-    const itemsToCreate = [];
-
-    for (const item of mrItems) {
-      if (item.category === "UPAH") continue;
-      if (item.isCompleted) continue;
-      if (item.rabItemId && boronganMap.has(item.rabItemId)) continue;
-      if ((item.pelaksanaRequestItems || []).some((ri) => !ri.cancelledAt)) continue;
-
-      const ordered = sumActivePoQty(item.poItems || []);
-      const remaining = Math.round((toNumber(item.estimatedVolume) - ordered) * 10000) / 10000;
-      if (remaining <= 0) continue;
-
-      itemsToCreate.push({
-        projectId: project.id,
-        type: "RAB",
-        rabItemId: item.rabItemId || null,
-        materialRequestItemId: item.id,
-        rabItemName: item.rabItem?.name || item.jobName || item.itemName,
-        groupName: item.groupName || null,
-        jobName: item.jobName || null,
-        itemName: item.itemName,
-        unit: item.unit || "-",
-        qty: remaining,
-        tanggalDibutuhkan: migrationDate,
-      });
-    }
-
-    if (itemsToCreate.length === 0) continue;
-
-    await prisma.$transaction(async (tx) => {
-      const header = await tx.materialRequestPelaksana.create({
-        data: {
-          projectId: project.id,
-          requestedById: null,
-          requestedByName: MIGRATION_NAME,
-          isMigration: true,
-          tanggalDibutuhkan: migrationDate,
-          catatan: "Migrasi otomatis MR lama yang belum ter-PO.",
-          items: { create: itemsToCreate },
-        },
-      });
-      createdHeaders += 1;
-      createdItems += itemsToCreate.length;
-      return header;
-    });
-
+  if (headers.length === 0) {
     console.log(
-      `[migrasi] ${project.name}: ${itemsToCreate.length} item request dibuat (Sistem / Migrasi).`,
+      "Tidak ada header migrasi lama. Data lama otomatis tampil di Kelola Material (belum dianggap terkirim).",
     );
+    return;
   }
 
+  const deleted = await prisma.materialRequestPelaksana.deleteMany({
+    where: { isMigration: true },
+  });
+
   console.log(
-    `Selesai. Header dibuat: ${createdHeaders}, item dibuat: ${createdItems}, project dilewati: ${skippedProjects}.`,
+    `Header migrasi lama dihapus: ${deleted.count}. Data lama sekarang tampil di Kelola Material dan belum dianggap terkirim ke purchasing.`,
   );
 }
 
-migrate()
+cleanup()
   .catch((error) => {
-    console.error("Migrasi gagal:", error);
+    console.error("Gagal membersihkan header migrasi lama:", error);
     process.exitCode = 1;
   })
   .finally(async () => {
