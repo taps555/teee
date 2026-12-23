@@ -188,7 +188,9 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
         return {
           materialRequestId: mrId,
           requestItemId: item.requestItemId || null,
+          requestItemName: item.itemName || item.description || '',
           isManualRow: Boolean(item.isManualRow || item.isManualRequest),
+          isManualRequest: Boolean(item.isManualRequest),
           requestQty: item.requestQty ?? null,
           requestRemainingQty: item.requestRemainingQty ?? null,
           tanggalDibutuhkan: item.tanggalDibutuhkan || null,
@@ -271,6 +273,27 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
       skipNextSelectedSyncRef.current = true;
       onRemoveSelectedItem(removed);
     }
+  };
+
+  const resetItemsForSupplierChange = () => {
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.isManualRequest) {
+          // Pertahankan data permintaan pelaksana (requestItemId, qty, tanggal, dll).
+          // Hanya mapping supplier yang di-reset karena supplier berubah.
+          return {
+            ...it,
+            supplierItemId: '',
+            unitPrice: 0,
+            description2: '',
+            kategoriItem: '',
+            description: it.requestItemName || it.description,
+          };
+        }
+        if (it.isManualRow) return createEmptyManualItem();
+        return { ...it, supplierItemId: '' };
+      }),
+    );
   };
 
   const handleMappingChange = async (index, suppItemId) => {
@@ -565,11 +588,7 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                         if (selectedSupplier && e.target.value !== selectedSupplier.name) {
                           setFormData(prev => ({ ...prev, supplierId: '' }));
                           if (!editingPo) {
-                            if (isManualMode) {
-                              setItems([createEmptyManualItem()]);
-                            } else {
-                              setItems(prev => prev.map(it => it.isManualRow ? createEmptyManualItem() : { ...it, supplierItemId: '' }));
-                            }
+                            resetItemsForSupplierChange();
                           }
                         }
                       }}
@@ -594,11 +613,7 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                               onClick={() => {
                                 setFormData(prev => ({ ...prev, supplierId: s.id }));
                                 if (!editingPo && s.id !== formData.supplierId) {
-                                  if (isManualMode) {
-                                    setItems([createEmptyManualItem()]);
-                                  } else {
-                                    setItems(prev => prev.map(it => it.isManualRow ? createEmptyManualItem() : { ...it, supplierItemId: '' }));
-                                  }
+                                  resetItemsForSupplierChange();
                                 }
                                 setSupplierQuery('');
                                 setShowSupplierDropdown(false);
