@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   Plus,
@@ -116,12 +116,10 @@ function InvoiceOperasionalPage() {
     const data = await invoicePenjualanService.getProjects();
     const safe = Array.isArray(data) ? data : [];
     setProjects(safe);
-    if (!selectedProjectId && safe.length > 0) setSelectedProjectId(safe[0].id);
   };
 
   const fetchRows = async () => {
-    if (!selectedProjectId) return;
-    const data = await invoicePenjualanService.listOperasional(selectedProjectId);
+    const data = await invoicePenjualanService.listOperasional(selectedProjectId || '');
     setRows(Array.isArray(data) ? data : []);
   };
 
@@ -144,7 +142,7 @@ function InvoiceOperasionalPage() {
     try {
       await fetchProjects();
       await fetchMasters();
-      if (selectedProjectId) await fetchRows();
+      await fetchRows();
     } catch (err) {
       toast.error(err.message || 'Gagal memuat invoice operasional');
     } finally {
@@ -158,14 +156,18 @@ function InvoiceOperasionalPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const didMountRef = useRef(false);
   useEffect(() => {
-    if (!selectedProjectId) return;
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
     (async () => {
       setLoading(true);
       try {
         await fetchRows();
       } catch (err) {
-        toast.error(err.message || 'Gagal memuat data project');
+        toast.error(err.message || 'Gagal memuat invoice operasional');
       } finally {
         setLoading(false);
       }
@@ -364,7 +366,7 @@ function InvoiceOperasionalPage() {
             onChange={(e) => setSelectedProjectId(e.target.value)}
             className="bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2 text-sm min-w-[260px]"
           >
-            {projects.length === 0 && <option value="">Belum ada proyek</option>}
+            <option value="">Semua Project</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -378,7 +380,7 @@ function InvoiceOperasionalPage() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari invoice / jenis biaya / status..."
+              placeholder="Cari invoice / project / jenis biaya..."
               className="w-full pl-9 pr-3 py-2 bg-[#1a1814] border border-[#2a2a2a] rounded-xl text-sm outline-none focus:border-[#d4af37]"
             />
           </div>

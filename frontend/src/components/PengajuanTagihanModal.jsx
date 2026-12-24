@@ -7,6 +7,7 @@ import {
   FileText,
   Image as ImageIcon,
   Tag,
+  Briefcase,
   Plus,
   Lock,
   Loader2,
@@ -54,9 +55,13 @@ export default function PengajuanTagihanModal({
   const isEdit = Boolean(initialData?.id);
 
   const [projectId, setProjectId] = useState('');
+  const [projectInput, setProjectInput] = useState('');
+  const [projectQuery, setProjectQuery] = useState('');
+  const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
   const [projectNamaManual, setProjectNamaManual] = useState('');
   const [namaPengajuan, setNamaPengajuan] = useState('');
   const [labelInput, setLabelInput] = useState('');
+  const [labelQuery, setLabelQuery] = useState('');
   const [selectedLabelId, setSelectedLabelId] = useState('');
   const [labelDropdownOpen, setLabelDropdownOpen] = useState(false);
   const [nominalDigits, setNominalDigits] = useState('');
@@ -73,6 +78,7 @@ export default function PengajuanTagihanModal({
   const [submitting, setSubmitting] = useState(false);
   const [compressing, setCompressing] = useState(false);
 
+  const projectRef = useRef(null);
   const labelRef = useRef(null);
   const invoiceInputRef = useRef(null);
   const imageInputRef = useRef(null);
@@ -84,16 +90,20 @@ export default function PengajuanTagihanModal({
     if (initialData) {
       if (initialData.projectId) {
         setProjectId(initialData.projectId);
+        setProjectInput(initialData.project?.name || '');
         setProjectNamaManual('');
       } else if (initialData.projectNamaManual) {
         setProjectId(LAIN_LAIN_VALUE);
+        setProjectInput('Project Lain-Lain');
         setProjectNamaManual(initialData.projectNamaManual);
       } else {
         setProjectId('');
+        setProjectInput('');
         setProjectNamaManual('');
       }
       setNamaPengajuan(initialData.namaPengajuan || '');
       setLabelInput(initialData.labelNama || initialData.labelTagihan?.nama || '');
+      setLabelQuery('');
       setSelectedLabelId(initialData.labelTagihanId || initialData.labelTagihan?.id || '');
       setNominalDigits(toDigits(initialData.jumlahTagihan || initialData.nominal || 0));
       setKeterangan(initialData.keterangan || '');
@@ -101,9 +111,11 @@ export default function PengajuanTagihanModal({
       setExistingImages(parseBuktiGambar(initialData.buktiGambar));
     } else {
       setProjectId('');
+      setProjectInput('');
       setProjectNamaManual('');
       setNamaPengajuan('');
       setLabelInput('');
+      setLabelQuery('');
       setSelectedLabelId('');
       setNominalDigits('');
       setKeterangan('');
@@ -112,6 +124,8 @@ export default function PengajuanTagihanModal({
     }
     setNewInvoiceFile(null);
     setNewImages([]);
+    setProjectQuery('');
+    setProjectDropdownOpen(false);
     setLabelDropdownOpen(false);
     setSubmitting(false);
     setCompressing(false);
@@ -127,22 +141,44 @@ export default function PengajuanTagihanModal({
     };
   }, [newImages]);
 
-  // Tutup dropdown label saat klik di luar
+  // Tutup dropdown saat klik di luar
   useEffect(() => {
     const onDocClick = (e) => {
       if (labelRef.current && !labelRef.current.contains(e.target)) {
         setLabelDropdownOpen(false);
+        setLabelQuery('');
+      }
+      if (projectRef.current && !projectRef.current.contains(e.target)) {
+        setProjectDropdownOpen(false);
+        setProjectQuery('');
       }
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
+  const filteredProjects = useMemo(() => {
+    const q = projectQuery.trim().toLowerCase();
+    if (!q) return projects;
+    return projects.filter((p) => String(p.name || '').toLowerCase().includes(q));
+  }, [projects, projectQuery]);
+
+  const showLainLainOption = useMemo(() => {
+    const q = projectQuery.trim().toLowerCase();
+    return !q || 'project lain-lain'.includes(q);
+  }, [projectQuery]);
+
+  const selectedProjectName = useMemo(() => {
+    if (projectId === LAIN_LAIN_VALUE) return 'Project Lain-Lain';
+    if (!projectId) return projectInput;
+    return projects.find((p) => p.id === projectId)?.name || projectInput;
+  }, [projectId, projectInput, projects]);
+
   const filteredLabels = useMemo(() => {
-    const q = labelInput.trim().toLowerCase();
+    const q = labelQuery.trim().toLowerCase();
     if (!q) return labels;
     return labels.filter((l) => String(l.nama || '').toLowerCase().includes(q));
-  }, [labels, labelInput]);
+  }, [labels, labelQuery]);
 
   const exactLabel = useMemo(() => {
     const q = labelInput.trim().toLowerCase();
@@ -154,10 +190,66 @@ export default function PengajuanTagihanModal({
 
   const totalImages = existingImages.length + newImages.length;
 
+  const handleSelectProject = (project) => {
+    setProjectId(project.id);
+    setProjectInput(project.name);
+    setProjectNamaManual('');
+    setProjectQuery('');
+    setProjectDropdownOpen(false);
+  };
+
+  const handleSelectLainLain = () => {
+    setProjectId(LAIN_LAIN_VALUE);
+    setProjectInput('Project Lain-Lain');
+    setProjectQuery('');
+    setProjectDropdownOpen(false);
+  };
+
+  const handleProjectInputChange = (value) => {
+    setProjectInput(value);
+    setProjectQuery(value);
+    setProjectDropdownOpen(true);
+    const q = value.trim().toLowerCase();
+    if (q === 'project lain-lain') {
+      setProjectId(LAIN_LAIN_VALUE);
+      return;
+    }
+    const exact = projects.find((p) => String(p.name || '').trim().toLowerCase() === q);
+    if (exact) {
+      setProjectId(exact.id);
+      setProjectNamaManual('');
+    } else {
+      setProjectId('');
+    }
+  };
+
+  const handleClearProject = () => {
+    setProjectId('');
+    setProjectInput('');
+    setProjectQuery('');
+    setProjectNamaManual('');
+    setProjectDropdownOpen(true);
+  };
+
   const handleSelectLabel = (label) => {
     setSelectedLabelId(label.id);
     setLabelInput(label.nama);
+    setLabelQuery('');
     setLabelDropdownOpen(false);
+  };
+
+  const handleLabelInputChange = (value) => {
+    setLabelInput(value);
+    setLabelQuery(value);
+    setSelectedLabelId('');
+    setLabelDropdownOpen(true);
+  };
+
+  const handleClearLabel = () => {
+    setLabelInput('');
+    setLabelQuery('');
+    setSelectedLabelId('');
+    setLabelDropdownOpen(true);
   };
 
   const handleAddLabel = async () => {
@@ -169,6 +261,7 @@ export default function PengajuanTagihanModal({
         setSelectedLabelId(created.id);
         setLabelInput(created.nama);
       }
+      setLabelQuery('');
       setLabelDropdownOpen(false);
       toast.success(`Label "${nama}" ditambahkan.`);
     } catch (err) {
@@ -186,6 +279,7 @@ export default function PengajuanTagihanModal({
       if (selectedLabelId === label.id) {
         setSelectedLabelId('');
         setLabelInput('');
+        setLabelQuery('');
       }
       toast.success('Label berhasil dihapus.');
     } catch (err) {
@@ -309,26 +403,70 @@ export default function PengajuanTagihanModal({
         </div>
 
         <form className="px-5 py-4 space-y-3" onSubmit={handleSubmit}>
-          <div>
+          <div ref={projectRef} className="relative">
             <label className="text-xs text-[#888]">Project *</label>
-            <select
-              required
-              value={projectId}
-              onChange={(e) => {
-                const value = e.target.value;
-                setProjectId(value);
-                if (value !== LAIN_LAIN_VALUE) setProjectNamaManual('');
-              }}
-              className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2"
-            >
-              <option value="">-- pilih project --</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-              <option value={LAIN_LAIN_VALUE}>Project Lain-Lain</option>
-            </select>
+            <div className="relative mt-1">
+              <Briefcase
+                size={14}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-[#d4af37]"
+              />
+              <input
+                required
+                value={selectedProjectName}
+                onChange={(e) => handleProjectInputChange(e.target.value)}
+                onFocus={(e) => {
+                  e.target.select();
+                  setProjectDropdownOpen(true);
+                  setProjectQuery('');
+                }}
+                placeholder="Cari project atau pilih Project Lain-Lain..."
+                className="w-full bg-[#1a1814] border border-[#2a2a2a] rounded-xl pl-9 pr-9 py-2"
+              />
+              {(projectInput || projectId) && (
+                <button
+                  type="button"
+                  onClick={handleClearProject}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#666] hover:text-white p-1"
+                  title="Hapus pilihan project"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            {projectDropdownOpen && (
+              <div className="absolute z-30 mt-1 w-full bg-[#1a1814] border border-[#2a2a2a] rounded-xl max-h-56 overflow-y-auto shadow-xl">
+                {filteredProjects.length === 0 && !showLainLainOption && (
+                  <div className="px-3 py-2 text-xs text-[#777]">Project tidak ditemukan.</div>
+                )}
+                {filteredProjects.map((p) => (
+                  <div
+                    key={p.id}
+                    onClick={() => handleSelectProject(p)}
+                    className={`px-3 py-2 text-sm cursor-pointer hover:bg-white/5 truncate ${
+                      projectId === p.id ? 'bg-[#d4af37]/10 text-[#d4af37]' : 'text-[#ddd]'
+                    }`}
+                  >
+                    {p.name}
+                  </div>
+                ))}
+                {showLainLainOption && (
+                  <div
+                    onClick={handleSelectLainLain}
+                    className={`px-3 py-2 text-sm cursor-pointer hover:bg-white/5 border-t border-[#2a2a2a] ${
+                      projectId === LAIN_LAIN_VALUE
+                        ? 'bg-[#d4af37]/10 text-[#d4af37]'
+                        : 'text-[#ddd]'
+                    }`}
+                  >
+                    <div className="font-medium">Project Lain-Lain</div>
+                    <div className="text-[10px] text-[#777]">
+                      Isi nama project sendiri (di luar daftar)
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {projectId === LAIN_LAIN_VALUE && (
@@ -367,15 +505,25 @@ export default function PengajuanTagihanModal({
               <Tag size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#d4af37]" />
               <input
                 value={labelInput}
-                onChange={(e) => {
-                  setLabelInput(e.target.value);
-                  setSelectedLabelId('');
+                onChange={(e) => handleLabelInputChange(e.target.value)}
+                onFocus={(e) => {
+                  e.target.select();
                   setLabelDropdownOpen(true);
+                  setLabelQuery('');
                 }}
-                onFocus={() => setLabelDropdownOpen(true)}
-                placeholder="Pilih label atau ketik label baru..."
-                className="w-full bg-[#1a1814] border border-[#2a2a2a] rounded-xl pl-9 pr-3 py-2"
+                placeholder="Cari label atau ketik label baru..."
+                className="w-full bg-[#1a1814] border border-[#2a2a2a] rounded-xl pl-9 pr-9 py-2"
               />
+              {labelInput && (
+                <button
+                  type="button"
+                  onClick={handleClearLabel}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#666] hover:text-white p-1"
+                  title="Hapus pilihan label"
+                >
+                  <X size={14} />
+                </button>
+              )}
             </div>
 
             {labelDropdownOpen && (
