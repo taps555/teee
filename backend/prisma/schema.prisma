@@ -1847,19 +1847,20 @@ model LabelTagihan {
 }
 
 model InvoiceOperasional {
-  id             String                  @id @default(cuid())
-  projectId      String
-  project        Project                 @relation("ProjectInvoiceOperasional", fields: [projectId], references: [id], onDelete: Cascade)
-  tanggal        DateTime
-  noInvoice      String                  @unique
-  jenisBiaya     String
-  jenisKas       JenisTransaksiBukuBesar @default(KELUAR)
-  dpNominal      Float                   @default(0)
-  jumlahTagihan  Float                   @default(0)
-  jumlahDibayar  Float                   @default(0)
-  sisaTagihan    Float                   @default(0)
-  statusBayar    InvoiceBayarStatus      @default(UNPAID)
-  approvalStatus ReturStatus             @default(PENDING)
+  id                String                  @id @default(cuid())
+  projectId         String?
+  project           Project?                @relation("ProjectInvoiceOperasional", fields: [projectId], references: [id], onDelete: Cascade)
+  projectNamaManual String? // Nama project bebas saat memilih "Project Lain-Lain" (projectId null)
+  tanggal           DateTime
+  noInvoice         String                  @unique
+  jenisBiaya        String
+  jenisKas          JenisTransaksiBukuBesar @default(KELUAR)
+  dpNominal         Float                   @default(0)
+  jumlahTagihan     Float                   @default(0)
+  jumlahDibayar     Float                   @default(0)
+  sisaTagihan       Float                   @default(0)
+  statusBayar       InvoiceBayarStatus      @default(UNPAID)
+  approvalStatus    ReturStatus             @default(PENDING)
 
   // Sumber & data pengajuan tagihan (Pelaksana)
   sumber           SumberTagihan @default(MANUAL)

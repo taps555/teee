@@ -22,6 +22,11 @@ const multer = require("multer");
 const router = express.Router();
 const prisma = require("../../lib/prisma");
 const { verifyToken } = require("../../middleware/auth");
+const {
+  PROJECT_LAIN_LAIN_VALUE,
+  MAX_PROJECT_NAMA_MANUAL,
+  isProjectLainLainValue,
+} = require("../../lib/projectLainLain");
 
 const PENGAJUAN_ROLES = ["PELAKSANA", "OWNER", "ADMIN"];
 const MAX_BUKTI_GAMBAR = 15;
@@ -215,6 +220,31 @@ async function resolveLabel(labelId, labelNama) {
   return label;
 }
 
+/**
+ * Normalisasi pilihan project pada pengajuan tagihan.
+ * - Project biasa: { projectId: "<id>", projectNamaManual: null }
+ * - Project Lain-Lain: { projectId: null, projectNamaManual: "<nama>" }
+ */
+function parseProjectSelection(projectIdRaw, projectNamaRaw) {
+  const projectId = String(projectIdRaw || "").trim();
+  const projectNamaManual = String(projectNamaRaw || "").trim();
+
+  if (isProjectLainLainValue(projectId) || (!projectId && projectNamaManual)) {
+    if (!projectNamaManual) {
+      return { error: "Nama project lain-lain wajib diisi." };
+    }
+    if (projectNamaManual.length > MAX_PROJECT_NAMA_MANUAL) {
+      return {
+        error: `Nama project lain-lain maksimal ${MAX_PROJECT_NAMA_MANUAL} karakter.`,
+      };
+    }
+    return { projectId: null, projectNamaManual };
+  }
+
+  if (!projectId) return { error: "Project wajib dipilih." };
+  return { projectId, projectNamaManual: null };
+}
+
 const includePengajuan = {
   project: { select: { id: true, name: true, client: { select: { id: true, name: true } } } },
   labelTagihan: { select: { id: true, nama: true, isDefault: true, urutan: true } },
@@ -298,7 +328,9 @@ router.get("/pengajuan-tagihan", async (req, res) => {
     const { projectId, status, mine, search } = req.query;
     const where = { sumber: "PENGAJUAN_TAGIHAN" };
 
-    if (projectId) where.projectId = String(projectId);
+    if (projectId) {
+      where.projectId = isProjectLainLainValue(projectId) ? null : String(projectId);
+    }
     if (status) where.approvalStatus = String(status).toUpperCase();
     if (mine === "1" || mine === "true") {
       const uid = getUserId(req);
@@ -310,6 +342,7 @@ router.get("/pengajuan-tagihan", async (req, res) => {
         { namaPengajuan: { contains: q, mode: "insensitive" } },
         { labelNama: { contains: q, mode: "insensitive" } },
         { noInvoice: { contains: q, mode: "insensitive" } },
+        { projectNamaManual: { contains: q, mode: "insensitive" } },
         { project: { name: { contains: q, mode: "insensitive" } } },
       ];
     }
@@ -334,6 +367,7 @@ const INBOX_SELECT = {
   labelNama: true,
   jumlahTagihan: true,
   projectId: true,
+  projectNamaManual: true,
   project: { select: { id: true, name: true } },
   financeClearedAt: true,
   approvalStatus: true,
@@ -403,22 +437,30 @@ router.post("/pengajuan-tagihan", uploadFields, async (req, res) => {
   try {
     if (!hasRole(req, PENGAJUAN_ROLES)) return denyRole(res, PENGAJUAN_ROLES);
 
-    const projectId = String(req.body?.projectId || "").trim();
+    const projectSelection = parseProjectSelection(
+      req.body?.projectId,
+      req.body?.projectNamaManual,
+    );
+    if (projectSelection.error) {
+      return res.status(400).json({ error: projectSelection.error });
+    }
+    const { projectId, projectNamaManual } = projectSelection;
     const namaPengajuan = String(req.body?.namaPengajuan || "").trim();
     const labelIdInput = req.body?.labelTagihanId ? String(req.body.labelTagihanId) : null;
     const labelNamaInput = String(req.body?.labelNama || "").trim();
     const nominal = num(req.body?.nominal);
     const keterangan = String(req.body?.keterangan || "").trim();
 
-    if (!projectId) return res.status(400).json({ error: "Project wajib dipilih." });
     if (!namaPengajuan) return res.status(400).json({ error: "Nama pengajuan wajib diisi." });
     if (!labelIdInput && !labelNamaInput) {
       return res.status(400).json({ error: "Label wajib dipilih." });
     }
     if (nominal <= 0) return res.status(400).json({ error: "Nominal bayar harus lebih dari 0." });
 
-    const project = await prisma.project.findUnique({ where: { id: projectId } });
-    if (!project) return res.status(404).json({ error: "Project tidak ditemukan." });
+    if (projectId) {
+      const project = await prisma.project.findUnique({ where: { id: projectId } });
+      if (!project) return res.status(404).json({ error: "Project tidak ditemukan." });
+    }
 
     const label = await resolveLabel(labelIdInput, labelNamaInput);
     if (!label) return res.status(400).json({ error: "Label tidak valid." });
@@ -440,6 +482,7 @@ router.post("/pengajuan-tagihan", uploadFields, async (req, res) => {
     const created = await prisma.invoiceOperasional.create({
       data: {
         projectId,
+        projectNamaManual,
         tanggal: now,
         noInvoice,
         jenisBiaya: label.nama,
@@ -487,9 +530,26 @@ router.put("/pengajuan-tagihan/:id", uploadFields, async (req, res) => {
       });
     }
 
-    const projectId = req.body?.projectId !== undefined
-      ? String(req.body.projectId || "").trim()
-      : existing.projectId;
+    const hasProjectInput =
+      req.body?.projectId !== undefined || req.body?.projectNamaManual !== undefined;
+    let projectId = existing.projectId || null;
+    let projectNamaManual = existing.projectNamaManual || null;
+    if (hasProjectInput) {
+      const rawProjectId =
+        req.body?.projectId !== undefined
+          ? req.body.projectId
+          : existing.projectId || (existing.projectNamaManual ? PROJECT_LAIN_LAIN_VALUE : "");
+      const rawProjectNama =
+        req.body?.projectNamaManual !== undefined
+          ? req.body.projectNamaManual
+          : existing.projectNamaManual;
+      const projectSelection = parseProjectSelection(rawProjectId, rawProjectNama);
+      if (projectSelection.error) {
+        return res.status(400).json({ error: projectSelection.error });
+      }
+      projectId = projectSelection.projectId;
+      projectNamaManual = projectSelection.projectNamaManual;
+    }
     const namaPengajuan = req.body?.namaPengajuan !== undefined
       ? String(req.body.namaPengajuan || "").trim()
       : existing.namaPengajuan;
@@ -500,12 +560,13 @@ router.put("/pengajuan-tagihan/:id", uploadFields, async (req, res) => {
       ? String(req.body.keterangan || "").trim()
       : existing.keterangan;
 
-    if (!projectId) return res.status(400).json({ error: "Project wajib dipilih." });
     if (!namaPengajuan) return res.status(400).json({ error: "Nama pengajuan wajib diisi." });
     if (nominal <= 0) return res.status(400).json({ error: "Nominal bayar harus lebih dari 0." });
 
-    const project = await prisma.project.findUnique({ where: { id: projectId } });
-    if (!project) return res.status(404).json({ error: "Project tidak ditemukan." });
+    if (projectId) {
+      const project = await prisma.project.findUnique({ where: { id: projectId } });
+      if (!project) return res.status(404).json({ error: "Project tidak ditemukan." });
+    }
 
     let label = null;
     if (req.body?.labelTagihanId || req.body?.labelNama) {
@@ -552,6 +613,7 @@ router.put("/pengajuan-tagihan/:id", uploadFields, async (req, res) => {
       where: { id: existing.id },
       data: {
         projectId,
+        projectNamaManual,
         namaPengajuan,
         labelTagihanId: label ? label.id : existing.labelTagihanId,
         labelNama: label ? label.nama : existing.labelNama,

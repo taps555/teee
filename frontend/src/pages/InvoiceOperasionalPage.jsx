@@ -23,6 +23,14 @@ import { parseBuktiGambar } from '../utils/buktiHelper';
 
 const isPengajuanRow = (row) => row?.sumber === 'PENGAJUAN_TAGIHAN';
 
+const LAIN_LAIN_VALUE = '__LAIN_LAIN__';
+
+const projectLabel = (row) => {
+  if (row?.project?.name) return row.project.name;
+  const manual = String(row?.projectNamaManual || '').trim();
+  return manual ? `Lain-lain: ${manual}` : '-';
+};
+
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
 
@@ -172,6 +180,7 @@ function InvoiceOperasionalPage() {
       const fields = [
         row.noInvoice,
         row.project?.name,
+        row.projectNamaManual,
         row.jenisBiaya,
         row.keterangan,
         row.approvalStatus,
@@ -184,6 +193,10 @@ function InvoiceOperasionalPage() {
   }, [rows, search]);
 
   const openCreate = async () => {
+    if (selectedProjectId === LAIN_LAIN_VALUE) {
+      toast.error('Invoice manual harus memakai project. Pilih project terlebih dahulu.');
+      return;
+    }
     try {
       setEditingId(null);
       setEditingRow(null);
@@ -200,7 +213,9 @@ function InvoiceOperasionalPage() {
     setEditingId(row.id);
     setEditingRow(row);
     setForm({
-      projectId: row.projectId || selectedProjectId || '',
+      projectId:
+        row.projectId ||
+        (row.projectNamaManual ? LAIN_LAIN_VALUE : selectedProjectId || ''),
       noInvoice: row.noInvoice || '',
       tanggal: row.tanggal ? new Date(row.tanggal).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10),
       jenisBiaya: row.jenisBiaya || '',
@@ -355,6 +370,7 @@ function InvoiceOperasionalPage() {
                 {p.name}
               </option>
             ))}
+            <option value={LAIN_LAIN_VALUE}>Project Lain-Lain</option>
           </select>
 
           <div className="relative flex-1">
@@ -369,7 +385,13 @@ function InvoiceOperasionalPage() {
 
           <button
             onClick={openCreate}
-            className="px-4 py-2 rounded-xl bg-[#d4af37] text-[#0c0b09] font-semibold text-sm hover:bg-[#e3be4d] transition-all"
+            disabled={selectedProjectId === LAIN_LAIN_VALUE}
+            title={
+              selectedProjectId === LAIN_LAIN_VALUE
+                ? 'Invoice manual harus memakai project'
+                : undefined
+            }
+            className="px-4 py-2 rounded-xl bg-[#d4af37] text-[#0c0b09] font-semibold text-sm hover:bg-[#e3be4d] transition-all disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Plus size={16} className="inline mr-2" />Tambah Invoice
           </button>
@@ -430,7 +452,7 @@ function InvoiceOperasionalPage() {
                           )}
                         </td>
                         <td className="px-4 py-3 align-top">
-                          <div className="text-[#ddd]">{row.project?.name || '-'}</div>
+                          <div className="text-[#ddd]">{projectLabel(row)}</div>
                           <div className="text-[11px] text-[#777]">{row.jenisBiaya || '-'}</div>
                           {pengajuan && row.labelNama && (
                             <div className="text-[10px] text-purple-300 mt-0.5">Label: {row.labelNama}</div>
@@ -579,6 +601,12 @@ function InvoiceOperasionalPage() {
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>{p.name}</option>
                     ))}
+                    {editingPengajuan && form.projectId === LAIN_LAIN_VALUE && (
+                      <option value={LAIN_LAIN_VALUE}>
+                        Project Lain-Lain
+                        {editingRow?.projectNamaManual ? `: ${editingRow.projectNamaManual}` : ''}
+                      </option>
+                    )}
                   </select>
                 </div>
 

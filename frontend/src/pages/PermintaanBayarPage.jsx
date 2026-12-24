@@ -104,10 +104,14 @@ const PermintaanBayarPage = () => {
         rekeningBank: row.rekeningBank,
         tipeRekening: row.tipeRekening,
         supplier: { name: row.namaPengajuan || row.jenisBiaya || 'Operasional' },
-        pihak: row.project?.client?.name || row.project?.name || 'Operasional',
+        pihak:
+          row.project?.client?.name ||
+          row.project?.name ||
+          (row.projectNamaManual ? `Lain-lain: ${row.projectNamaManual}` : 'Operasional'),
         // Data pengajuan tagihan (Pelaksana)
         sumber: row.sumber || 'MANUAL',
         namaPengajuan: row.namaPengajuan || null,
+        projectNamaManual: row.projectNamaManual || null,
         labelNama: row.labelNama || null,
         pengaju: row.pengaju || null,
         financeClearedAt: row.financeClearedAt || null,
@@ -220,12 +224,14 @@ const PermintaanBayarPage = () => {
           p.supplier?.name ||
           p.jasa?.nama ||
           p.project?.name ||
+          (p.projectNamaManual ? `Lain-lain: ${p.projectNamaManual}` : '') ||
           ''
         ).toLowerCase();
         const poNum = (p.purchaseOrder?.poNumber || '').toLowerCase();
         const projName = (
           p.purchaseOrder?.project?.name ||
           p.project?.name ||
+          (p.projectNamaManual ? `Lain-lain: ${p.projectNamaManual}` : '') ||
           ''
         ).toLowerCase();
         if (
@@ -690,7 +696,9 @@ const PermintaanBayarPage = () => {
                       item.project?.name ||
                       '-';
                     const projectName =
-                      item.purchaseOrder?.project?.name || item.project?.name || '-';
+                      item.purchaseOrder?.project?.name ||
+                      item.project?.name ||
+                      (item.projectNamaManual ? `Lain-lain: ${item.projectNamaManual}` : '-');
                     const nominal = Number(
                       item.jumlahBayar ||
                         item.totalTerbayar ||
@@ -994,7 +1002,9 @@ const PermintaanBayarPage = () => {
                     {detailModalItem.supplier?.name ||
                       detailModalItem.jasa?.nama ||
                       detailModalItem.project?.name ||
-                      '-'}
+                      (detailModalItem.projectNamaManual
+                        ? `Lain-lain: ${detailModalItem.projectNamaManual}`
+                        : '-')}
                   </span>
                 </div>
                 <div>
