@@ -22,6 +22,14 @@ import { toast, confirmDialog } from '../components/ToastHost';
 const fmtRp = (n) =>
   'Rp ' + Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
 
+const LAIN_LAIN_VALUE = '__LAIN_LAIN__';
+
+const projectLabel = (row) => {
+  if (row?.project?.name) return row.project.name;
+  const manual = String(row?.projectNamaManual || '').trim();
+  return manual ? `Lain-lain: ${manual}` : '-';
+};
+
 const fmtTgl = (d) =>
   d
     ? new Date(d).toLocaleDateString('id-ID', {
@@ -117,6 +125,7 @@ export default function PengajuanTagihanPage() {
         row.labelNama,
         row.noInvoice,
         row.project?.name,
+        row.projectNamaManual,
         row.pengaju?.name,
         row.keterangan,
       ]
@@ -275,6 +284,7 @@ export default function PengajuanTagihanPage() {
                 {p.name}
               </option>
             ))}
+            <option value={LAIN_LAIN_VALUE}>Project Lain-Lain</option>
           </select>
 
           <select
@@ -348,7 +358,7 @@ export default function PengajuanTagihanPage() {
                           )}
                         </td>
                         <td className="px-4 py-3 align-top text-[#ddd]">
-                          {row.project?.name || '-'}
+                          {projectLabel(row)}
                         </td>
                         <td className="px-4 py-3 align-top">
                           <span className="inline-flex px-2 py-0.5 rounded-md text-[11px] bg-[#23201b] text-[#d4af37] border border-[#4a4231]">
@@ -454,7 +464,7 @@ export default function PengajuanTagihanPage() {
                     </span>
                   </div>
 
-                  <div className="text-xs text-[#ddd]">{row.project?.name || '-'}</div>
+                  <div className="text-xs text-[#ddd]">{projectLabel(row)}</div>
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex px-2 py-0.5 rounded-md text-[11px] bg-[#23201b] text-[#d4af37] border border-[#4a4231] max-w-[60%] truncate">

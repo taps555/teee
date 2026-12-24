@@ -7,6 +7,10 @@ const router = express.Router();
 const prisma = require("../../lib/prisma");
 const { verifyToken } = require("../../middleware/auth");
 const { createTransaksiBukuBesar } = require("./glBank.routes.js");
+const {
+  isProjectLainLainValue,
+  projectDisplayName,
+} = require("../../lib/projectLainLain");
 const PDFDocument = require("pdfkit");
 
 const CREATOR_ROLES = ["OWNER", "FINANCE", "ADMIN"];
@@ -1566,8 +1570,11 @@ router.post("/invoice-penjualan/klien/:id/post-gl", async (req, res) => {
 router.get("/invoice-operasional", async (req, res) => {
   try {
     const { projectId } = req.query;
+    let where;
+    if (isProjectLainLainValue(projectId)) where = { projectId: null };
+    else if (projectId) where = { projectId: String(projectId) };
     const rows = await prisma.invoiceOperasional.findMany({
-      where: projectId ? { projectId: String(projectId) } : undefined,
+      where,
       include: includeOperasional,
       orderBy: { createdAt: "desc" },
     });
@@ -1601,14 +1608,16 @@ router.get("/invoice-operasional/:id/print-pdf", async (req, res) => {
     });
     if (!row) return res.status(404).json({ error: "Invoice operasional tidak ditemukan." });
 
+    const projectLabel = projectDisplayName(row);
+
     return streamInvoicePdf(res, {
       filename: `invoice-operasional-${row.noInvoice}`,
       title: "INVOICE OPERASIONAL",
-      subtitle: row.project?.name || "Project",
+      subtitle: projectLabel || "Project",
       noInvoice: row.noInvoice,
       tanggal: row.tanggal,
-      projectName: row.project?.name,
-      pihakName: row.project?.client?.name || row.project?.name || "Operasional",
+      projectName: projectLabel,
+      pihakName: row.project?.client?.name || projectLabel || "Operasional",
       statusApproval: normalizeApprovalStatus(row),
       statusBayar: row.statusBayar,
       rekeningLabel: row.rekeningBank ? `${row.rekeningBank.namaRekening} - ${row.rekeningBank.nomorRekening}` : "-",
@@ -1943,6 +1952,8 @@ router.post("/invoice-operasional/:id/post-gl", async (req, res) => {
         existing.keterangan ||
         `Posting invoice operasional ${existing.noInvoice} (${existing.jenisBiaya})`;
 
+    const projectLabel = projectDisplayName(existing);
+
     const transaksi = await postToGl({
       req,
       tanggal: req.body.tanggal || new Date(),
@@ -1953,8 +1964,10 @@ router.post("/invoice-operasional/:id/post-gl", async (req, res) => {
       nominal,
       noReferensi: existing.noInvoice,
       pihak: isPengajuanTagihan
-        ? existing.namaPengajuan || existing.project?.name || "Project"
-        : existing.project?.name || "Project",
+        ? existing.projectNamaManual
+          ? projectLabel
+          : existing.namaPengajuan || existing.project?.name || "Project"
+        : projectLabel || "Project",
       keterangan,
       projectId: existing.projectId,
       sumberTransaksi: isPengajuanTagihan ? "PENGAJUAN_TAGIHAN" : "SISTEM",

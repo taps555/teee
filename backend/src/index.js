@@ -243,9 +243,15 @@ async function ensureSchemaColumns() {
     await prisma.$executeRawUnsafe(
       'CREATE UNIQUE INDEX IF NOT EXISTS "label_tagihan_nama_key" ON "label_tagihan"("nama")',
     );
+    // ---- Project Lain-Lain (pengajuan di luar project) ----
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "InvoiceOperasional" ALTER COLUMN "projectId" DROP NOT NULL',
+    );
+
     const pengajuanColumns = [
       ['sumber', '"SumberTagihan" NOT NULL DEFAULT \'MANUAL\''],
       ['namaPengajuan', 'TEXT'],
+      ['projectNamaManual', 'TEXT'],
       ['labelTagihanId', 'TEXT'],
       ['labelNama', 'TEXT'],
       ['pengajuId', 'TEXT'],

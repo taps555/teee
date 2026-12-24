@@ -18,6 +18,8 @@ import { fileUrl } from '../services/api';
 
 const MAX_GAMBAR = 15;
 const MAX_INVOICE_MB = 10;
+const LAIN_LAIN_VALUE = '__LAIN_LAIN__';
+const MAX_PROJECT_NAMA = 100;
 
 const toDigits = (v) => String(v ?? '').replace(/[^0-9]/g, '');
 const formatDigitInput = (v) => {
@@ -52,6 +54,7 @@ export default function PengajuanTagihanModal({
   const isEdit = Boolean(initialData?.id);
 
   const [projectId, setProjectId] = useState('');
+  const [projectNamaManual, setProjectNamaManual] = useState('');
   const [namaPengajuan, setNamaPengajuan] = useState('');
   const [labelInput, setLabelInput] = useState('');
   const [selectedLabelId, setSelectedLabelId] = useState('');
@@ -79,7 +82,16 @@ export default function PengajuanTagihanModal({
   useEffect(() => {
     if (!isOpen) return;
     if (initialData) {
-      setProjectId(initialData.projectId || '');
+      if (initialData.projectId) {
+        setProjectId(initialData.projectId);
+        setProjectNamaManual('');
+      } else if (initialData.projectNamaManual) {
+        setProjectId(LAIN_LAIN_VALUE);
+        setProjectNamaManual(initialData.projectNamaManual);
+      } else {
+        setProjectId('');
+        setProjectNamaManual('');
+      }
       setNamaPengajuan(initialData.namaPengajuan || '');
       setLabelInput(initialData.labelNama || initialData.labelTagihan?.nama || '');
       setSelectedLabelId(initialData.labelTagihanId || initialData.labelTagihan?.id || '');
@@ -89,6 +101,7 @@ export default function PengajuanTagihanModal({
       setExistingImages(parseBuktiGambar(initialData.buktiGambar));
     } else {
       setProjectId('');
+      setProjectNamaManual('');
       setNamaPengajuan('');
       setLabelInput('');
       setSelectedLabelId('');
@@ -236,6 +249,10 @@ export default function PengajuanTagihanModal({
     e.preventDefault();
 
     if (!projectId) return toast.error('Project wajib dipilih.');
+    const isLainLain = projectId === LAIN_LAIN_VALUE;
+    if (isLainLain && !projectNamaManual.trim()) {
+      return toast.error('Nama project lain-lain wajib diisi.');
+    }
     if (!namaPengajuan.trim()) return toast.error('Nama pengajuan wajib diisi.');
     if (!selectedLabelId && !labelInput.trim()) return toast.error('Label wajib dipilih.');
     const nominal = Number(toDigits(nominalDigits) || 0);
@@ -243,6 +260,7 @@ export default function PengajuanTagihanModal({
 
     const formData = new FormData();
     formData.append('projectId', projectId);
+    if (isLainLain) formData.append('projectNamaManual', projectNamaManual.trim());
     formData.append('namaPengajuan', namaPengajuan.trim());
     if (selectedLabelId) formData.append('labelTagihanId', selectedLabelId);
     formData.append('labelNama', labelInput.trim());
@@ -296,7 +314,11 @@ export default function PengajuanTagihanModal({
             <select
               required
               value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
+              onChange={(e) => {
+                const value = e.target.value;
+                setProjectId(value);
+                if (value !== LAIN_LAIN_VALUE) setProjectNamaManual('');
+              }}
               className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2"
             >
               <option value="">-- pilih project --</option>
@@ -305,8 +327,27 @@ export default function PengajuanTagihanModal({
                   {p.name}
                 </option>
               ))}
+              <option value={LAIN_LAIN_VALUE}>Project Lain-Lain</option>
             </select>
           </div>
+
+          {projectId === LAIN_LAIN_VALUE && (
+            <div>
+              <label className="text-xs text-[#888]">Nama Project Lain-Lain *</label>
+              <input
+                required
+                value={projectNamaManual}
+                onChange={(e) => setProjectNamaManual(e.target.value)}
+                maxLength={MAX_PROJECT_NAMA}
+                placeholder="Contoh: Renovasi Rumah Bapak Andi"
+                className="w-full mt-1 bg-[#1a1814] border border-[#2a2a2a] rounded-xl px-3 py-2"
+              />
+              <p className="text-[10px] text-[#666] mt-1">
+                Pengajuan ini tidak terhubung ke project mana pun dan akan tampil sebagai
+                &quot;Lain-lain: {projectNamaManual.trim() || '...'}&quot; di halaman Finance.
+              </p>
+            </div>
+          )}
 
           <div>
             <label className="text-xs text-[#888]">Nama Pengajuan *</label>
