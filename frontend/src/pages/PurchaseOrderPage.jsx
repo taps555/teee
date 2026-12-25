@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { Search, CheckCircle, Printer, ShoppingCart, Plus, Package, Edit, AlertCircle, Info, ChevronRight, Building, Truck, PackagePlus, History, X } from 'lucide-react';
+import { Search, CheckCircle, Printer, ShoppingCart, Plus, Package, Edit, AlertCircle, Info, ChevronRight, Building, Truck, History, X } from 'lucide-react';
 import styles from '../styles/PurchaseOrderPage.module.css';
 import modalStyles from '../styles/PurchaseOrderModal.module.css';
 import Header from '../components/Header';
@@ -75,8 +75,6 @@ const PurchaseOrderPage = () => {
   const { pos, loading, error, approve, reject, cancelReject, refreshPOs } = usePO();
 
   const [pelaksanaRequests, setPelaksanaRequests] = useState([]);
-  const [manualModalOpen, setManualModalOpen] = useState(false);
-  const [selectedManualIds, setSelectedManualIds] = useState([]);
 
   const loadPelaksanaRequests = useCallback(async (pid) => {
     if (!pid) {
@@ -121,6 +119,47 @@ const PurchaseOrderPage = () => {
       ),
     [manualRequestItems],
   );
+
+  const filteredManualRequestItems = useMemo(() => {
+    const q = mrSearch.trim().toLowerCase();
+    if (!q) return manualRequestItems;
+    return manualRequestItems.filter((item) => {
+      const poMatch = (item.poItems || []).some(
+        (pi) =>
+          (pi.poNumber || '').toLowerCase().includes(q) ||
+          (pi.supplierName || '').toLowerCase().includes(q),
+      );
+      return (
+        poMatch ||
+        [item.itemName, item.unit, item.groupName, item.keterangan, item.requestedByName].some(
+          (val) => String(val || '').toLowerCase().includes(q),
+        )
+      );
+    });
+  }, [manualRequestItems, mrSearch]);
+
+  const standaloneManualPOs = useMemo(() => {
+    if (!projectId || !Array.isArray(pos)) return [];
+    const linkedPoIds = new Set();
+    manualRequestItems.forEach((item) => {
+      (item.poItems || []).forEach((pi) => {
+        if (pi.poId) linkedPoIds.add(pi.poId);
+      });
+    });
+    const q = mrSearch.trim().toLowerCase();
+    return pos.filter((po) => {
+      if (po.projectId !== projectId) return false;
+      if (po.kategoriPO === 'JASA' || po.isBorongan) return false;
+      if (po.sumberPo !== 'MANUAL_NON_RAP') return false;
+      if (linkedPoIds.has(po.id)) return false;
+      if (!q) return true;
+      return (
+        (po.poNumber || '').toLowerCase().includes(q) ||
+        (po.supplier?.name || '').toLowerCase().includes(q) ||
+        (po.items || []).some((it) => (it.description || '').toLowerCase().includes(q))
+      );
+    });
+  }, [pos, projectId, manualRequestItems, mrSearch]);
 
   // Riwayat PO material + manual (PO Jasa tidak di sini).
   const riwayatPOs = useMemo(() => {
@@ -267,7 +306,7 @@ const PurchaseOrderPage = () => {
     (item) =>
       item.category !== 'UPAH' &&
       !item.isBundledInBorongan &&
-      item.requestItemId,
+      (item.requestItemId || item.hasPoHistory),
   );
   const hasFinanceData = financeMrItems.length > 0;
 
@@ -350,7 +389,11 @@ const PurchaseOrderPage = () => {
 
   const toggleSelectItem = (item) => {
     if (!canManagePurchasing) return;
-    if (item.requestStatus === 'SELESAI' || Number(item.requestRemainingQty || 0) <= 0) {
+    const effectiveRemaining =
+      item.requestRemainingQty != null
+        ? Number(item.requestRemainingQty)
+        : Number(item.estimatedVolume || 0);
+    if (item.requestStatus === 'SELESAI' || effectiveRemaining <= 0 || isItemFulfilled(item)) {
       toast.error(`"${item.itemName}" sudah selesai di-PO!`, {
         icon: '🚫',
         duration: 3000,
@@ -386,45 +429,6 @@ const PurchaseOrderPage = () => {
     requestedByName: item.requestedByName,
     keterangan: item.keterangan || null,
   });
-
-  const openManualModal = async () => {
-    if (!projectId) {
-      toast.error('Pilih Project terlebih dahulu');
-      return;
-    }
-    setSelectedManualIds([]);
-    await loadPelaksanaRequests(projectId);
-    setManualModalOpen(true);
-  };
-
-  const toggleManualModalItem = (itemId) => {
-    setSelectedManualIds((prev) =>
-      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId],
-    );
-  };
-
-  const handleCreatePoFromManualModal = () => {
-    if (!canManagePurchasing) {
-      toast.error('Akses membuat PO Material butuh izin Kelola Purchasing.');
-      return;
-    }
-    if (selectedManualIds.length === 0) {
-      toast.error('Pilih minimal 1 item manual untuk dibuat PO!');
-      return;
-    }
-    const picked = activeManualRequestItems.filter((item) => selectedManualIds.includes(item.id));
-    if (picked.length === 0) {
-      toast.error('Item manual yang dipilih sudah selesai di-PO atau tidak tersedia.');
-      return;
-    }
-    setSelectedItems(picked.map(buildManualSelectedItem));
-    setEditingPo(null);
-    setHpContext(null);
-    setInitialSupplierId(null);
-    setIsManualPoMode(true);
-    setManualModalOpen(false);
-    setIsPoModalOpen(true);
-  };
 
   const handleCreatePoClick = () => {
     if (!canManagePurchasing) {
@@ -608,21 +612,6 @@ const PurchaseOrderPage = () => {
                   )}
                 </div>
                 <button
-                  type="button"
-                  className={styles.createPoBtn}
-                  onClick={openManualModal}
-                  disabled={!canManagePurchasing || !projectId}
-                  style={{
-                    background: 'rgba(56, 189, 248, 0.14)',
-                    color: '#38bdf8',
-                    border: '1px solid rgba(56, 189, 248, 0.4)',
-                    opacity: !canManagePurchasing || !projectId ? 0.5 : 1,
-                  }}
-                  title="Lihat & PO permintaan manual dari pelaksana"
-                >
-                  <PackagePlus size={16} /> Permintaan Manual ({activeManualRequestItems.length})
-                </button>
-                <button
                   className={styles.createPoBtn}
                   onClick={handleCreatePoClick}
                   disabled={!canManagePurchasing}
@@ -666,13 +655,13 @@ const PurchaseOrderPage = () => {
               <div className={styles.emptyState}>
                 <p>⏳ Memuat kebutuhan material...</p>
               </div>
-            ) : displayItems.length === 0 ? (
+            ) : displayItems.length === 0 && filteredManualRequestItems.length === 0 && standaloneManualPOs.length === 0 ? (
               <div className={styles.emptyState}>
                 <Package size={48} className={styles.emptyIcon} />
                 <h3>Belum Ada Permintaan Material</h3>
                 <p>Pelaksana belum mengirim permintaan material untuk project ini.</p>
               </div>
-            ) : filteredDisplayItems.length === 0 ? (
+            ) : filteredDisplayItems.length === 0 && filteredManualRequestItems.length === 0 && standaloneManualPOs.length === 0 ? (
               <div className={styles.emptyState}>
                 <Search size={48} className={styles.emptyIcon} />
                 <h3>Item Tidak Ditemukan</h3>
@@ -687,6 +676,8 @@ const PurchaseOrderPage = () => {
                 </button>
               </div>
             ) : (
+              <>
+            {filteredDisplayItems.length > 0 && (
               <div className={styles.mrGroups}>
                 {/* ===== TABEL UTAMA ===== */}
                 <div className={styles.tableSection}>
@@ -854,9 +845,11 @@ const PurchaseOrderPage = () => {
                                                   const requestRemaining = firstItem.requestRemainingQty != null
                                                     ? Number(firstItem.requestRemainingQty)
                                                     : Math.max(0, requestQty - requestOrdered);
-                                                  const requestReceived = matItems
-                                                    .filter((i) => i.poRequestItemId && i.poRequestItemId === firstItem.requestItemId)
-                                                    .reduce((sum, i) => sum + Number(i.receivedVolume || 0), 0);
+                                                  const requestReceived = firstItem.requestItemId
+                                                    ? matItems
+                                                        .filter((i) => i.poRequestItemId && i.poRequestItemId === firstItem.requestItemId)
+                                                        .reduce((sum, i) => sum + Number(i.receivedVolume || 0), 0)
+                                                    : totalReceivedVol;
                                                   const pct = requestQty > 0 ? Math.min((requestOrdered / requestQty) * 100, 100) : 0;
                                                   const fulfilled = isMaterialFulfilled(matItems);
 
@@ -1162,6 +1155,527 @@ const PurchaseOrderPage = () => {
               </div>
             )}
 
+            {/* ===== GRUP KHUSUS: PERMINTAAN & PO MANUAL (DI LUAR RAB) — TAMPILAN SEPERTI GAMBAR 1 ===== */}
+            {projectId && !(loadingMr || loadingFinanceMR) && (filteredManualRequestItems.length > 0 || standaloneManualPOs.length > 0) && (
+              <div className={styles.mrGroups} style={{ marginTop: filteredDisplayItems.length > 0 ? '20px' : 0 }}>
+                <div className={styles.tableSection}>
+                  <div className={styles.tableWrapper}>
+                    <table className={styles.poTable}>
+                      <thead>
+                        <tr>
+                          <th style={{ width: '36px' }} />
+                          <th>NAMA GRUP / PEKERJAAN</th>
+                          <th style={{ textAlign: 'center' }}>TOTAL ITEM</th>
+                          <th style={{ textAlign: 'center' }}>TERPENUHI</th>
+                          <th style={{ minWidth: '160px' }}>PROGRES GRUP</th>
+                          <th style={{ textAlign: 'center' }}>TGL DATANG</th>
+                          <th style={{ textAlign: 'center' }}>DIPILIH</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(() => {
+                          const isManualGroupOpen = isMrSearching || expandedGroups['__MANUAL_NON_RAB__'] !== false;
+                          const totalManualCount = filteredManualRequestItems.length + standaloneManualPOs.length;
+                          const completedManualCount =
+                            filteredManualRequestItems.filter((it) => it.status === 'SELESAI' || Number(it.remainingQty || 0) <= 0).length +
+                            standaloneManualPOs.filter((po) => po.status === 'APPROVED').length;
+                          const manualPct = totalManualCount > 0 ? (completedManualCount / totalManualCount) * 100 : 0;
+                          const manualSelectedCount = filteredManualRequestItems.filter((it) =>
+                            selectedItems.some((s) => getSelectionKey(s) === `req:${it.id}`),
+                          ).length;
+
+                          return (
+                            <>
+                              <tr className={styles.groupRow} onClick={() => toggleGroup('__MANUAL_NON_RAB__')}>
+                                <td style={{ textAlign: 'center', padding: '14px 8px' }}>
+                                  <ChevronRight
+                                    size={16}
+                                    style={{
+                                      color: '#38bdf8',
+                                      transform: isManualGroupOpen ? 'rotate(90deg)' : 'rotate(0deg)',
+                                      transition: 'transform 0.2s ease',
+                                    }}
+                                  />
+                                </td>
+                                <td>
+                                  <span style={{ color: '#38bdf8', fontWeight: 700, fontSize: '14px' }}>
+                                    Permintaan &amp; PO Manual (Di Luar RAB)
+                                  </span>
+                                </td>
+                                <td style={{ textAlign: 'center' }}>
+                                  <span className={styles.countBadge}>{totalManualCount}</span>
+                                </td>
+                                <td style={{ textAlign: 'center' }}>
+                                  <span
+                                    className={styles.countBadge}
+                                    style={{
+                                      background: completedManualCount === totalManualCount && totalManualCount > 0 ? 'rgba(34,197,94,0.15)' : undefined,
+                                      color: completedManualCount === totalManualCount && totalManualCount > 0 ? '#4ade80' : undefined,
+                                    }}
+                                  >
+                                    {completedManualCount}/{totalManualCount}
+                                  </span>
+                                </td>
+                                <td>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <div style={{ flex: 1, height: '6px', background: 'rgba(255,255,255,0.08)', borderRadius: '3px', overflow: 'hidden' }}>
+                                      <div
+                                        style={{
+                                          width: `${manualPct}%`,
+                                          height: '100%',
+                                          background: manualPct >= 100 ? '#22c55e' : '#38bdf8',
+                                          borderRadius: '3px',
+                                          transition: 'width 0.3s ease',
+                                        }}
+                                      />
+                                    </div>
+                                    <span style={{ fontSize: '11px', color: '#888', minWidth: '32px' }}>{Math.round(manualPct)}%</span>
+                                  </div>
+                                </td>
+                                <td style={{ textAlign: 'center', fontSize: '12px', color: '#ccc', whiteSpace: 'nowrap' }}>
+                                  {getTanggalDatangLabel(filteredManualRequestItems.map((it) => [it]))}
+                                </td>
+                                <td style={{ textAlign: 'center' }}>
+                                  {manualSelectedCount > 0 ? (
+                                    <span className={styles.selectedCountBadge}>{manualSelectedCount}</span>
+                                  ) : (
+                                    <span style={{ color: '#444' }}>-</span>
+                                  )}
+                                </td>
+                              </tr>
+
+                              {isManualGroupOpen && (
+                                <tr>
+                                  <td colSpan={7} style={{ padding: 0, background: 'rgba(0,0,0,0.22)' }}>
+                                    <div className={styles.subTableWrapper}>
+                                      <table className={styles.subTable}>
+                                        <thead>
+                                          <tr>
+                                            <th style={{ width: '40px', textAlign: 'center' }}>PILIH</th>
+                                            <th>NAMA MATERIAL</th>
+                                            <th>SAT.</th>
+                                            <th className={styles.cellRight}>EST. VOL (RAB)</th>
+                                            <th className={styles.cellRight}>DIMINTA</th>
+                                            <th className={styles.cellRight}>SUDAH PO</th>
+                                            <th className={styles.cellRight}>DITERIMA</th>
+                                            <th style={{ minWidth: '110px' }}>SISA REQUEST</th>
+                                            <th style={{ textAlign: 'center' }}>TGL DATANG</th>
+                                            <th style={{ textAlign: 'center' }}>STATUS</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody>
+                                          {filteredManualRequestItems.map((item) => {
+                                            const matKey = `manual_${item.id}`;
+                                            const isMatOpen = isMrSearching || !!expandedMaterials[matKey];
+                                            const poItems = item.poItems || [];
+                                            const hasPOs = poItems.length > 0;
+                                            const isDone = item.status === 'SELESAI' || Number(item.remainingQty || 0) <= 0;
+                                            const selectedItemObj = buildManualSelectedItem(item);
+                                            const isSelected = selectedItems.some((s) => getSelectionKey(s) === getSelectionKey(selectedItemObj));
+
+                                            const enrichedPoItems = poItems.map((pi) => {
+                                              const fullPo = pos.find((p) => p.id === pi.poId || p.poNumber === pi.poNumber) || null;
+                                              const fullPoItem = fullPo?.items?.find((fi) => fi.id === pi.id) || null;
+                                              return {
+                                                ...pi,
+                                                fullPo,
+                                                receivedVolume: Number(fullPoItem?.receivedVolume || 0),
+                                                effectiveStatus: fullPo?.status || pi.poStatus || 'BELUM_APPROVE',
+                                              };
+                                            });
+                                            const totalReceivedManual = enrichedPoItems
+                                              .filter((pi) => pi.effectiveStatus !== 'REJECTED')
+                                              .reduce((sum, pi) => sum + pi.receivedVolume, 0);
+                                            const activeManualPOs = enrichedPoItems.filter((pi) => pi.effectiveStatus !== 'REJECTED');
+                                            const rejectedManualPOs = enrichedPoItems.filter((pi) => pi.effectiveStatus === 'REJECTED');
+                                            const hasUnapprovedActive = activeManualPOs.some(
+                                              (pi) => pi.effectiveStatus === 'BELUM_APPROVE' || pi.effectiveStatus === 'MENUNGGU_ATASAN',
+                                            );
+                                            const pct = Number(item.qty || 0) > 0 ? Math.min((Number(item.orderedQty || 0) / Number(item.qty || 0)) * 100, 100) : 0;
+
+                                            let statusLabel = 'Menunggu PO';
+                                            let statusClass = styles.statusNone;
+                                            if (isDone) {
+                                              if (hasUnapprovedActive) {
+                                                statusLabel = 'Menunggu Approval PO';
+                                                statusClass = styles.statusPending;
+                                              } else {
+                                                statusLabel = 'Selesai';
+                                                statusClass = styles.statusApproved;
+                                              }
+                                            } else if (Number(item.orderedQty || 0) > 0) {
+                                              statusLabel = hasUnapprovedActive ? 'Sebagian (Belum Approve)' : 'Sebagian';
+                                              statusClass = styles.statusPending;
+                                            } else if (rejectedManualPOs.length > 0) {
+                                              statusLabel = 'Ditolak';
+                                              statusClass = styles.statusRejected;
+                                            }
+
+                                            return (
+                                              <React.Fragment key={matKey}>
+                                                <tr className={isDone ? styles.rowCompleted : isSelected ? styles.selectedRow : styles.subItemRow}>
+                                                  <td style={{ textAlign: 'center' }}>
+                                                    {isDone ? (
+                                                      <span className={styles.fulfilledIcon}>
+                                                        <CheckCircle size={15} style={{ color: '#22c55e' }} />
+                                                      </span>
+                                                    ) : (
+                                                      <input
+                                                        type="checkbox"
+                                                        checked={isSelected}
+                                                        disabled={!canManagePurchasing}
+                                                        onChange={() => toggleSelectItem(selectedItemObj)}
+                                                        className={styles.checkbox}
+                                                        onClick={(e) => e.stopPropagation()}
+                                                      />
+                                                    )}
+                                                  </td>
+                                                  <td
+                                                    onClick={() => hasPOs && toggleMaterial(matKey)}
+                                                    style={{ cursor: hasPOs ? 'pointer' : 'default' }}
+                                                  >
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                      {hasPOs ? (
+                                                        <ChevronRight
+                                                          size={14}
+                                                          style={{
+                                                            color: '#38bdf8',
+                                                            transform: isMatOpen ? 'rotate(90deg)' : 'rotate(0deg)',
+                                                            transition: 'transform 0.2s ease',
+                                                          }}
+                                                        />
+                                                      ) : (
+                                                        <div style={{ width: '14px' }} />
+                                                      )}
+                                                      <div>
+                                                        <span style={{ color: isDone ? '#555' : '#ddd', fontSize: '13px' }}>{item.itemName}</span>
+                                                        <div style={{ fontSize: '10px', color: '#888' }}>
+                                                          {item.groupName || 'Manual'} {item.requestedByName ? `• ${item.requestedByName}` : ''}
+                                                        </div>
+                                                      </div>
+                                                    </div>
+                                                  </td>
+                                                  <td style={{ color: '#666', fontSize: '12px' }}>{item.unit}</td>
+                                                  <td className={`${styles.cellMono} ${styles.cellRight}`} style={{ color: '#666' }}>-</td>
+                                                  <td className={`${styles.cellMono} ${styles.cellRight}`} style={{ color: '#38bdf8' }}>
+                                                    {fmtVol(item.qty)}
+                                                  </td>
+                                                  <td
+                                                    className={`${styles.cellMono} ${styles.cellRight}`}
+                                                    style={{ color: isDone ? '#22c55e' : Number(item.orderedQty || 0) > 0 ? '#eab308' : '#555' }}
+                                                  >
+                                                    {fmtVol(item.orderedQty)}
+                                                  </td>
+                                                  <td
+                                                    className={`${styles.cellMono} ${styles.cellRight}`}
+                                                    style={{ color: totalReceivedManual > 0 ? '#22c55e' : '#555' }}
+                                                  >
+                                                    {fmtVol(totalReceivedManual)}
+                                                  </td>
+                                                  <td>
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
+                                                        <span style={{ color: isDone ? '#22c55e' : '#f97316', fontWeight: 600 }}>
+                                                          {isDone ? 'Selesai' : `${fmtVol(item.remainingQty)} ${item.unit}`}
+                                                        </span>
+                                                        <span style={{ color: '#666' }}>{Math.round(pct)}%</span>
+                                                      </div>
+                                                      <div style={{ height: '4px', background: 'rgba(255,255,255,0.06)', borderRadius: '2px', overflow: 'hidden' }}>
+                                                        <div
+                                                          style={{
+                                                            width: `${pct}%`,
+                                                            height: '100%',
+                                                            background: isDone ? '#22c55e' : '#f59e0b',
+                                                            borderRadius: '2px',
+                                                          }}
+                                                        />
+                                                      </div>
+                                                    </div>
+                                                  </td>
+                                                  <td style={{ textAlign: 'center', fontSize: '12px', color: '#ccc', whiteSpace: 'nowrap' }}>
+                                                    {fmtDateShort(item.tanggalDibutuhkan)}
+                                                  </td>
+                                                  <td style={{ textAlign: 'center' }}>
+                                                    <span className={`${styles.statusBadge} ${statusClass}`}>{statusLabel}</span>
+                                                  </td>
+                                                </tr>
+
+                                                {isMatOpen && hasPOs && (
+                                                  <tr>
+                                                    <td colSpan={10} style={{ padding: '0 16px 12px 48px', background: 'rgba(0,0,0,0.35)' }}>
+                                                      <div style={{ padding: '10px', borderRadius: '6px', background: '#14120e', border: '1px solid #2a2a2a' }}>
+                                                        <h5 style={{ margin: '0 0 8px 0', fontSize: '11px', color: '#888', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                                          Riwayat Pemesanan (PO)
+                                                        </h5>
+                                                        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                                                          <thead>
+                                                            <tr style={{ borderBottom: '1px solid #222' }}>
+                                                              <th style={{ textAlign: 'left', padding: '6px', fontSize: '11px', color: '#888' }}>NO. PO</th>
+                                                              <th style={{ textAlign: 'left', padding: '6px', fontSize: '11px', color: '#888' }}>TGL PO</th>
+                                                              <th style={{ textAlign: 'left', padding: '6px', fontSize: '11px', color: '#888' }}>SUPPLIER</th>
+                                                              <th style={{ textAlign: 'left', padding: '6px', fontSize: '11px', color: '#888' }}>CARA BAYAR</th>
+                                                              <th style={{ textAlign: 'right', padding: '6px', fontSize: '11px', color: '#888' }}>QTY DIPESAN</th>
+                                                              <th style={{ textAlign: 'right', padding: '6px', fontSize: '11px', color: '#888' }}>QTY DITERIMA</th>
+                                                              <th style={{ textAlign: 'center', padding: '6px', fontSize: '11px', color: '#888' }}>AKSI / PROGRES APPROVAL</th>
+                                                            </tr>
+                                                          </thead>
+                                                          <tbody>
+                                                            {enrichedPoItems.map((poI) => {
+                                                              const fullPo = poI.fullPo;
+                                                              const st = poI.effectiveStatus;
+                                                              const poStatusClass =
+                                                                st === 'APPROVED' ? styles.statusApproved :
+                                                                st === 'REJECTED' ? styles.statusRejected :
+                                                                st === 'MENUNGGU_ATASAN' ? styles.statusPending :
+                                                                styles.statusNone;
+                                                              const poStatusLabel =
+                                                                st === 'APPROVED' ? 'Approved' :
+                                                                st === 'REJECTED' ? 'Rejected' :
+                                                                st === 'MENUNGGU_ATASAN' ? 'Menunggu Atasan' :
+                                                                'Belum Approve';
+
+                                                              return (
+                                                                <React.Fragment key={poI.id}>
+                                                                  <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.03)' }}>
+                                                                    <td className={styles.cellMono} style={{ padding: '6px', fontSize: '12px', color: '#60a5fa' }}>
+                                                                      <div>{poI.poNumber || '-'}</div>
+                                                                      {fullPo?.createdBy?.name && (
+                                                                        <div style={{ fontSize: '10px', color: '#888' }}>
+                                                                          Oleh: <span style={{ color: '#d4af37' }}>{fullPo.createdBy.name}</span>
+                                                                        </div>
+                                                                      )}
+                                                                    </td>
+                                                                    <td style={{ padding: '6px', fontSize: '12px', color: '#ccc' }}>
+                                                                      {poI.poTanggal ? new Date(poI.poTanggal).toLocaleDateString('id-ID') : '-'}
+                                                                    </td>
+                                                                    <td style={{ padding: '6px', fontSize: '12px', color: '#ccc' }}>{poI.supplierName || '-'}</td>
+                                                                    <td style={{ padding: '6px', fontSize: '12px' }}>
+                                                                      {fullPo?.caraPembayaran ? (
+                                                                        <span style={{ background: 'rgba(59,130,246,0.15)', color: '#93c5fd', padding: '2px 6px', borderRadius: '4px', fontSize: '10px', fontWeight: 600, border: '1px solid rgba(59,130,246,0.3)' }}>
+                                                                          {fullPo.caraPembayaran}
+                                                                        </span>
+                                                                      ) : '-'}
+                                                                    </td>
+                                                                    <td
+                                                                      className={styles.cellMono}
+                                                                      style={{
+                                                                        padding: '6px',
+                                                                        fontSize: '12px',
+                                                                        textAlign: 'right',
+                                                                        color: st === 'REJECTED' ? '#ef4444' : '#eab308',
+                                                                        textDecoration: st === 'REJECTED' ? 'line-through' : 'none',
+                                                                      }}
+                                                                    >
+                                                                      {fmtVol(poI.qty)} {poI.unit}
+                                                                    </td>
+                                                                    <td className={styles.cellMono} style={{ padding: '6px', fontSize: '12px', textAlign: 'right', color: poI.receivedVolume > 0 ? '#22c55e' : '#555' }}>
+                                                                      {fmtVol(poI.receivedVolume)} {poI.unit}
+                                                                    </td>
+                                                                    <td style={{ padding: '6px', textAlign: 'center' }}>
+                                                                      <div className={styles.actionCell} style={{ justifyContent: 'center' }}>
+                                                                        <span className={`${styles.statusBadge} ${poStatusClass}`}>{poStatusLabel}</span>
+                                                                        {fullPo && (
+                                                                          <>
+                                                                            <button
+                                                                              className={styles.printBtn}
+                                                                              onClick={(e) => { e.stopPropagation(); handlePrint(fullPo.id); }}
+                                                                              title="Cetak PDF"
+                                                                            >
+                                                                              <Printer size={14} />
+                                                                            </button>
+                                                                            {canManagePurchasing && (st === 'REJECTED' || st === 'BELUM_APPROVE') && (
+                                                                              <button
+                                                                                className={styles.printBtn}
+                                                                                onClick={(e) => { e.stopPropagation(); handleEditPo(fullPo); }}
+                                                                                title="Ubah PO"
+                                                                              >
+                                                                                <Edit size={14} />
+                                                                              </button>
+                                                                            )}
+                                                                          </>
+                                                                        )}
+                                                                      </div>
+                                                                    </td>
+                                                                  </tr>
+                                                                  {st === 'REJECTED' && (poI.rejectReason || fullPo?.rejectReason) && (
+                                                                    <tr>
+                                                                      <td colSpan={7} style={{ padding: '4px 6px', fontSize: '11px', color: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.1)' }}>
+                                                                        <AlertCircle size={12} style={{ display: 'inline', marginRight: '4px', verticalAlign: 'middle' }} />
+                                                                        <strong>Alasan Penolakan:</strong> {poI.rejectReason || fullPo?.rejectReason}
+                                                                      </td>
+                                                                    </tr>
+                                                                  )}
+                                                                </React.Fragment>
+                                                              );
+                                                            })}
+                                                          </tbody>
+                                                        </table>
+                                                      </div>
+                                                    </td>
+                                                  </tr>
+                                                )}
+                                              </React.Fragment>
+                                            );
+                                          })}
+
+                                          {standaloneManualPOs.map((po) => {
+                                            const matKey = `manual_po_${po.id}`;
+                                            const isMatOpen = isMrSearching || !!expandedMaterials[matKey];
+                                            const poStatusClass =
+                                              po.status === 'APPROVED' ? styles.statusApproved :
+                                              po.status === 'REJECTED' ? styles.statusRejected :
+                                              po.status === 'MENUNGGU_ATASAN' ? styles.statusPending :
+                                              styles.statusNone;
+                                            const poStatusLabel =
+                                              po.status === 'APPROVED' ? 'Approved' :
+                                              po.status === 'REJECTED' ? 'Rejected' :
+                                              po.status === 'MENUNGGU_ATASAN' ? 'Menunggu Atasan' :
+                                              'Belum Approve';
+                                            const totalQty = (po.items || []).reduce((s, it) => s + Number(it.qty || 0), 0);
+                                            const totalRec = (po.items || []).reduce((s, it) => s + Number(it.receivedVolume || 0), 0);
+                                            const firstUnit = po.items?.[0]?.unit || '-';
+
+                                            return (
+                                              <React.Fragment key={matKey}>
+                                                <tr className={po.status === 'APPROVED' ? styles.rowCompleted : styles.subItemRow}>
+                                                  <td style={{ textAlign: 'center' }}>
+                                                    <span className={styles.fulfilledIcon}>
+                                                      <CheckCircle size={15} style={{ color: po.status === 'APPROVED' ? '#22c55e' : '#38bdf8' }} />
+                                                    </span>
+                                                  </td>
+                                                  <td onClick={() => toggleMaterial(matKey)} style={{ cursor: 'pointer' }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                      <ChevronRight
+                                                        size={14}
+                                                        style={{
+                                                          color: '#38bdf8',
+                                                          transform: isMatOpen ? 'rotate(90deg)' : 'rotate(0deg)',
+                                                          transition: 'transform 0.2s ease',
+                                                        }}
+                                                      />
+                                                      <div>
+                                                        <span style={{ color: '#ddd', fontSize: '13px' }}>
+                                                          {(po.items || []).map((it) => it.description).join(', ') || po.poNumber}
+                                                        </span>
+                                                        <div style={{ fontSize: '10px', color: '#38bdf8' }}>
+                                                          PO Manual Langsung • {po.poNumber}
+                                                        </div>
+                                                      </div>
+                                                    </div>
+                                                  </td>
+                                                  <td style={{ color: '#666', fontSize: '12px' }}>{firstUnit}</td>
+                                                  <td className={`${styles.cellMono} ${styles.cellRight}`} style={{ color: '#666' }}>-</td>
+                                                  <td className={`${styles.cellMono} ${styles.cellRight}`} style={{ color: '#38bdf8' }}>{fmtVol(totalQty)}</td>
+                                                  <td className={`${styles.cellMono} ${styles.cellRight}`} style={{ color: po.status === 'REJECTED' ? '#ef4444' : '#eab308' }}>
+                                                    {po.status === 'REJECTED' ? 0 : fmtVol(totalQty)}
+                                                  </td>
+                                                  <td className={`${styles.cellMono} ${styles.cellRight}`} style={{ color: totalRec > 0 ? '#22c55e' : '#555' }}>
+                                                    {fmtVol(totalRec)}
+                                                  </td>
+                                                  <td style={{ fontSize: '11px', color: '#888' }}>{po.supplier?.name || '-'}</td>
+                                                  <td style={{ textAlign: 'center', fontSize: '12px', color: '#ccc' }}>
+                                                    {po.tanggal ? new Date(po.tanggal).toLocaleDateString('id-ID') : '-'}
+                                                  </td>
+                                                  <td style={{ textAlign: 'center' }}>
+                                                    <span className={`${styles.statusBadge} ${poStatusClass}`}>{poStatusLabel}</span>
+                                                  </td>
+                                                </tr>
+
+                                                {isMatOpen && (
+                                                  <tr>
+                                                    <td colSpan={10} style={{ padding: '0 16px 12px 48px', background: 'rgba(0,0,0,0.35)' }}>
+                                                      <div style={{ padding: '10px', borderRadius: '6px', background: '#14120e', border: '1px solid #2a2a2a' }}>
+                                                        <h5 style={{ margin: '0 0 8px 0', fontSize: '11px', color: '#888', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                                          Riwayat Pemesanan (PO)
+                                                        </h5>
+                                                        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                                                          <thead>
+                                                            <tr style={{ borderBottom: '1px solid #222' }}>
+                                                              <th style={{ textAlign: 'left', padding: '6px', fontSize: '11px', color: '#888' }}>NO. PO</th>
+                                                              <th style={{ textAlign: 'left', padding: '6px', fontSize: '11px', color: '#888' }}>TGL PO</th>
+                                                              <th style={{ textAlign: 'left', padding: '6px', fontSize: '11px', color: '#888' }}>SUPPLIER</th>
+                                                              <th style={{ textAlign: 'left', padding: '6px', fontSize: '11px', color: '#888' }}>CARA BAYAR</th>
+                                                              <th style={{ textAlign: 'right', padding: '6px', fontSize: '11px', color: '#888' }}>QTY DIPESAN</th>
+                                                              <th style={{ textAlign: 'right', padding: '6px', fontSize: '11px', color: '#888' }}>QTY DITERIMA</th>
+                                                              <th style={{ textAlign: 'center', padding: '6px', fontSize: '11px', color: '#888' }}>AKSI / PROGRES APPROVAL</th>
+                                                            </tr>
+                                                          </thead>
+                                                          <tbody>
+                                                            <tr>
+                                                              <td className={styles.cellMono} style={{ padding: '6px', fontSize: '12px', color: '#60a5fa' }}>
+                                                                <div>{po.poNumber || '-'}</div>
+                                                                {po.createdBy?.name && (
+                                                                  <div style={{ fontSize: '10px', color: '#888' }}>
+                                                                    Oleh: <span style={{ color: '#d4af37' }}>{po.createdBy.name}</span>
+                                                                  </div>
+                                                                )}
+                                                              </td>
+                                                              <td style={{ padding: '6px', fontSize: '12px', color: '#ccc' }}>
+                                                                {po.tanggal ? new Date(po.tanggal).toLocaleDateString('id-ID') : '-'}
+                                                              </td>
+                                                              <td style={{ padding: '6px', fontSize: '12px', color: '#ccc' }}>{po.supplier?.name || '-'}</td>
+                                                              <td style={{ padding: '6px', fontSize: '12px' }}>
+                                                                {po.caraPembayaran ? (
+                                                                  <span style={{ background: 'rgba(59,130,246,0.15)', color: '#93c5fd', padding: '2px 6px', borderRadius: '4px', fontSize: '10px', fontWeight: 600, border: '1px solid rgba(59,130,246,0.3)' }}>
+                                                                    {po.caraPembayaran}
+                                                                  </span>
+                                                                ) : '-'}
+                                                              </td>
+                                                              <td className={styles.cellMono} style={{ padding: '6px', fontSize: '12px', textAlign: 'right', color: po.status === 'REJECTED' ? '#ef4444' : '#eab308', textDecoration: po.status === 'REJECTED' ? 'line-through' : 'none' }}>
+                                                                {fmtVol(totalQty)} {firstUnit}
+                                                              </td>
+                                                              <td className={styles.cellMono} style={{ padding: '6px', fontSize: '12px', textAlign: 'right', color: totalRec > 0 ? '#22c55e' : '#555' }}>
+                                                                {fmtVol(totalRec)} {firstUnit}
+                                                              </td>
+                                                              <td style={{ padding: '6px', textAlign: 'center' }}>
+                                                                <div className={styles.actionCell} style={{ justifyContent: 'center' }}>
+                                                                  <span className={`${styles.statusBadge} ${poStatusClass}`}>{poStatusLabel}</span>
+                                                                  <button className={styles.printBtn} onClick={(e) => { e.stopPropagation(); handlePrint(po.id); }} title="Cetak PDF">
+                                                                    <Printer size={14} />
+                                                                  </button>
+                                                                  {canManagePurchasing && (po.status === 'REJECTED' || po.status === 'BELUM_APPROVE') && (
+                                                                    <button className={styles.printBtn} onClick={(e) => { e.stopPropagation(); handleEditPo(po); }} title="Ubah PO">
+                                                                      <Edit size={14} />
+                                                                    </button>
+                                                                  )}
+                                                                </div>
+                                                              </td>
+                                                            </tr>
+                                                            {po.status === 'REJECTED' && po.rejectReason && (
+                                                              <tr>
+                                                                <td colSpan={7} style={{ padding: '4px 6px', fontSize: '11px', color: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.1)' }}>
+                                                                  <AlertCircle size={12} style={{ display: 'inline', marginRight: '4px', verticalAlign: 'middle' }} />
+                                                                  <strong>Alasan Penolakan:</strong> {po.rejectReason}
+                                                                </td>
+                                                              </tr>
+                                                            )}
+                                                          </tbody>
+                                                        </table>
+                                                      </div>
+                                                    </td>
+                                                  </tr>
+                                                )}
+                                              </React.Fragment>
+                                            );
+                                          })}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+              </>
+            )}
+
           </div>
         )}
 
@@ -1353,107 +1867,6 @@ const PurchaseOrderPage = () => {
             setHpRefresh((v) => v + 1);
           }}
         />
-      )}
-
-      {manualModalOpen && (
-        <div className={modalStyles.modalOverlay}>
-          <div className={modalStyles.modalContent} style={{ maxWidth: '1000px' }}>
-            <div className={modalStyles.modalHeader}>
-              <h2 className={modalStyles.modalTitle} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <PackagePlus size={20} style={{ color: '#38bdf8' }} /> Permintaan Manual (Di Luar RAB)
-              </h2>
-              <button type="button" className={modalStyles.closeBtn} onClick={() => setManualModalOpen(false)}>
-                <X size={20} />
-              </button>
-            </div>
-
-            <div className={modalStyles.modalBody}>
-              {manualRequestItems.length === 0 ? (
-                <p style={{ margin: 0, fontSize: 13, color: '#888' }}>
-                  Tidak ada permintaan manual aktif dari pelaksana.
-                </p>
-              ) : (
-                <div className={modalStyles.itemsTableWrapper}>
-                  <table className={modalStyles.itemsTable}>
-                    <thead>
-                      <tr>
-                        <th style={{ width: 36 }} />
-                        <th>Nama Barang</th>
-                        <th>Qty</th>
-                        <th>Satuan</th>
-                        <th>Tgl Datang</th>
-                        <th>Kelompok</th>
-                        <th>Keterangan</th>
-                        <th>Peminta</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {manualRequestItems.map((item) => {
-                        const checked = selectedManualIds.includes(item.id);
-                        const isDone = item.status === 'SELESAI' || Number(item.remainingQty || 0) <= 0;
-                        return (
-                          <tr key={item.id}>
-                            <td>
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                disabled={!canManagePurchasing || isDone}
-                                onChange={() => toggleManualModalItem(item.id)}
-                              />
-                            </td>
-                            <td>{item.itemName}</td>
-                            <td>{fmtVol(item.qty)}</td>
-                            <td>{item.unit}</td>
-                            <td>{fmtDateShort(item.tanggalDibutuhkan)}</td>
-                            <td>{item.groupName || '-'}</td>
-                            <td>{item.keterangan || '-'}</td>
-                            <td>{item.requestedByName || '-'}</td>
-                            <td>
-                              <span
-                                className={`${styles.statusBadge} ${
-                                  item.status === 'SELESAI'
-                                    ? styles.statusApproved
-                                    : item.status === 'SEBAGIAN'
-                                      ? styles.statusPending
-                                      : styles.statusNone
-                                }`}
-                              >
-                                {item.status === 'SELESAI'
-                                  ? 'Selesai'
-                                  : item.status === 'SEBAGIAN'
-                                    ? 'Sebagian'
-                                    : 'Menunggu PO'}
-                              </span>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            <div className={modalStyles.modalFooter}>
-              <button
-                type="button"
-                className={modalStyles.cancelBtn}
-                onClick={() => setManualModalOpen(false)}
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                className={modalStyles.saveBtn}
-                disabled={!canManagePurchasing || selectedManualIds.length === 0}
-                onClick={handleCreatePoFromManualModal}
-              >
-                <Plus size={14} /> Buat PO ({selectedManualIds.length} item dipilih)
-              </button>
-            </div>
-          </div>
-        </div>
       )}
 
       {receiptModalOpen && (

@@ -153,8 +153,9 @@ router.get("/material-requests", async (req, res) => {
 
       request.items.forEach((item) => {
         const reqMeta = pickRequestMetaForMrItem(item);
-        if (requestedOnly && !reqMeta) return;
-        const requestFields = buildRequestFields(item, reqMeta);
+        const hasPoHistory = Array.isArray(item.poItems) && item.poItems.length > 0;
+        if (requestedOnly && !reqMeta && !hasPoHistory) return;
+        const requestFields = { ...buildRequestFields(item, reqMeta), hasPoHistory };
         const boronganLock = item.rabItemId ? boronganMap.get(item.rabItemId) || null : null;
         let totalPoQty = 0;
         let totalReceivedQty = 0; // Total barang yg udah sampai dari semua toko
@@ -316,8 +317,9 @@ router.get("/projects/:projectId/material-requests", async (req, res) => {
 
       request.items.forEach((item) => {
         const reqMeta = pickRequestMetaForMrItem(item);
-        if (requestedOnly && !reqMeta) return;
-        const requestFields = buildRequestFields(item, reqMeta);
+        const hasPoHistory = Array.isArray(item.poItems) && item.poItems.length > 0;
+        if (requestedOnly && !reqMeta && !hasPoHistory) return;
+        const requestFields = { ...buildRequestFields(item, reqMeta), hasPoHistory };
         const boronganLock = item.rabItemId ? boronganMap.get(item.rabItemId) || null : null;
         // 1. Hitung total qty PO & total qty FISIK DITERIMA (abaikan PO yang sudah REJECTED)
         let totalPoQty = 0;

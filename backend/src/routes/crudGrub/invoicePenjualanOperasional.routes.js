@@ -364,26 +364,30 @@ function streamInvoicePdf(res, {
   const leftX = 40;
   const rightX = 310;
   let y = 156;
-  const rowH = 20;
+  const labelW = 102;
+  const valueW = 152;
 
   const drawLabelValue = (x, yPos, label, value) => {
-    doc.font("Helvetica").fontSize(10).fillColor("#6B7280").text(label, x, yPos, { width: 120 });
-    doc.font("Helvetica-Bold").fontSize(11).fillColor("#111827").text(value || "-", x + 122, yPos, { width: 170 });
+    const valStr = String(value || "-");
+    doc.font("Helvetica").fontSize(10).fillColor("#6B7280").text(label, x, yPos, { width: labelW });
+    doc.font("Helvetica-Bold").fontSize(10.5).fillColor("#111827").text(valStr, x + labelW + 4, yPos, { width: valueW });
+    const lh = doc.font("Helvetica").fontSize(10).heightOfString(label, { width: labelW });
+    const vh = doc.font("Helvetica-Bold").fontSize(10.5).heightOfString(valStr, { width: valueW });
+    return Math.max(lh, vh);
   };
 
-  drawLabelValue(leftX, y, "No Invoice", noInvoice);
-  drawLabelValue(rightX, y, "Tanggal", fmtDateId(tanggal));
-  y += rowH;
-  drawLabelValue(leftX, y, "Project", projectName || "-");
-  drawLabelValue(rightX, y, "Pihak", pihakName || "-");
-  y += rowH;
-  drawLabelValue(leftX, y, "Status Approval", statusApproval || "-");
-  drawLabelValue(rightX, y, "Status Bayar", statusBayar || "-");
-  y += rowH;
-  drawLabelValue(leftX, y, "Rekening", rekeningLabel || "-");
-  drawLabelValue(rightX, y, "Tipe Rekening", tipeRekeningLabel || "-");
+  const drawInfoRow = (lLabel, lVal, rLabel, rVal) => {
+    const hLeft = drawLabelValue(leftX, y, lLabel, lVal);
+    const hRight = drawLabelValue(rightX, y, rLabel, rVal);
+    y += Math.max(20, hLeft + 6, hRight + 6);
+  };
 
-  const boxY = y + 36;
+  drawInfoRow("No Invoice", noInvoice, "Tanggal", fmtDateId(tanggal));
+  drawInfoRow("Project", projectName || "-", "Pihak", pihakName || "-");
+  drawInfoRow("Status Approval", statusApproval || "-", "Status Bayar", statusBayar || "-");
+  drawInfoRow("Rekening", rekeningLabel || "-", "Tipe Rekening", tipeRekeningLabel || "-");
+
+  const boxY = y + 16;
   doc.roundedRect(40, boxY, 515, 120, 10).fillAndStroke("#FFFBEB", "#E5E7EB");
   doc.fillColor("#111827").font("Helvetica-Bold").fontSize(11).text("Ringkasan Nominal", 56, boxY + 16);
 
@@ -1601,6 +1605,30 @@ router.get("/invoice-operasional/:id/print-pdf", async (req, res) => {
     });
     if (!row) return res.status(404).json({ error: "Invoice operasional tidak ditemukan." });
 
+    let requesterName =
+      row.pengaju?.name ||
+      row.createdBy?.name ||
+      row.namaPengajuan ||
+      null;
+
+    if (!requesterName) {
+      const createLog = await prisma.activityLog
+        .findFirst({
+          where: { entityId: row.id, action: "CREATE" },
+          orderBy: { createdAt: "asc" },
+          select: { actorName: true, actor: { select: { name: true } } },
+        })
+        .catch(() => null);
+      requesterName =
+        createLog?.actorName ||
+        createLog?.actor?.name ||
+        row.postedBy?.name ||
+        row.verifiedBy?.name ||
+        row.approvedBy?.name ||
+        row.project?.name ||
+        "Operasional";
+    }
+
     return streamInvoicePdf(res, {
       filename: `invoice-operasional-${row.noInvoice}`,
       title: "INVOICE OPERASIONAL",
@@ -1608,7 +1636,7 @@ router.get("/invoice-operasional/:id/print-pdf", async (req, res) => {
       noInvoice: row.noInvoice,
       tanggal: row.tanggal,
       projectName: row.project?.name,
-      pihakName: row.project?.client?.name || row.project?.name || "Operasional",
+      pihakName: requesterName,
       statusApproval: normalizeApprovalStatus(row),
       statusBayar: row.statusBayar,
       rekeningLabel: row.rekeningBank ? `${row.rekeningBank.namaRekening} - ${row.rekeningBank.nomorRekening}` : "-",
@@ -1668,6 +1696,8 @@ router.post("/invoice-operasional", async (req, res) => {
         statusBayar: payment.statusBayar,
         approvalStatus: "PENDING",
         sumber: "MANUAL",
+        pengajuId: getUserId(req),
+        createdById: getUserId(req),
         keterangan: keterangan || null,
       },
       include: includeOperasional,
