@@ -4,6 +4,7 @@ import {
   ClipboardList,
   Package,
   Plus,
+  Search,
   Send,
   Trash2,
   CalendarDays,
@@ -162,6 +163,7 @@ const KelolaMaterialPage = () => {
   const [tanggalBatch, setTanggalBatch] = useState('');
   const [expandedGroups, setExpandedGroups] = useState({});
   const [expandedRows, setExpandedRows] = useState({});
+  const [searchQuery, setSearchQuery] = useState('');
 
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualRows, setManualRows] = useState([newManualRow()]);
@@ -205,15 +207,51 @@ const KelolaMaterialPage = () => {
     setExpandedRows({});
   }, [projectId, loadData]);
 
+  const isSearching = searchQuery.trim().length > 0;
+
+  const filteredBoardRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return boardRows;
+    return boardRows.filter((row) => {
+      const rowMatch = [row.groupName, row.rabItemName, row.jobName, row.activeRequest?.requestedByName]
+        .some((v) => String(v || '').toLowerCase().includes(q));
+      if (rowMatch) return true;
+      return (row.items || []).some((it) =>
+        [it.itemName, it.unit].some((v) => String(v || '').toLowerCase().includes(q)),
+      );
+    });
+  }, [boardRows, searchQuery]);
+
+  const filteredRequests = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return requests;
+    return requests.filter((header) => {
+      if (String(header.requestedByName || '').toLowerCase().includes(q)) return true;
+      return (header.items || []).some((it) => {
+        const poMatch = (it.poItems || []).some(
+          (po) =>
+            String(po.poNumber || '').toLowerCase().includes(q) ||
+            String(po.supplierName || '').toLowerCase().includes(q),
+        );
+        return (
+          poMatch ||
+          [it.itemName, it.rabItemName, it.groupName, it.jobName, it.unit].some((v) =>
+            String(v || '').toLowerCase().includes(q),
+          )
+        );
+      });
+    });
+  }, [requests, searchQuery]);
+
   const groupedRows = useMemo(() => {
     const groups = {};
-    for (const row of boardRows) {
+    for (const row of filteredBoardRows) {
       const g = row.groupName || 'Tanpa Group';
       if (!groups[g]) groups[g] = [];
       groups[g].push(row);
     }
     return groups;
-  }, [boardRows]);
+  }, [filteredBoardRows]);
 
   useEffect(() => {
     const allOpen = {};
@@ -481,6 +519,54 @@ const KelolaMaterialPage = () => {
                 </p>
               </div>
               <div className={styles.toolbarActions}>
+                <div style={{ position: 'relative', minWidth: '240px' }}>
+                  <Search
+                    size={15}
+                    style={{
+                      position: 'absolute',
+                      left: '10px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      color: '#888',
+                    }}
+                  />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari grup, pekerjaan, material..."
+                    style={{
+                      width: '100%',
+                      padding: '8px 28px 8px 32px',
+                      backgroundColor: '#14120e',
+                      border: '1px solid #2a2a2a',
+                      borderRadius: '8px',
+                      color: '#f2ead9',
+                      fontSize: '13px',
+                      outline: 'none',
+                    }}
+                  />
+                  {isSearching && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      title="Hapus pencarian"
+                      style={{
+                        position: 'absolute',
+                        right: '8px',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'transparent',
+                        border: 'none',
+                        color: '#888',
+                        cursor: 'pointer',
+                        fontSize: '14px',
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
                 <div className={styles.dateField}>
                   <CalendarDays size={14} style={{ color: '#d4af37' }} />
                   <label htmlFor="tanggal-batch">Barang harus datang</label>
@@ -538,6 +624,20 @@ const KelolaMaterialPage = () => {
                 <h3>Tidak Ada Kebutuhan Material</h3>
                 <p>Belum ada kebutuhan material dari RAB untuk project ini.</p>
               </div>
+            ) : filteredBoardRows.length === 0 ? (
+              <div className={poStyles.emptyState}>
+                <Search size={48} className={poStyles.emptyIcon} />
+                <h3>Item Tidak Ditemukan</h3>
+                <p>Tidak ada pekerjaan atau material yang cocok dengan &ldquo;{searchQuery}&rdquo;.</p>
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className={poStyles.createPoBtn}
+                  style={{ marginTop: '12px' }}
+                >
+                  Reset Pencarian
+                </button>
+              </div>
             ) : (
               <div className={poStyles.mrGroups}>
                 <div className={poStyles.tableSection}>
@@ -556,7 +656,7 @@ const KelolaMaterialPage = () => {
                       </thead>
                       <tbody>
                         {Object.entries(groupedRows).map(([groupName, rows]) => {
-                          const isGroupOpen = !!expandedGroups[groupName];
+                          const isGroupOpen = isSearching || !!expandedGroups[groupName];
                           const totalItems = rows.reduce((sum, r) => sum + r.totalItems, 0);
                           const fulfilled = rows.reduce((sum, r) => sum + r.fulfilledItems, 0);
                           const pct = totalItems > 0 ? Math.round((fulfilled / totalItems) * 100) : 0;
@@ -629,7 +729,7 @@ const KelolaMaterialPage = () => {
                               {isGroupOpen &&
                                 rows.map((row) => {
                                   const isSelected = selectedKeys.includes(row.key);
-                                  const isRowOpen = !!expandedRows[row.key];
+                                  const isRowOpen = isSearching || !!expandedRows[row.key];
                                   const req = row.activeRequest;
                                   const disabled = !row.canRequest || !canManage;
                                   return (
@@ -792,6 +892,62 @@ const KelolaMaterialPage = () => {
 
         {activeTab === 'terkirim' && (
           <div className={poStyles.tabContent}>
+            <div className={poStyles.toolbar}>
+              <div>
+                <h3 className={poStyles.sectionTitle}>Daftar Permintaan Terkirim</h3>
+                <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#888' }}>
+                  Riwayat permintaan material yang sudah dikirim ke Purchasing.
+                </p>
+              </div>
+              <div style={{ position: 'relative', minWidth: '260px' }}>
+                <Search
+                  size={15}
+                  style={{
+                    position: 'absolute',
+                    left: '10px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: '#888',
+                  }}
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari material, pekerjaan, peminta, no PO..."
+                  style={{
+                    width: '100%',
+                    padding: '8px 28px 8px 32px',
+                    backgroundColor: '#14120e',
+                    border: '1px solid #2a2a2a',
+                    borderRadius: '8px',
+                    color: '#f2ead9',
+                    fontSize: '13px',
+                    outline: 'none',
+                  }}
+                />
+                {isSearching && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    title="Hapus pencarian"
+                    style={{
+                      position: 'absolute',
+                      right: '8px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'transparent',
+                      border: 'none',
+                      color: '#888',
+                      cursor: 'pointer',
+                      fontSize: '14px',
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            </div>
             {!projectId ? (
               <div className={poStyles.emptyState}>
                 <Package size={48} className={poStyles.emptyIcon} />
@@ -807,8 +963,22 @@ const KelolaMaterialPage = () => {
                 <h3>Belum Ada Permintaan Terkirim</h3>
                 <p>Kirim baris pekerjaan dari tab Minta Material.</p>
               </div>
+            ) : filteredRequests.length === 0 ? (
+              <div className={poStyles.emptyState}>
+                <Search size={48} className={poStyles.emptyIcon} />
+                <h3>Permintaan Tidak Ditemukan</h3>
+                <p>Tidak ada permintaan yang cocok dengan &ldquo;{searchQuery}&rdquo;.</p>
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className={poStyles.createPoBtn}
+                  style={{ marginTop: '12px' }}
+                >
+                  Reset Pencarian
+                </button>
+              </div>
             ) : (
-              requests.map((header) => {
+              filteredRequests.map((header) => {
                 const groups = groupRequestItems(header.items || []);
                 return (
                   <div key={header.id} className={styles.requestCard}>
