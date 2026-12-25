@@ -3268,7 +3268,7 @@ function RabItemsTable({ items, parentNum, onEdit, onDelete, onViewItem, onUpdat
           </div>
         </td>
         <td className={styles["rab-spec-cell"]}>
-          {!isParent && !hasChildren && (() => {
+          {!hasChildren && !item.isHeaderOnly && (() => {
             const draft = specDrafts?.[item.id];
             const value = draft !== undefined ? draft : (item.specification || "");
             return (
