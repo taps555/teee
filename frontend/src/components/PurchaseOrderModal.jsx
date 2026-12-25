@@ -175,7 +175,7 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
     } else if (skipNextSelectedSyncRef.current) {
       skipNextSelectedSyncRef.current = false;
     } else {
-        const initialItems = (selectedItems || []).map(item => {
+      const rawRows = (selectedItems || []).map((item) => {
         const sisaHitung = item.requestRemainingQty != null
           ? Math.max(0, Number(item.requestRemainingQty))
           : Math.max(0, (item.estimatedVolume || 0) - (item.orderedQty || 0));
@@ -196,22 +196,84 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
           tanggalDibutuhkan: item.tanggalDibutuhkan || null,
           description: item.itemName,
           description2: '',
-          estVol: fmtVol(item.estimatedVolume),
+          rawEstVol: Number(item.rapVolume ?? item.estimatedVolume ?? 0),
+          sisaHitung,
           rapUnit: item.unit || '',
-          sisa: `${fmtVol(sisaHitung)} ${item.unit || ''}`,
           qty: parseFloat(Number(sisaHitung).toFixed(2)),
           unit: item.unit || '',
-          unitPrice: item.pricePerUnit || 0,
-          estimasiRAB: item.pricePerUnit || 0,
+          unitPrice: Number(item.pricePerUnit || 0),
+          estimasiRAB: Number(item.pricePerUnit || 0),
           supplierItemId: '',
           disc1Percent: 0,
           disc2Percent: 0,
           disc2Nominal: 0,
           kategoriItem: '',
-          total: 0 // dihitung nanti
+          total: 0,
+          jobName: item.rabItemName || item.jobName || '',
         };
       });
-      setItems(initialItems);
+
+      const mergedRows = [];
+      const groupIndexByKey = new Map();
+
+      rawRows.forEach((row) => {
+        const canMerge = !isManualPo && kategoriPO !== 'HABIS_PAKAI' && !row.isManualRow && row.materialRequestId;
+        const mergeKey = canMerge
+          ? `${String(row.description || '').trim().toLowerCase()}||${String(row.rapUnit || '').trim().toLowerCase()}`
+          : null;
+
+        const allocationEntry = {
+          materialRequestId: row.materialRequestId,
+          requestItemId: row.requestItemId,
+          requestItemName: row.requestItemName,
+          rawEstVol: row.rawEstVol,
+          sisaHitung: row.sisaHitung,
+          requestQty: row.requestQty,
+          requestRemainingQty: row.requestRemainingQty,
+          pricePerUnit: row.estimasiRAB,
+          jobName: row.jobName,
+          tanggalDibutuhkan: row.tanggalDibutuhkan,
+        };
+
+        if (mergeKey && groupIndexByKey.has(mergeKey)) {
+          const existing = mergedRows[groupIndexByKey.get(mergeKey)];
+          existing.allocations.push(allocationEntry);
+          existing._sumEstVol += row.rawEstVol;
+          existing._sumSisa += row.sisaHitung;
+          if (row.requestQty != null) {
+            existing.requestQty = Number(existing.requestQty || 0) + Number(row.requestQty);
+          }
+          if (row.requestRemainingQty != null) {
+            existing.requestRemainingQty = Number(existing.requestRemainingQty || 0) + Number(row.requestRemainingQty);
+          }
+          existing._rabCostSum += row.rawEstVol * row.estimasiRAB;
+          existing._rabVolSum += row.rawEstVol;
+          existing.estVol = fmtVol(existing._sumEstVol);
+          existing.sisa = `${fmtVol(existing._sumSisa)} ${existing.rapUnit}`.trim();
+          existing.qty = parseFloat(Number(existing._sumSisa).toFixed(2));
+          if (existing._rabVolSum > 0) {
+            existing.estimasiRAB = Math.round(existing._rabCostSum / existing._rabVolSum);
+            existing.unitPrice = existing.estimasiRAB;
+          }
+        } else {
+          const nextRow = {
+            ...row,
+            estVol: fmtVol(row.rawEstVol),
+            sisa: `${fmtVol(row.sisaHitung)} ${row.rapUnit}`.trim(),
+            allocations: canMerge ? [allocationEntry] : null,
+            _sumEstVol: row.rawEstVol,
+            _sumSisa: row.sisaHitung,
+            _rabCostSum: row.rawEstVol * row.estimasiRAB,
+            _rabVolSum: row.rawEstVol,
+          };
+          if (mergeKey) {
+            groupIndexByKey.set(mergeKey, mergedRows.length);
+          }
+          mergedRows.push(nextRow);
+        }
+      });
+
+      setItems(mergedRows);
     }
 
     if (!editingPo && initialSupplierId) {
@@ -271,7 +333,11 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
     setItems((prev) => prev.filter((_, idx) => idx !== index));
     if (!editingPo && !isManualMode && typeof onRemoveSelectedItem === 'function') {
       skipNextSelectedSyncRef.current = true;
-      onRemoveSelectedItem(removed);
+      if (Array.isArray(removed?.allocations) && removed.allocations.length > 0) {
+        removed.allocations.forEach((alloc) => onRemoveSelectedItem(alloc));
+      } else {
+        onRemoveSelectedItem(removed);
+      }
     }
   };
 
@@ -376,32 +442,79 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
     }
 
     setLoading(true);
-    const payloadItems = calculatedItems.map((item) => {
+    if (calculatedItems.some((item) => normalizeQty2(item.qty) <= 0)) {
+      toast.error('Qty beli harus lebih dari 0 dan maksimal 2 angka desimal');
+      setLoading(false);
+      return;
+    }
+
+    const payloadItems = [];
+    calculatedItems.forEach((item) => {
       const qty = normalizeQty2(item.qty);
       const unitPrice = Number(item.unitPrice || 0);
       const disc1Percent = Number(item.disc1Percent || 0);
       const disc2Percent = Number(item.disc2Percent || 0);
       const disc2Nominal = Number(item.disc2Nominal || 0);
-      const totalRaw = qty * unitPrice * (1 - disc1Percent / 100) * (1 - disc2Percent / 100) - disc2Nominal;
 
-      return {
-        ...item,
-        materialRequestId: normalizeMrId(item.materialRequestId),
-        requestItemId: item.requestItemId || null,
-        qty,
-        unitPrice,
-        disc1Percent,
-        disc2Percent,
-        disc2Nominal,
-        total: Number(Math.max(0, totalRaw).toFixed(2)),
-      };
+      if (!editingPo && Array.isArray(item.allocations) && item.allocations.length > 1) {
+        let remaining = qty;
+        const allocs = item.allocations;
+        const splitChunks = [];
+
+        allocs.forEach((alloc, idx) => {
+          if (remaining <= 0) return;
+          const isLast = idx === allocs.length - 1;
+          const cap = Number(alloc.sisaHitung || 0);
+          const allocQty = isLast
+            ? normalizeQty2(remaining)
+            : normalizeQty2(cap > 0 ? Math.min(remaining, cap) : remaining);
+          if (allocQty <= 0) return;
+          remaining = normalizeQty2(remaining - allocQty);
+          splitChunks.push({ alloc, allocQty });
+        });
+
+        // Jika masih ada sisa (misal last allocation sempat 0), tempel ke terakhir
+        if (remaining > 0 && splitChunks.length > 0) {
+          splitChunks[splitChunks.length - 1].allocQty = normalizeQty2(
+            splitChunks[splitChunks.length - 1].allocQty + remaining,
+          );
+        }
+
+        splitChunks.forEach(({ alloc, allocQty }, sIdx) => {
+          const shareDiscNom = sIdx === 0 ? disc2Nominal : 0;
+          const totalRaw =
+            allocQty * unitPrice * (1 - disc1Percent / 100) * (1 - disc2Percent / 100) -
+            shareDiscNom;
+          payloadItems.push({
+            ...item,
+            allocations: undefined,
+            materialRequestId: normalizeMrId(alloc.materialRequestId),
+            requestItemId: alloc.requestItemId || null,
+            qty: allocQty,
+            unitPrice,
+            disc1Percent,
+            disc2Percent,
+            disc2Nominal: shareDiscNom,
+            total: Number(Math.max(0, totalRaw).toFixed(2)),
+          });
+        });
+      } else {
+        const totalRaw =
+          qty * unitPrice * (1 - disc1Percent / 100) * (1 - disc2Percent / 100) - disc2Nominal;
+        payloadItems.push({
+          ...item,
+          allocations: undefined,
+          materialRequestId: normalizeMrId(item.materialRequestId),
+          requestItemId: item.requestItemId || null,
+          qty,
+          unitPrice,
+          disc1Percent,
+          disc2Percent,
+          disc2Nominal,
+          total: Number(Math.max(0, totalRaw).toFixed(2)),
+        });
+      }
     });
-
-    if (payloadItems.some((item) => item.qty <= 0)) {
-      toast.error('Qty beli harus lebih dari 0 dan maksimal 2 angka desimal');
-      setLoading(false);
-      return;
-    }
 
     const payload = {
       ...formData,
@@ -740,6 +853,11 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                             ) : (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                                 <span>{item.description}</span>
+                                {Array.isArray(item.allocations) && item.allocations.length > 1 && (
+                                  <span style={{ fontSize: '10px', color: '#d4af37', fontWeight: 600 }}>
+                                    Gabungan {item.allocations.length} baris pekerjaan
+                                  </span>
+                                )}
                                 {item.requestQty != null && (
                                   <span style={{ fontSize: '10px', color: '#93c5fd' }}>
                                     Diminta: {fmtVol(item.requestQty)} {item.unit || ''}
@@ -803,6 +921,11 @@ const PurchaseOrderModal = ({ selectedItems, projectId, editingPo, receiptItems,
                             {item.requestRemainingQty != null && Number(item.qty) > Number(item.requestRemainingQty) && (
                               <div style={{ marginTop: '4px', fontSize: '10px', color: '#f59e0b' }}>
                                 Over permintaan +{fmtVol(Number(item.qty) - Number(item.requestRemainingQty))}
+                              </div>
+                            )}
+                            {Array.isArray(item.allocations) && item._sumSisa > 0 && Number(item.qty) > Number(item._sumSisa) && (
+                              <div style={{ marginTop: '2px', fontSize: '10px', color: '#ef4444' }}>
+                                Over Vol +{fmtVol(Number(item.qty) - Number(item._sumSisa))}
                               </div>
                             )}
                           </td>

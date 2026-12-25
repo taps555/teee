@@ -63,7 +63,7 @@ const PrintPOPage = ({ poId }) => {
     return <div style={{ padding: '20px', textAlign: 'center', color: 'white' }}>Data PO tidak ditemukan.</div>;
   }
 
-  const items = Array.isArray(poData.items) && poData.items.length > 0
+  const rawItems = Array.isArray(poData.items) && poData.items.length > 0
     ? poData.items
     : [
         {
@@ -75,6 +75,27 @@ const PrintPOPage = ({ poId }) => {
           total: Number(poData.qty || 0) * Number(poData.hargaDeal || 0),
         },
       ];
+
+  const items = [];
+  const printGroupMap = new Map();
+  rawItems.forEach((it) => {
+    const key = [
+      String(it.code || '').trim().toLowerCase(),
+      String(it.description || '').trim().toLowerCase(),
+      String(it.unit || '').trim().toLowerCase(),
+      Number(it.unitPrice || 0),
+      Number(it.disc1Percent || 0),
+      Number(it.disc2Percent || 0),
+    ].join('||');
+    if (printGroupMap.has(key)) {
+      const target = items[printGroupMap.get(key)];
+      target.qty = Number(target.qty || 0) + Number(it.qty || 0);
+      target.total = Number(target.total || 0) + Number(it.total || 0);
+    } else {
+      printGroupMap.set(key, items.length);
+      items.push({ ...it });
+    }
+  });
 
   const calculatedSubTotal = items.reduce((sum, item) => sum + Number(item.total || 0), 0);
   const subTotal = Number(poData.subTotal || 0) > 0 ? Number(poData.subTotal) : calculatedSubTotal;
