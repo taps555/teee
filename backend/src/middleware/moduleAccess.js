@@ -26,6 +26,27 @@ async function canManageModule(user, moduleKey) {
   return (access?.[moduleKey] || 'NONE') === 'MANAGE';
 }
 
+async function canReadModule(user, moduleKey) {
+  if (!user) return false;
+  if (user.role === 'OWNER' || user.role === 'ADMIN') return true;
+  const access = await getUserAccess(prisma, { id: user.id, role: user.role });
+  return (access?.[moduleKey] || 'NONE') !== 'NONE';
+}
+
+function requireModuleRead(moduleKey, label) {
+  return async (req, res, next) => {
+    try {
+      if (await canReadModule(req.user, moduleKey)) return next();
+      return res.status(403).json({
+        error: `Akses melihat ${label || moduleKey} butuh izin minimal Lihat. Atur di Pengaturan > Akses.`,
+      });
+    } catch (error) {
+      console.error('requireModuleRead error:', error.message);
+      return res.status(503).json({ error: 'Pemeriksaan akses sedang gagal.' });
+    }
+  };
+}
+
 function requireModuleManage(moduleKey, label) {
   return async (req, res, next) => {
     try {
@@ -193,7 +214,9 @@ module.exports = {
   canSeeSellingPrice,
   attachSellingAccess,
   canManageModule,
+  canReadModule,
   requireModuleManage,
+  requireModuleRead,
   requireRabManage,
 };
 

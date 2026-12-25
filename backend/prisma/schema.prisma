@@ -126,6 +126,7 @@ model User {
   pengajuInvoiceOperasional      InvoiceOperasional[]     @relation("PengajuInvoiceOperasional")
   rejectedInvoiceOperasional     InvoiceOperasional[]     @relation("RejectedInvoiceOperasionalByUser")
   requestedHabisPakai            PermintaanHabisPakai[]   @relation("RequestedHabisPakai")
+  requestedMaterialPelaksana     MaterialRequestPelaksana[] @relation("RequestedMaterialPelaksana")
   bukuBesarTransaksi             BukuBesarTransaksi[]     @relation("TransaksiBB")
   createdTasks                   TaskItem[]               @relation("TaskCreator")
   assignedTasks                  TaskItem[]               @relation("TaskAssignee")
@@ -456,6 +457,7 @@ model Project {
 
   // Relasi ke Purchase Order (Fase 2)
   purchaseOrders         PurchaseOrder[]
+  materialRequestPelaksana MaterialRequestPelaksana[]
   permintaanHabisPakai   PermintaanHabisPakai[]
   invoicePenjualanDesain InvoicePenjualanDesain[] @relation("ProjectInvoicePenjualanDesain")
   invoicePenjualanKlien  InvoicePenjualanKlien[]  @relation("ProjectInvoicePenjualanKlien")
@@ -536,6 +538,7 @@ model RabItem {
   dailyProgress        DailyProgress[]
   poItems              PurchaseOrderItem[]
   materialRequestItems MaterialRequestItem[]
+  materialRequestPelaksanaItems MaterialRequestPelaksanaItem[]
 
   manualPoTarget ManualPoTarget?
 
@@ -1280,10 +1283,70 @@ model MaterialRequestItem {
   catatanFinance       String?                @db.Text
   poItems              PurchaseOrderItem[]
   permintaanHabisPakai PermintaanHabisPakai[]
+  pelaksanaRequestItems MaterialRequestPelaksanaItem[]
 
   @@index([rabItemId])
 
   // (Kolom lapangan sudah berhasil dihilangkan dari sini)
+}
+
+// ==========================================
+// PERMINTAAN MATERIAL DARI PELAKSANA (KELOLA MATERIAL)
+// ==========================================
+enum RequestMaterialSource {
+  RAB
+  MANUAL
+}
+
+/// Satu header = satu kali "Kirim ke Purchasing" (satu tanggal batch).
+model MaterialRequestPelaksana {
+  id              String   @id @default(cuid())
+  projectId       String
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  requestedById   String?
+  requestedBy     User?    @relation("RequestedMaterialPelaksana", fields: [requestedById], references: [id], onDelete: SetNull)
+  requestedByName String?
+  isMigration     Boolean  @default(false)
+  tanggalDibutuhkan DateTime?
+  catatan         String?  @db.Text
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  items MaterialRequestPelaksanaItem[]
+
+  @@index([projectId, createdAt])
+}
+
+/// Satu baris = satu material (untuk tipe RAB) atau satu item manual.
+/// Status TIDAK disimpan: dihitung dari PO item (non-REJECTED) + cancelledAt.
+model MaterialRequestPelaksanaItem {
+  id                    String   @id @default(cuid())
+  headerId              String
+  header                MaterialRequestPelaksana @relation(fields: [headerId], references: [id], onDelete: Cascade)
+  projectId             String?
+  type                  RequestMaterialSource @default(RAB)
+  rabItemId             String?
+  rabItem               RabItem? @relation(fields: [rabItemId], references: [id], onDelete: SetNull)
+  materialRequestItemId String?
+  materialRequestItem   MaterialRequestItem? @relation(fields: [materialRequestItemId], references: [id], onDelete: SetNull)
+  rabItemName           String?
+  groupName             String?
+  jobName               String?
+  itemName              String
+  unit                  String
+  qty                   Float
+  tanggalDibutuhkan     DateTime?
+  keterangan            String?  @db.Text
+  cancelledAt           DateTime?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  poItems PurchaseOrderItem[] @relation("RequestItemPOs")
+
+  @@index([headerId])
+  @@index([projectId])
+  @@index([rabItemId])
+  @@index([materialRequestItemId])
 }
 
 // ==========================================
@@ -1479,6 +1542,8 @@ model PurchaseOrderItem {
   materialRequest   MaterialRequestItem? @relation(fields: [materialRequestId], references: [id])
   rabItemId         String?
   rabItem           RabItem?             @relation(fields: [rabItemId], references: [id])
+  requestItemId     String?
+  requestItem       MaterialRequestPelaksanaItem? @relation("RequestItemPOs", fields: [requestItemId], references: [id], onDelete: SetNull)
 
   code         String?
   description  String
@@ -1509,6 +1574,8 @@ model PurchaseOrderItem {
   deliveryReceipts DeliveryReceipt[]
 
   returItems ReturPembelianItem[]
+
+  @@index([requestItemId])
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
